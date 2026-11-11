@@ -81,3 +81,6 @@
 - 日志里有一条 `[GL WARN] id=131154 Pixel-path performance warning`，来自截图时的 glReadPixels，是 NVIDIA 的性能提示，不是错误，不影响结果。
 - 技术债：命令行解析和截图是临时写在 main.cpp 里的，T002 要把它们重构到 `core/cli`、`core/screenshot`。
 - 性能：空场景约 158 FPS（开着 vsync，跟显示器刷新率一致）。
+
+## 学习报告
+- [L001 从课本到一个窗口：OpenGL 程序的骨架](../learn/L001-T001-from-theory-to-window.md)（验收后补写）
