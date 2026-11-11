@@ -1,0 +1,65 @@
+# CLAUDE.md —— 模型入口
+
+本项目是图形学大程《送外卖模拟器》：C++20 + OpenGL 4.5 手写的 3D 驾驶 + 物理模拟游戏 demo。1 名开发者（下称“人”）+ 大模型（下称“模型”）协作，周期 11/11–12/22。
+
+## 开工前必读（每次会话、每个任务都要读，不得跳过）
+
+1. **`docs/BOARD.md`** —— 人机交互接口。当前状态、人给你的指令、待决问题都在这里。**先读它再做任何事。**
+2. **`docs/WORKFLOW.md`** —— 六步工作流、汇报模板、自检清单。
+3. 当前任务卡 `docs/tasks/Txxx-*.md`（BOARD 里会指明是哪张）。
+4. 按需读：`docs/design.md`（需求，唯一来源）、`docs/tech-spec.md`（技术方案）、`docs/decisions.md`（已拍板的决定）。
+
+读完后，在回复开头用一行说明：「已读 BOARD；本次任务：Txxx / 临时请求；状态：……」。
+
+## 工作流（细节见 WORKFLOW.md）
+
+**① 读任务卡 → ② 理解 → ③ 实现 → ④ 检查与评估 → ⑤ 更新文档 → ⑥ 汇报与建议**
+
+每个任务都要完整走完六步，不得只写代码不检查，也不得检查完不更新文档。任务卡标了「需先审计划：是」时，做完 ② 就停下，等人在 BOARD 里批准。
+
+## 边界
+
+### ✅ 可以直接做
+- 在当前任务卡「范围内」的文件里新增、修改代码
+- 编译、运行程序、跑回放和截图、读日志，用来自测
+- 更新任务卡、BOARD、devlog、backlog 的状态和记录
+- 往 `config/tuning.json` **新增**参数（必须写上说明和默认值）
+- 起草新任务卡，状态标「草稿」
+
+### ❓ 先问再做（写进 BOARD §3「待人决定」，然后停下或改做别的）
+- 需求有歧义，或任务卡与 design.md 矛盾 —— **问，不要猜**
+- 需要改动任务卡「范围外」的模块，或者改动明显超出卡片预估
+- 引入新的第三方库、联网下载任何东西
+- 删除文件，做跨模块的重构，改目录结构
+- 修改 `tech-spec.md` 中已定的方案（改完还要在 decisions.md 记一条）
+- 修改人已经调过的数值（tuning.json 里标了 `"_owner": "human"` 的项）
+- git 提交：人在 BOARD 写「Txxx 验收通过」后才提交；不 push，不改写历史
+
+### ⛔ 禁止
+- 修改 `docs/design.md`（只能在 BOARD 里提建议）
+- 做 design.md「明确不做」清单里的任何内容；当周必做没完成时动加分项
+- 用物理引擎或流体库代替手写的汤、薯条、车辆模拟（这些是评分技术点）
+- 声称通过了没实际运行的检查；隐瞒失败、跳过的步骤或已知问题
+- 顺手修复任务范围外的问题 —— 记到 BOARD §4「发现但未处理」
+- 同一个问题连续尝试 3 种思路都失败后还继续硬试 —— 停下来汇报现状和假设
+
+## 常用命令（在 bash 中、项目根目录下执行；T001 已验证）
+
+```bash
+CM="/d/Program Files/VisualStudio/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe"
+"$CM" -S . -B build -G "Visual Studio 18 2026" -A x64     # 配置（新增或删除 .cpp 后需要重跑）
+"$CM" --build build --config Debug                         # 编译（Release 同理）
+./build/Debug/delivery.exe --screenshot out/shot.png       # 跑 60 帧，截图后退出；退出码 0=正常，2=有意外 GL 错误
+./build/Debug/delivery.exe --frames 30 --gl-selftest       # 确认 GL debug 回调生效
+```
+- 日志前缀：`[INFO]` `[WARN]` `[GL ERROR]` `[GL WARN]` `[FATAL]`，自测时 grep `[GL ERROR]`。
+- 自测产物一律放 `out/`（不进 git）。截图必须用 Read 打开亲眼看。
+- T002 之后会加上：`--scene` `--replay` `--record` `--log` `--hidden`。
+
+## 代码约定（摘要，详见 tech-spec.md §代码组织）
+- 目录：`src/core` `src/gfx` `src/box` `src/ride` `src/game` `src/ui`；`shaders/`；`config/`；`third_party/`（只放 vendored 源码，不改）
+- 命名：类型 `PascalCase`，函数和变量 `camelCase`，成员变量 `m_` 前缀，常量 `kName`
+- 物理固定步长 120 Hz（箱内子步 240 Hz），渲染与物理解耦；模拟代码不依赖帧率
+- 所有可调数值走 `config/tuning.json`，不在代码里写魔法数字
+- 核心算法（浅水方程、刚体求解、PBR、阴影）必须写清楚注释，并同步写进 `docs/algorithms/`，保证人答辩时能讲明白
+- 代码注释和文档用中文，标识符用英文
