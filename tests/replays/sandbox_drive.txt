@@ -1,0 +1,14 @@
+# sandbox 基准脚本：加速、左转、急刹、复位、再起步。A1/A2 确定性测试用（120 步 = 1 秒）
+{"format":"delivery-replay","version":1,"scene":"sandbox","tuningHash":""}
+0 W
+180 W A
+300 W
+420 W D
+480 -
+540 SPACE
+600 R
+610 -
+660 W D
+900 S
+1000 W A
+1200 END

@@ -10,6 +10,7 @@ struct WindowDesc {
     int height = 900;
     std::string title = "送外卖模拟器";
     bool vsync = true;
+    bool visible = true;   // false：不显示窗口（--hidden，无头自测）
     bool glDebug = true;   // 请求 debug context 并安装 glDebugMessageCallback
 };
 

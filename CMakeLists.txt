@@ -40,14 +40,35 @@ target_link_libraries(imgui PUBLIC glfw)
 set_target_properties(imgui PROPERTIES FOLDER third_party)
 
 # ---------------- 游戏本体 ----------------
-file(GLOB_RECURSE GAME_SOURCES CONFIGURE_DEPENDS src/*.cpp src/*.h)
-add_executable(delivery ${GAME_SOURCES})
-target_include_directories(delivery PRIVATE src)
-target_link_libraries(delivery PRIVATE glfw glad glm stb nlohmann_json imgui)
-# 运行时以项目根目录为基准查找 shaders/ config/（T002 增加命令行覆盖）
-target_compile_definitions(delivery PRIVATE PROJECT_ROOT="${CMAKE_SOURCE_DIR}" NOMINMAX WIN32_LEAN_AND_MEAN)
+# 除 main.cpp 外的代码编成静态库，exe 和单元测试都链接它
+file(GLOB_RECURSE CORE_SOURCES CONFIGURE_DEPENDS src/*.cpp src/*.h)
+list(FILTER CORE_SOURCES EXCLUDE REGEX ".*/src/main\\.cpp$")
+add_library(delivery_core STATIC ${CORE_SOURCES})
+target_include_directories(delivery_core PUBLIC src)
+target_link_libraries(delivery_core PUBLIC glfw glad glm stb nlohmann_json imgui)
+# 运行时以项目根目录为基准查找 shaders/ config/（可用 --root 覆盖）
+target_compile_definitions(delivery_core PUBLIC PROJECT_ROOT="${CMAKE_SOURCE_DIR}" NOMINMAX WIN32_LEAN_AND_MEAN)
+if(WIN32)
+    target_link_libraries(delivery_core PUBLIC winmm)  # timeBeginPeriod：让 Sleep(1) 精确到约 1 ms
+endif()
+
+add_executable(delivery src/main.cpp)
+target_link_libraries(delivery PRIVATE delivery_core)
+
 if(MSVC)
-    target_compile_options(delivery PRIVATE /W4 /utf-8 /permissive- /external:W0)
+    foreach(t delivery_core delivery)
+        target_compile_options(${t} PRIVATE /W4 /utf-8 /permissive- /external:W0)
+    endforeach()
     set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT delivery)
     set_target_properties(delivery PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 endif()
+
+# ---------------- 单元测试（doctest + ctest） ----------------
+enable_testing()
+file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS tests/unit/*.cpp)
+add_executable(delivery_tests ${TEST_SOURCES})
+target_link_libraries(delivery_tests PRIVATE delivery_core doctest)
+if(MSVC)
+    target_compile_options(delivery_tests PRIVATE /W4 /utf-8 /permissive- /external:W0)
+endif()
+add_test(NAME unit COMMAND delivery_tests)

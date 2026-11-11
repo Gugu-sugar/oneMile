@@ -1,0 +1,27 @@
+#pragma once
+#include <string>
+
+namespace core {
+
+// 命令行参数。所有自测都通过这些参数驱动，见 CLAUDE.md「常用命令」。
+struct CliArgs {
+    std::string scene = "sandbox";  // 场景名
+    long long steps = -1;           // 跑满 N 个物理步后退出（-1 = 不限）。做确定性对比时用它
+    int frames = -1;                // 跑满 N 个渲染帧后退出（-1 = 不限）
+    std::string screenshot;         // 退出前最后一帧截图（PNG）
+    std::string log;                // 每个物理步写一行 CSV
+    std::string record;             // 录制输入到文件
+    std::string replay;             // 从文件回放输入（代替键盘）
+    bool hidden = false;            // 不显示窗口
+    int fpsCap = 0;                 // 限制渲染帧率（>0 时自动关闭 vsync）
+    bool fast = false;              // 不看真实时间，每渲染帧固定推进 kFastStepsPerFrame 步
+    std::string root;               // 项目根目录（默认为编译时的 PROJECT_ROOT）
+    bool glSelfTest = false;        // 故意触发一次 GL 错误，验证 debug 回调
+    bool help = false;
+};
+
+// 解析失败返回 false，并在 err 中给出原因。
+bool parseCli(int argc, const char* const* argv, CliArgs& out, std::string& err);
+const char* cliUsage();
+
+}  // namespace core

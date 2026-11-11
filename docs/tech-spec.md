@@ -48,9 +48,10 @@
 
 - **主循环**：物理固定 120 Hz，渲染按 vsync，渲染时插值；箱内用 2 个子步（240 Hz）。
 - **确定性 + 回放**：每一物理步记录输入（油门、刹车、转向、按键事件）；`--replay` 回放时结果逐帧一致（同一机器、同一编译配置下）。
-- **命令行参数**（模型自测用）：`--scene <name>` `--replay <file>` `--record <file>` `--frames N` `--screenshot <png>`（第 N 帧截主画面和箱子小窗）`--log <csv>`（每步写一行指标：汤量、薯条数、车速、g_eff 等）`--hidden`（不显示窗口，只离屏渲染）。
+- **命令行参数**（模型自测用，T002a 已实现，完整列表见 `--help`）：`--scene` `--steps N`（按物理步计数退出，确定性对比用它）`--frames N` `--replay` `--record` `--log <csv>`（每步一行，`%.9g`）`--screenshot <png>` `--hidden`（不可见窗口；NVIDIA 下能直接读回后缓冲，不需要 FBO）`--fps-cap N` `--fast`（每帧固定 2 步）`--root` `--gl-selftest`。
+- **回放格式**：文本，JSON 头 + `步号 按键…`（只记变化）+ `END`；pressed 不存，由 `InputTracker` 从 down 的变化推出。实测 Debug 和 Release 的结果逐字节一致。
 - **热重载**：`shaders/` 和 `config/tuning.json` 改动后自动重载；ImGui 调参面板（F1 开关）可以写回 tuning.json。
-- **场景**：`box_test`（只有箱子，键盘直接产生 BoxInput）、`ride_flat`（平地 + 方块车）、`city`、`game`（完整一局）。
+- **场景**：`sandbox`（测试夹具：键盘推着走的小球，D009）、`box_test`（只有箱子，键盘直接产生 BoxInput）、`ride_flat`（平地 + 方块车）、`city`、`game`（完整一局）。
 
 ## 4. 箱内
 

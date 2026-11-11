@@ -45,18 +45,30 @@
 - 顺手修复任务范围外的问题 —— 记到 BOARD §4「发现但未处理」
 - 同一个问题连续尝试 3 种思路都失败后还继续硬试 —— 停下来汇报现状和假设
 
-## 常用命令（在 bash 中、项目根目录下执行；T001 已验证）
+## 常用命令（在 bash 中、项目根目录下执行；T002a 已验证）
 
 ```bash
 CM="/d/Program Files/VisualStudio/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe"
+CT="/d/Program Files/VisualStudio/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/ctest.exe"
 "$CM" -S . -B build -G "Visual Studio 18 2026" -A x64     # 配置（新增或删除 .cpp 后需要重跑）
-"$CM" --build build --config Debug                         # 编译（Release 同理）
-./build/Debug/delivery.exe --screenshot out/shot.png       # 跑 60 帧，截图后退出；退出码 0=正常，2=有意外 GL 错误
-./build/Debug/delivery.exe --frames 30 --gl-selftest       # 确认 GL debug 回调生效
+"$CM" --build build --config Debug                         # 编译（Release 同理），同时编出 delivery_tests
+"$CT" --test-dir build -C Debug                            # 单元测试（doctest）
+E=./build/Debug/delivery.exe
+$E --help                                                  # 全部参数
+$E --frames 60 --screenshot out/shot.png                   # 可见窗口跑 60 帧后截图退出
+# 回放 + 无头 + 尽快跑完 + 导出 CSV + 结束时截图（自测的主力命令）
+$E --scene sandbox --replay tests/replays/sandbox_drive.txt --fast --hidden --log out/run.csv --screenshot out/run.png
+# 确定性检查：同一回放，不同帧率，CSV 必须完全相同
+$E --replay tests/replays/sandbox_drive.txt --fps-cap 30 --hidden --log out/a.csv
+$E --replay tests/replays/sandbox_drive.txt --fast --hidden --log out/b.csv && diff out/a.csv out/b.csv
+$E --record out/my.txt                                     # 人手动操作并录制（关窗口时写入 END）
+$E --frames 30 --gl-selftest                               # 确认 GL debug 回调生效
 ```
+- 退出码：0 正常 / 1 启动失败（参数、场景、回放文件）/ 2 运行中出现意外 GL 错误。
 - 日志前缀：`[INFO]` `[WARN]` `[GL ERROR]` `[GL WARN]` `[FATAL]`，自测时 grep `[GL ERROR]`。
-- 自测产物一律放 `out/`（不进 git）。截图必须用 Read 打开亲眼看。
-- T002 之后会加上：`--scene` `--replay` `--record` `--log` `--hidden`。
+- **用 `--steps N` 或回放文件的 `END` 控制时长，不要用 `--frames`**：`--hidden`/`--fast`/`--fps-cap` 会关闭 vsync，帧数和物理时间不再对应。
+- 回放文件格式见 `src/core/replay.h` 的注释；测试脚本放 `tests/replays/`（进 git），自测产物一律放 `out/`（不进 git）。截图必须用 Read 打开亲眼看。
+- 新场景：实现 `core::Scene`，在 `src/game/scenes/register.cpp` 里注册。`fixedUpdate` 里只能读 `InputState`，不能读键盘、时钟或随机数，否则回放不可复现。
 
 ## 代码约定（摘要，详见 tech-spec.md §代码组织）
 - 目录：`src/core` `src/gfx` `src/box` `src/ride` `src/game` `src/ui`；`shaders/`；`config/`；`third_party/`（只放 vendored 源码，不改）

@@ -1,0 +1,121 @@
+#include "game/scenes/sandbox.h"
+
+#include <imgui.h>
+
+#include <algorithm>
+#include <cmath>
+
+#include "core/metrics.h"
+
+namespace game {
+namespace {
+
+// T002b 迁到 tuning.json
+constexpr double kAccel = 3.0;       // 油门加速度 m/s²
+constexpr double kBrake = 5.0;       // 轻刹减速度 m/s²
+constexpr double kHardBrake = 12.0;  // 急刹减速度 m/s²
+constexpr double kDrag = 0.3;        // 线性阻力系数 1/s（松开油门会慢慢停下）
+constexpr double kTurnRate = 2.0;    // 满速时的转向角速度 rad/s
+constexpr double kTurnFullSpeed = 3; // 速度达到多少时转向达到满额 m/s
+constexpr size_t kTrailLen = 200;
+constexpr float kPixelsPerMeter = 30.0f;
+
+double lerp(double a, double b, double t) { return a + (b - a) * t; }
+
+}  // namespace
+
+SandboxScene::SandboxScene() { reset(); }
+
+void SandboxScene::reset() {
+    m_curr = State{};
+    m_prev = m_curr;
+    m_trail.clear();
+}
+
+void SandboxScene::registerMetrics(core::Metrics& m) {
+    m_colX = m.column("sandbox.x");
+    m_colY = m.column("sandbox.y");
+    m_colHeading = m.column("sandbox.heading");
+    m_colSpeed = m.column("sandbox.speed");
+    m_colRestarts = m.column("sandbox.restarts");
+}
+
+void SandboxScene::fixedUpdate(const core::InputState& in, double dt) {
+    using core::Key;
+    if (in.wasPressed(Key::Restart)) {  // 用 pressed 而不是 down：按住 R 也只复位一次
+        reset();
+        ++m_restarts;
+    }
+    m_prev = m_curr;
+    State& s = m_curr;
+
+    // 纵向：油门 - 刹车 - 阻力。半隐式（辛）欧拉：先更新速度，再用新速度更新位置
+    double a = 0.0;
+    if (in.isDown(Key::Throttle)) a += kAccel;
+    if (in.isDown(Key::Brake)) a -= kBrake;
+    if (in.isDown(Key::HardBrake)) a -= kHardBrake;
+    a -= kDrag * s.speed;
+    s.speed = std::max(0.0, s.speed + a * dt);
+
+    // 转向：低速时转不动（像骑车一样，停着拧车把不会转圈）
+    const double steer = (in.isDown(Key::Left) ? 1.0 : 0.0) - (in.isDown(Key::Right) ? 1.0 : 0.0);
+    s.heading += steer * kTurnRate * std::min(1.0, s.speed / kTurnFullSpeed) * dt;
+
+    s.x += std::cos(s.heading) * s.speed * dt;
+    s.y += std::sin(s.heading) * s.speed * dt;
+
+    if (++m_steps % 6 == 0) {
+        m_trail.push_back(s);
+        if (m_trail.size() > kTrailLen) m_trail.pop_front();
+    }
+}
+
+void SandboxScene::writeMetrics(core::Metrics& m) const {
+    m.set(m_colX, m_curr.x);
+    m.set(m_colY, m_curr.y);
+    m.set(m_colHeading, m_curr.heading);
+    m.set(m_colSpeed, m_curr.speed);
+    m.set(m_colRestarts, m_restarts);
+}
+
+void SandboxScene::render(const core::RenderContext& ctx, double alpha) {
+    // 渲染插值：画面落在两个物理步之间，按 alpha 混合，避免 144 Hz 显示器上的「一顿一顿」
+    const double px = lerp(m_prev.x, m_curr.x, alpha);
+    const double py = lerp(m_prev.y, m_curr.y, alpha);
+    const double ph = lerp(m_prev.heading, m_curr.heading, alpha);
+
+    // 相机跟随小球：世界坐标 → 屏幕坐标（屏幕 y 向下，所以取负）
+    const ImVec2 center(ctx.width * 0.5f, ctx.height * 0.5f);
+    auto toScreen = [&](double wx, double wy) {
+        return ImVec2(center.x + static_cast<float>((wx - px) * kPixelsPerMeter),
+                      center.y - static_cast<float>((wy - py) * kPixelsPerMeter));
+    };
+
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    // 1 米网格：小球不动、网格在动，就是「相机跟随」
+    const ImU32 gridCol = IM_COL32(255, 255, 255, 40);
+    const double halfW = ctx.width / kPixelsPerMeter * 0.5 + 1, halfH = ctx.height / kPixelsPerMeter * 0.5 + 1;
+    for (double gx = std::floor(px - halfW); gx <= px + halfW; gx += 1.0)
+        dl->AddLine(toScreen(gx, py - halfH), toScreen(gx, py + halfH), gridCol);
+    for (double gy = std::floor(py - halfH); gy <= py + halfH; gy += 1.0)
+        dl->AddLine(toScreen(px - halfW, gy), toScreen(px + halfW, gy), gridCol);
+
+    for (size_t i = 1; i < m_trail.size(); ++i)
+        dl->AddLine(toScreen(m_trail[i - 1].x, m_trail[i - 1].y), toScreen(m_trail[i].x, m_trail[i].y),
+                    IM_COL32(255, 200, 80, 160), 2.0f);
+
+    const ImVec2 c = toScreen(px, py);
+    dl->AddCircleFilled(c, 12.0f, IM_COL32(230, 80, 60, 255));
+    const ImVec2 tip(c.x + static_cast<float>(std::cos(ph)) * 22.0f, c.y - static_cast<float>(std::sin(ph)) * 22.0f);
+    dl->AddLine(c, tip, IM_COL32(255, 255, 255, 255), 3.0f);
+}
+
+void SandboxScene::debugUI() {
+    ImGui::SeparatorText("sandbox 测试场景");
+    ImGui::Text("W 加速  S 轻刹  空格 急刹  A/D 转向  R 复位");
+    ImGui::Text("位置 (%.2f, %.2f) m", m_curr.x, m_curr.y);
+    ImGui::Text("速度 %.2f m/s   朝向 %.1f°", m_curr.speed, m_curr.heading * 57.29577951308232);
+    ImGui::Text("复位次数 %d", m_restarts);
+}
+
+}  // namespace game
