@@ -22,6 +22,10 @@
 #include "core/scene.h"
 #include "core/screenshot.h"
 #include "core/window.h"
+#include "core/paths.h"
+#include "core/tuning.h"
+#include "gfx/shader.h"
+#include "ui/debug_panels.h"
 
 namespace core {
 namespace {
@@ -59,6 +63,11 @@ void waitForFrameCap(double frameStart, int fpsCap) {
 int runApp(const CliArgs& args) {
     const std::string root = args.root.empty() ? std::string(PROJECT_ROOT) : args.root;
     std::fprintf(stderr, "[INFO] 项目根目录：%s\n", root.c_str());
+    setProjectRoot(root);
+
+    // 先加载参数表，再创建场景：场景构造时用 def() 登记参数，值以文件为准
+    Tuning& tuning = Tuning::instance();
+    tuning.open(projectPath("config/tuning.json"));
 
     registerAllScenes();
     auto scene = createScene(args.scene);
@@ -68,6 +77,9 @@ int runApp(const CliArgs& args) {
         std::fprintf(stderr, "\n");
         return 1;
     }
+    tuning.saveIfNewEntries();  // 文件里还没有的新参数补写进去，让 json 总是列全
+    const std::string tuningHash = tuning.hash();
+    std::fprintf(stderr, "[INFO] tuning 哈希 %s\n", tuningHash.c_str());
 
     // ---- 回放 / 录制 / 日志 ----
     ReplayReader replay;
@@ -83,10 +95,13 @@ int runApp(const CliArgs& args) {
                          args.scene.c_str());
         std::fprintf(stderr, "[INFO] 回放 %s：%zu 个事件，结束步 %lld\n", args.replay.c_str(), replay.eventCount(),
                      replay.endStep());
+        if (!replay.header().tuningHash.empty() && replay.header().tuningHash != tuningHash)
+            std::fprintf(stderr, "[WARN] 回放录制时的参数（哈希 %s）和现在（%s）不同，结果可能和录制时不一样\n",
+                         replay.header().tuningHash.c_str(), tuningHash.c_str());
     }
     ReplayRecorder recorder;
     if (!args.record.empty()) {
-        if (!recorder.open(args.record, ReplayHeader{1, args.scene, ""})) {
+        if (!recorder.open(args.record, ReplayHeader{1, args.scene, tuningHash})) {
             std::fprintf(stderr, "[FATAL] 无法写入录制文件 %s\n", args.record.c_str());
             return 1;
         }
@@ -129,6 +144,7 @@ int runApp(const CliArgs& args) {
     long long step = 0;
     int frame = 0;
     bool finished = false;
+    bool showTuning = false;
     double lastTime = glfwGetTime();
 
     while (!finished && !window.shouldClose()) {
@@ -138,6 +154,9 @@ int runApp(const CliArgs& args) {
 
         window.pollEvents();
         const KeyBits liveDown = pollKeyboard(window.handle());
+        // 热重载：着色器和 tuning.json 被修改后自动生效（内部每 0.5 秒检查一次）
+        gfx::Shader::pollAll(frameStart);
+        tuning.pollReload(frameStart);
 
         // 1) 物理：本帧该走几步就走几步，每步 dt 固定
         const int n = args.fast ? kFastStepsPerFrame : clock.advance(realDt);
@@ -180,8 +199,13 @@ int runApp(const CliArgs& args) {
         if (replaying) ImGui::TextColored(ImVec4(0.4f, 0.9f, 1, 1), "回放中：%s", args.replay.c_str());
         if (recorder.isOpen()) ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "● 录制中：%s", args.record.c_str());
         if (clock.droppedTime() > 0) ImGui::Text("卡顿丢弃 %.2f s", clock.droppedTime());
+        if (gfx::Shader::compileErrorCount() > 0)
+            ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "着色器编译失败 %d 次（详见控制台）", gfx::Shader::compileErrorCount());
         scene->debugUI();
         ImGui::End();
+
+        if (ImGui::IsKeyPressed(ImGuiKey_F1, false)) showTuning = !showTuning;
+        ui::drawTuningPanel(&showTuning, replaying || recorder.isOpen());
 
         ImGui::Render();
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
@@ -199,6 +223,7 @@ int runApp(const CliArgs& args) {
 
     recorder.close(step);
     metrics.close();
+    scene.reset();  // 场景持有 GL 资源（着色器、VAO），必须在窗口（GL 上下文）销毁之前释放
 #ifdef _WIN32
     timeEndPeriod(1);
 #endif

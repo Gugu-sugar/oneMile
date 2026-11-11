@@ -1,0 +1,69 @@
+{
+  "sandbox": {
+    "accel": {
+      "value": 8.132,
+      "min": 0.0,
+      "max": 10.0,
+      "desc": "油门加速度 m/s²",
+      "_owner": "human"
+    },
+    "brake": {
+      "value": 9.728,
+      "min": 0.0,
+      "max": 20.0,
+      "desc": "轻刹（S）减速度 m/s²",
+      "_owner": "human"
+    },
+    "drag": {
+      "value": 0.202,
+      "min": 0.0,
+      "max": 2.0,
+      "desc": "线性阻力系数 1/s：松开油门后速度衰减的快慢",
+      "_owner": "human"
+    },
+    "hard_brake": {
+      "value": 12.0,
+      "min": 0.0,
+      "max": 30.0,
+      "desc": "急刹（空格）减速度 m/s²"
+    },
+    "turn_full_speed": {
+      "value": 3.0,
+      "min": 0.1,
+      "max": 10.0,
+      "desc": "速度达到多少 m/s 时转向达到满额（低速转不动）"
+    },
+    "turn_rate": {
+      "value": 2.0,
+      "min": 0.0,
+      "max": 6.0,
+      "desc": "满额转向角速度 rad/s"
+    }
+  },
+  "sky": {
+    "horizon": {
+      "value": [
+        0.0,
+        0.0,
+        0.8823529481887817
+      ],
+      "desc": "背景渐变：地平线（屏幕底部）颜色",
+      "_owner": "human"
+    },
+    "vignette": {
+      "value": 0.581,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "暗角强度",
+      "_owner": "human"
+    },
+    "zenith": {
+      "value": [
+        0.16,
+        0.3,
+        0.55
+      ],
+      "desc": "背景渐变：天顶（屏幕顶部）颜色"
+    }
+  }
+}

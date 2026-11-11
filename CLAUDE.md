@@ -69,6 +69,9 @@ $E --frames 30 --gl-selftest                               # 确认 GL debug 回
 - **用 `--steps N` 或回放文件的 `END` 控制时长，不要用 `--frames`**：`--hidden`/`--fast`/`--fps-cap` 会关闭 vsync，帧数和物理时间不再对应。
 - 回放文件格式见 `src/core/replay.h` 的注释；测试脚本放 `tests/replays/`（进 git），自测产物一律放 `out/`（不进 git）。截图必须用 Read 打开亲眼看。
 - 新场景：实现 `core::Scene`，在 `src/game/scenes/register.cpp` 里注册。`fixedUpdate` 里只能读 `InputState`，不能读键盘、时钟或随机数，否则回放不可复现。
+- **调参**：可调数值用 `core::Tuning::instance().def("组.名", 默认, 最小, 最大, "说明")` 登记（在场景构造函数里），用 `f("组.名")` 读取；`config/tuning.json` 会自动补全。带 `"_owner": "human"` 的项是人拍板的，**不得修改**。F1 打开面板。
+- **着色器**：放在 `shaders/`，用 `gfx::Shader::load("shaders/x.vert", "shaders/x.frag")` 加载，运行中改动会自动热重载；报错格式是 `[SHADER ERROR] 文件:行:`。GL 资源在第一次 `render` 时懒加载（单元测试没有 GL 上下文）。
+- 自测时如果临时改了 `shaders/` 或 `config/`，测完必须还原（先备份到 scratchpad，最后用 cmp 确认）。
 
 ## 代码约定（摘要，详见 tech-spec.md §代码组织）
 - 目录：`src/core` `src/gfx` `src/box` `src/ride` `src/game` `src/ui`；`shaders/`；`config/`；`third_party/`（只放 vendored 源码，不改）

@@ -8,7 +8,7 @@
 |---|---|---|---|
 | [T001](T001-project-skeleton.md) | 工程骨架：CMake、第三方库、窗口、ImGui | 完成 | — |
 | [T002a](T002a-time-replay.md) | 时间与回放：命令行、固定步长、录制回放、CSV、截图 | 完成 | T001 |
-| [T002b](T002b-hotreload-tuning.md) | 热重载与调参：着色器、tuning.json、F1 面板 | 待办 | T002a |
+| [T002b](T002b-hotreload-tuning.md) | 热重载与调参：着色器、tuning.json、F1 面板 | 完成 | T002a |
 | [T003](T003-ride-flat.md) | 方块车在平地上骑 + 跟随相机 | 待办 | T002b |
 | [T004](T004-box-viewport.md) | BoxInput + 箱子小窗（多视口） | 待办 | T002b |
 | [T005](T005-soup-v0.md) | 汤 v0：会晃、会洒、能统计体积 | 待办 | T004 |

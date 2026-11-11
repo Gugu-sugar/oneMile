@@ -50,7 +50,7 @@
 - **确定性 + 回放**：每一物理步记录输入（油门、刹车、转向、按键事件）；`--replay` 回放时结果逐帧一致（同一机器、同一编译配置下）。
 - **命令行参数**（模型自测用，T002a 已实现，完整列表见 `--help`）：`--scene` `--steps N`（按物理步计数退出，确定性对比用它）`--frames N` `--replay` `--record` `--log <csv>`（每步一行，`%.9g`）`--screenshot <png>` `--hidden`（不可见窗口；NVIDIA 下能直接读回后缓冲，不需要 FBO）`--fps-cap N` `--fast`（每帧固定 2 步）`--root` `--gl-selftest`。
 - **回放格式**：文本，JSON 头 + `步号 按键…`（只记变化）+ `END`；pressed 不存，由 `InputTracker` 从 down 的变化推出。实测 Debug 和 Release 的结果逐字节一致。
-- **热重载**：`shaders/` 和 `config/tuning.json` 改动后自动重载；ImGui 调参面板（F1 开关）可以写回 tuning.json。
+- **热重载**（T002b 已实现）：`shaders/` 和 `config/tuning.json` 每 0.5 秒检查修改时间，实测保存后约 0.1–0.5 s 生效；着色器编译失败时保留旧版本；tuning 坏 JSON 时保留旧值。F1 面板（double 滑条和取色器）保存时把改过的项标记为 `_owner: human`。tuning 的哈希写进回放文件头。
 - **场景**：`sandbox`（测试夹具：键盘推着走的小球，D009）、`box_test`（只有箱子，键盘直接产生 BoxInput）、`ride_flat`（平地 + 方块车）、`city`、`game`（完整一局）。
 
 ## 4. 箱内
