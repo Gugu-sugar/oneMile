@@ -1,25 +1,258 @@
 {
-  "sandbox": {
-    "accel": {
-      "value": 8.132,
-      "min": 0.0,
-      "max": 10.0,
-      "desc": "油门加速度 m/s²",
-      "_owner": "human"
-    },
-    "brake": {
-      "value": 9.728,
-      "min": 0.0,
+  "cam": {
+    "distance": {
+      "value": 5.0,
+      "min": 1.0,
       "max": 20.0,
-      "desc": "轻刹（S）减速度 m/s²",
-      "_owner": "human"
+      "desc": "相机在车后方的水平距离 m"
     },
-    "drag": {
-      "value": 0.202,
+    "fov": {
+      "value": 60.0,
+      "min": 30.0,
+      "max": 100.0,
+      "desc": "垂直视角（度）"
+    },
+    "height": {
+      "value": 2.4,
+      "min": 0.2,
+      "max": 10.0,
+      "desc": "相机离地高度 m"
+    },
+    "look_ahead": {
+      "value": 3.0,
+      "min": 0.0,
+      "max": 15.0,
+      "desc": "相机注视点在车前方多远 m"
+    },
+    "look_height": {
+      "value": 1.0,
+      "min": 0.0,
+      "max": 3.0,
+      "desc": "相机注视点离地高度 m"
+    },
+    "yaw_tau": {
+      "value": 0.35,
+      "min": 0.01,
+      "max": 2.0,
+      "desc": "相机航向追随车头的时间常数 s（越大转弯时越能看到车的侧面）"
+    }
+  },
+  "fog": {
+    "density": {
+      "value": 0.006,
+      "min": 0.0,
+      "max": 0.05,
+      "desc": "雾的浓度 1/m（雾色 = sky.horizon）"
+    }
+  },
+  "ground": {
+    "color": {
+      "value": [
+        0.32,
+        0.34,
+        0.33
+      ],
+      "desc": "地面底色"
+    },
+    "line": {
+      "value": [
+        0.55,
+        0.58,
+        0.56
+      ],
+      "desc": "地面网格线颜色"
+    }
+  },
+  "light": {
+    "ambient_ground": {
+      "value": [
+        0.18,
+        0.16,
+        0.14
+      ],
+      "desc": "环境光：朝下的面"
+    },
+    "ambient_sky": {
+      "value": [
+        0.35,
+        0.42,
+        0.55
+      ],
+      "desc": "环境光：朝上的面"
+    },
+    "azimuth": {
+      "value": 230.0,
+      "min": 0.0,
+      "max": 360.0,
+      "desc": "太阳方位角（度，从 +X 轴逆时针，俯视）"
+    },
+    "elevation": {
+      "value": 35.0,
+      "min": 5.0,
+      "max": 90.0,
+      "desc": "太阳高度角（度）"
+    },
+    "sun": {
+      "value": [
+        1.0,
+        0.95,
+        0.85
+      ],
+      "desc": "太阳光颜色（也是强度）"
+    }
+  },
+  "ride": {
+    "air": {
+      "value": 0.004,
+      "min": 0.0,
+      "max": 0.05,
+      "desc": "空气阻力系数：减速度 = air·v²"
+    },
+    "base_speed_kmh": {
+      "value": 13.0,
+      "min": 1.0,
+      "max": 40.0,
+      "desc": "恒扭矩→恒功率的拐点车速 km/h；之后加速度 ∝ 1/v，越小后段越肉"
+    },
+    "box_back": {
+      "value": 0.15,
+      "min": -0.5,
+      "max": 1.0,
+      "desc": "保温箱中心在后轴后方的距离 m"
+    },
+    "box_height": {
+      "value": 1.0,
+      "min": 0.3,
+      "max": 2.0,
+      "desc": "保温箱中心离地高度 m"
+    },
+    "brake_hard": {
+      "value": 7.0,
+      "min": 1.0,
+      "max": 15.0,
+      "desc": "急刹（空格）减速度 m/s²"
+    },
+    "brake_hard_rise": {
+      "value": 0.08,
+      "min": 0.01,
+      "max": 1.0,
+      "desc": "急刹力度建立时间 s"
+    },
+    "brake_light": {
+      "value": 2.5,
+      "min": 0.5,
+      "max": 10.0,
+      "desc": "轻刹（S）减速度 m/s²"
+    },
+    "brake_light_rise": {
+      "value": 0.3,
+      "min": 0.01,
+      "max": 2.0,
+      "desc": "轻刹力度建立时间 s（越长越柔和）"
+    },
+    "brake_release": {
+      "value": 0.1,
+      "min": 0.01,
+      "max": 1.0,
+      "desc": "松开刹车后力度回落时间 s"
+    },
+    "launch_accel": {
+      "value": 5.0,
+      "min": 0.5,
+      "max": 10.0,
+      "desc": "起步（低速恒扭矩段）满油门净加速度 m/s²，越大越「窜」"
+    },
+    "lean_ratio": {
+      "value": 1.0,
+      "min": 0.0,
+      "max": 1.5,
+      "desc": "倾角比例：1 = 物理真实；调小 → 车身倒得少、箱子横向甩得多"
+    },
+    "lean_tau": {
+      "value": 0.15,
+      "min": 0.01,
+      "max": 1.0,
+      "desc": "倾角追随的时间常数 s（越大车身反应越慢）"
+    },
+    "max_lat_accel": {
+      "value": 4.0,
+      "min": 0.5,
+      "max": 9.0,
+      "desc": "高速转弯横向加速度上限 m/s²（越大越甩）"
+    },
+    "min_turn_radius": {
+      "value": 2.5,
+      "min": 0.5,
+      "max": 20.0,
+      "desc": "低速时最小转弯半径 m"
+    },
+    "roll": {
+      "value": 0.15,
       "min": 0.0,
       "max": 2.0,
-      "desc": "线性阻力系数 1/s：松开油门后速度衰减的快慢",
-      "_owner": "human"
+      "desc": "滚动阻力 m/s²：松油门后的基础减速"
+    },
+    "steer_return": {
+      "value": 0.2,
+      "min": 0.02,
+      "max": 2.0,
+      "desc": "松开 A/D 后转向回正的时间 s"
+    },
+    "steer_rise": {
+      "value": 0.3,
+      "min": 0.02,
+      "max": 2.0,
+      "desc": "按住 A/D 后转向打满的时间 s"
+    },
+    "throttle_fall": {
+      "value": 0.2,
+      "min": 0.02,
+      "max": 2.0,
+      "desc": "松开 W 后油门回落到 0 的时间 s"
+    },
+    "throttle_gamma": {
+      "value": 0.5,
+      "min": 0.2,
+      "max": 2.0,
+      "desc": "出力 = 油门力度^gamma；<1 拧一点就有大半劲，=1 线性"
+    },
+    "throttle_rise": {
+      "value": 0.6,
+      "min": 0.05,
+      "max": 3.0,
+      "desc": "按住 W 后油门从 0 到满的时间 s"
+    },
+    "top_speed_kmh": {
+      "value": 40.0,
+      "min": 10.0,
+      "max": 80.0,
+      "desc": "最高速度 km/h"
+    },
+    "top_taper": {
+      "value": 1.0,
+      "min": 0.1,
+      "max": 5.0,
+      "desc": "离最高速还差多少 m/s 时开始收油（越大越早变平缓）"
+    }
+  },
+  "sandbox": {
+    "accel": {
+      "value": 3.0,
+      "min": 0.0,
+      "max": 10.0,
+      "desc": "油门加速度 m/s²"
+    },
+    "brake": {
+      "value": 5.0,
+      "min": 0.0,
+      "max": 20.0,
+      "desc": "轻刹（S）减速度 m/s²"
+    },
+    "drag": {
+      "value": 0.3,
+      "min": 0.0,
+      "max": 2.0,
+      "desc": "线性阻力系数 1/s：松开油门后速度衰减的快慢"
     },
     "hard_brake": {
       "value": 12.0,
@@ -43,19 +276,17 @@
   "sky": {
     "horizon": {
       "value": [
-        0.0,
-        0.0,
-        0.8823529481887817
+        0.62,
+        0.74,
+        0.86
       ],
-      "desc": "背景渐变：地平线（屏幕底部）颜色",
-      "_owner": "human"
+      "desc": "背景渐变：地平线（屏幕底部）颜色"
     },
     "vignette": {
-      "value": 0.581,
+      "value": 0.6,
       "min": 0.0,
       "max": 1.0,
-      "desc": "暗角强度",
-      "_owner": "human"
+      "desc": "暗角强度"
     },
     "zenith": {
       "value": [

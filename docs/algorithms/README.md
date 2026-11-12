@@ -11,6 +11,7 @@
 7. **参考文献**
 
 ## 计划中的篇目
+- [x] [vehicle-bicycle.md](vehicle-bicycle.md) —— 电瓶车运动学模型、倾角与 BoxInput（T003）
 - [ ] soup-shallow-water.md —— 虚拟管道法浅水方程与溢出
 - [ ] box-frame-gravity.md —— 非惯性系与等效重力
 - [ ] fries-rigid-body.md —— 胶囊刚体与序列冲量

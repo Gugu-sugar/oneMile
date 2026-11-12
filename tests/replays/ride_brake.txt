@@ -1,0 +1,7 @@
+# ride_flat 刹车脚本（A2）：加速到最高速 → 轻刹 1.5 秒 → 再加速 → 急刹到停（120 步 = 1 秒）
+{"format":"delivery-replay","version":1,"scene":"ride_flat","tuningHash":""}
+0 W
+720 S
+900 W
+1500 SPACE
+1800 END

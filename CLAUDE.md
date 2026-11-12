@@ -63,12 +63,14 @@ $E --replay tests/replays/sandbox_drive.txt --fps-cap 30 --hidden --log out/a.cs
 $E --replay tests/replays/sandbox_drive.txt --fast --hidden --log out/b.csv && diff out/a.csv out/b.csv
 $E --record out/my.txt                                     # 人手动操作并录制（关窗口时写入 END）
 $E --frames 30 --gl-selftest                               # 确认 GL debug 回调生效
+$E --scene ride_flat                                        # T003 起：平地骑方块车（W/S/空格/A/D，R 复位）
+$E --scene ride_flat --replay tests/replays/ride_turn.txt --fast --hidden --log out/turn.csv   # 车辆回放：ride_accel / ride_brake / ride_turn
 ```
 - 退出码：0 正常 / 1 启动失败（参数、场景、回放文件）/ 2 运行中出现意外 GL 错误。
 - 日志前缀：`[INFO]` `[WARN]` `[GL ERROR]` `[GL WARN]` `[FATAL]`，自测时 grep `[GL ERROR]`。
 - **用 `--steps N` 或回放文件的 `END` 控制时长，不要用 `--frames`**：`--hidden`/`--fast`/`--fps-cap` 会关闭 vsync，帧数和物理时间不再对应。
 - 回放文件格式见 `src/core/replay.h` 的注释；测试脚本放 `tests/replays/`（进 git），自测产物一律放 `out/`（不进 git）。截图必须用 Read 打开亲眼看。
-- 新场景：实现 `core::Scene`，在 `src/game/scenes/register.cpp` 里注册。`fixedUpdate` 里只能读 `InputState`，不能读键盘、时钟或随机数，否则回放不可复现。
+- 新场景：实现 `core::Scene`，在 `src/game/scenes/register.cpp` 里注册。`fixedUpdate` 里只能读 `InputState`，不能读键盘、时钟或全局随机数（`rand`、`random_device`），否则回放不可复现；需要随机（城市生成、杂物、突发意外）时用场景持有的带种子 PRNG，种子写进回放文件头（tech-spec §5）。
 - **调参**：可调数值用 `core::Tuning::instance().def("组.名", 默认, 最小, 最大, "说明")` 登记（在场景构造函数里），用 `f("组.名")` 读取；`config/tuning.json` 会自动补全。带 `"_owner": "human"` 的项是人拍板的，**不得修改**。F1 打开面板。
 - **着色器**：放在 `shaders/`，用 `gfx::Shader::load("shaders/x.vert", "shaders/x.frag")` 加载，运行中改动会自动热重载；报错格式是 `[SHADER ERROR] 文件:行:`。GL 资源在第一次 `render` 时懒加载（单元测试没有 GL 上下文）。
 - 自测时如果临时改了 `shaders/` 或 `config/`，测完必须还原（先备份到 scratchpad，最后用 cmp 确认）。
@@ -77,6 +79,7 @@ $E --frames 30 --gl-selftest                               # 确认 GL debug 回
 - 目录：`src/core` `src/gfx` `src/box` `src/ride` `src/game` `src/ui`；`shaders/`；`config/`；`third_party/`（只放 vendored 源码，不改）
 - 命名：类型 `PascalCase`，函数和变量 `camelCase`，成员变量 `m_` 前缀，常量 `kName`
 - 物理固定步长 120 Hz（箱内子步 240 Hz），渲染与物理解耦；模拟代码不依赖帧率
+- 坐标约定（T003 起）：世界 Y 向上，右手系；车头（航向 0）朝 -Z，左转航向增大；车身/箱子坐标系 x 右、y 上、z 后。BoxInput 一律在箱子坐标系里
 - 所有可调数值走 `config/tuning.json`，不在代码里写魔法数字
 - 核心算法（浅水方程、刚体求解、PBR、阴影）必须写清楚注释，并同步写进 `docs/algorithms/`，保证人答辩时能讲明白
 - 代码注释和文档用中文，标识符用英文

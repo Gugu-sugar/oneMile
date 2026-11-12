@@ -1,0 +1,5 @@
+# ride_flat 加速脚本（A1）：静止按住 W 6 秒，松开滑行 3 秒（120 步 = 1 秒）
+{"format":"delivery-replay","version":1,"scene":"ride_flat","tuningHash":""}
+0 W
+720 -
+1080 END

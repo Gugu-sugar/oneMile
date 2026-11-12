@@ -1,0 +1,9 @@
+# ride_flat 转弯脚本：起步加速 4 秒到接近最高速，左转 2 秒，回正，右转，松开（120 步 = 1 秒）
+{"format":"delivery-replay","version":1,"scene":"ride_flat","tuningHash":""}
+0 W
+480 W A
+720 W
+840 W D
+1080 W
+1200 -
+1320 END
