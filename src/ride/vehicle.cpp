@@ -37,7 +37,7 @@ const std::vector<VehicleParamSpec>& vehicleParamSpecs() {
         {"ride.max_lat_accel", &P::maxLatAccel, 0.5, 9.0, "高速转弯横向加速度上限 m/s²（越大越甩）"},
         {"ride.steer_rise", &P::steerRise, 0.02, 2.0, "按住 A/D 后转向打满的时间 s"},
         {"ride.steer_return", &P::steerReturn, 0.02, 2.0, "松开 A/D 后转向回正的时间 s"},
-        {"ride.lean_tau", &P::leanTau, 0.01, 1.0, "倾角追随的时间常数 s（越大车身反应越慢）"},
+        {"ride.lean_tau", &P::leanTau, 0.01, 1.0, "倾角追随的等效时间常数 s（二阶临界阻尼）：越大车身反应越慢、入弯甩得越轻"},
         {"ride.lean_ratio", &P::leanRatio, 0.0, 1.5, "倾角比例：1 = 物理真实；调小 → 车身倒得少、箱子横向甩得多"},
         {"ride.box_height", &P::boxHeight, 0.3, 2.0, "保温箱中心离地高度 m"},
         {"ride.box_back", &P::boxBack, -0.5, 1.0, "保温箱中心在后轴后方的距离 m"},
@@ -113,10 +113,23 @@ void Vehicle::step(const VehicleControls& c, const VehicleParams& p, double dt) 
     const double yawRate = s.speed * kappa;                   // ω = v·κ：停着时不转
     s.heading += yawRate * dt;                                // 半隐式欧拉：用新速度、新曲率
 
-    // ---- 4. 倾角：车身倒向「重力 + 离心力」的合力方向，再低通平滑 ----
-    //   tan φ = 横向加速度 / g = v²κ / g
+    // ---- 4. 倾角：车身倒向「重力 + 离心力」的合力方向，再二阶平滑 ----
+    //   目标：tan φ* = 横向加速度 / g = v²κ / g
+    //   跟随：临界阻尼二阶系统 φ̈ = ω²(φ* − φ) − 2ω·φ̇，ω = 2/τ。
+    //   为什么不用一阶低通（T003 原来的做法）：一阶低通只保证 φ、φ̇ 连续，目标一开始变化，
+    //   φ̈ 就阶跃到 (dφ*/dt)/τ。箱子在高处，横向加速度 ≈ h·φ̈，于是入弯第一步就被甩 8 m/s²（L005 §2.5）。
+    //   二阶跟随让 φ̈ 也从 0 连续建立。ω = 2/τ 使斜坡输入的稳态滞后（2r/ω）与原来的一阶（rτ）相同。
+    //   离散化：本步内把 φ* 当常数，用临界阻尼的解析解推进 dt，任意 ω·dt 都稳定，不依赖帧率：
+    //     e = φ − φ*，  e(t) = (e₀ + (φ̇₀ + ω e₀)t)·e^{−ωt}，  φ̇(t) = (φ̇₀ − ω(φ̇₀ + ω e₀)t)·e^{−ωt}
     const double leanTarget = p.leanRatio * std::atan(s.speed * s.speed * kappa / kG);
-    s.lean += (leanTarget - s.lean) * (1.0 - std::exp(-dt / p.leanTau));
+    {
+        const double w = 2.0 / p.leanTau;
+        const double e0 = s.lean - leanTarget, v0 = s.leanRate;
+        const double k = v0 + w * e0;
+        const double decay = std::exp(-w * dt);
+        s.lean = leanTarget + (e0 + k * dt) * decay;
+        s.leanRate = (v0 - w * k * dt) * decay;
+    }
 
     // ---- 5. 位置：沿车头方向前进 ----
     const glm::dvec3 forward(-std::sin(s.heading), 0.0, -std::cos(s.heading));

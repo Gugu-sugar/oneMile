@@ -1,0 +1,249 @@
+#include "box/box_scene.h"
+
+#include <glad/gl.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <functional>
+
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtx/quaternion.hpp>
+
+#include "core/tuning.h"
+
+namespace box {
+namespace {
+
+constexpr float kPi = 3.14159265358979f;
+constexpr float kG = 9.81f;
+
+// 占位造型的颜色（不影响模拟，所以不进 tuning；T005/W4 换成正式材质）
+constexpr glm::vec3 kWallColor(0.72f, 0.74f, 0.76f);   // 保温箱内衬（银灰）
+constexpr glm::vec3 kFloorColor(0.55f, 0.57f, 0.60f);
+constexpr glm::vec3 kBowlColor(0.93f, 0.91f, 0.86f);   // 白瓷碗
+constexpr glm::vec3 kGeffColor(0.95f, 0.30f, 0.15f);   // 等效重力箭头（橙红）
+constexpr glm::vec3 kRefColor(0.45f, 0.45f, 0.50f);    // 静止重力参考箭头（灰）
+constexpr float kWallThickness = 0.02f;
+
+glm::vec3 toVec3(const std::array<double, 3>& c) {
+    return {static_cast<float>(c[0]), static_cast<float>(c[1]), static_cast<float>(c[2])};
+}
+
+// 旋转体（lathe）：给一条剖面曲线 profile(s) → (r, y, 法线的 r 分量, 法线的 y 分量)，
+// 绕 y 轴转一圈生成网格。碗的内壁、外壁、碗沿都是这样生成的。
+using Profile = std::function<glm::vec4(float s)>;
+void addLathe(const Profile& profile, int segments, int rings, std::vector<gfx::Vertex>& v,
+              std::vector<uint32_t>& idx) {
+    const auto base = static_cast<uint32_t>(v.size());
+    for (int i = 0; i <= rings; ++i) {
+        const glm::vec4 p = profile(static_cast<float>(i) / static_cast<float>(rings));
+        for (int j = 0; j <= segments; ++j) {
+            const float th = 2.0f * kPi * static_cast<float>(j) / static_cast<float>(segments);
+            const float c = std::cos(th), s = std::sin(th);
+            v.push_back({{p.x * c, p.y, p.x * s}, glm::normalize(glm::vec3(p.z * c, p.w, p.z * s))});
+        }
+    }
+    const auto stride = static_cast<uint32_t>(segments + 1);
+    for (int i = 0; i < rings; ++i)
+        for (int j = 0; j < segments; ++j) {
+            const uint32_t a = base + static_cast<uint32_t>(i) * stride + static_cast<uint32_t>(j);
+            const uint32_t b = a + stride;
+            idx.insert(idx.end(), {a, b, a + 1, a + 1, b, b + 1});
+        }
+}
+
+}  // namespace
+
+void bowlMeshData(const BoxGeometry& g, int segments, int rings, std::vector<gfx::Vertex>& v,
+                  std::vector<uint32_t>& idx) {
+    v.clear();
+    idx.clear();
+    const float R = g.bowlRadius, D = g.bowlDepth, t = g.bowlThickness;
+    const float yb = g.bowlBottomY(), yf = g.floorY();
+    // 内壁：y = yb + a·r²，a = D/R²。曲面 F = y − a r² 的梯度是 (−2ar, 1)，指向碗里（朝上、朝中心）
+    const float a = D / (R * R);
+    addLathe([&](float s) {
+        const float r = s * R;
+        return glm::vec4(r, yb + a * r * r, -2.0f * a * r, 1.0f);
+    }, segments, rings, v, idx);
+    // 外壁：从箱底 yf 开始的抛物面，在 r = R+t 处与碗沿同高；法线朝外、朝下
+    const float Ro = R + t, ao = (D + t) / (Ro * Ro);
+    addLathe([&](float s) {
+        const float r = s * Ro;
+        return glm::vec4(r, yf + ao * r * r, 2.0f * ao * r, -1.0f);
+    }, segments, rings, v, idx);
+    // 碗沿：r 从 R 到 R+t 的平环，法线朝上
+    addLathe([&](float s) { return glm::vec4(R + s * t, yb + D, 0.0f, 1.0f); }, segments, 1, v, idx);
+}
+
+BoxScene::BoxScene() {
+    auto& tu = core::Tuning::instance();
+    const BoxGeometry d;
+    tu.def("box.inner_width", d.innerWidth, 0.2, 0.8, "保温箱内宽和内深 m");
+    tu.def("box.inner_height", d.innerHeight, 0.2, 0.8, "保温箱内高 m");
+    tu.def("bowl.radius", d.bowlRadius, 0.03, 0.15, "碗口内半径 m（T005 汤用同一剖面）");
+    tu.def("bowl.depth", d.bowlDepth, 0.02, 0.12, "碗内深 m：内壁为抛物面 y = 碗底 + 深·(r/半径)²");
+    tu.def("bowl.thickness", d.bowlThickness, 0.002, 0.02, "碗壁厚 m");
+    tu.def("boxview.cam_pitch", 65.0, 20.0, 89.0, "箱子视口相机的俯角（度）：越大越接近正上方俯视");
+    tu.def("boxview.cam_dist", 1.15, 0.3, 2.0, "箱子视口相机到碗心的距离 m");
+    tu.def("boxview.fov", 40.0, 15.0, 90.0, "箱子视口相机的垂直视角（度）");
+    tu.def("boxview.arrow_len", 0.12, 0.02, 0.4, "等效重力箭头长度 m（|g_eff| = 9.81 时的长度）");
+    tu.def("boxview.arrow_height", 0.10, 0.0, 0.3, "箭头起点在碗沿上方多高 m");
+    tu.def("boxview.near_wall_alpha", 0.25, 0.0, 1.0, "靠相机那面箱壁的不透明度：1 = 实心，0 = 不画");
+    tu.defColor("boxview.clear", {0.10, 0.10, 0.12}, "箱子视口背景色");
+}
+
+BoxScene::~BoxScene() = default;
+
+BoxGeometry BoxScene::readGeometry() {
+    const auto& tu = core::Tuning::instance();
+    BoxGeometry g;
+    g.innerWidth = static_cast<float>(tu.f("box.inner_width"));
+    g.innerHeight = static_cast<float>(tu.f("box.inner_height"));
+    g.bowlRadius = static_cast<float>(tu.f("bowl.radius"));
+    g.bowlDepth = static_cast<float>(tu.f("bowl.depth"));
+    g.bowlThickness = static_cast<float>(tu.f("bowl.thickness"));
+    return g;
+}
+
+void BoxScene::reset() {
+    m_in = BoxInput{};
+    m_geffPrev = m_geffCurr = m_in.effectiveGravity();
+}
+
+void BoxScene::step(const BoxInput& in, double /*dt*/) {
+    m_in = in;
+    m_geffPrev = m_geffCurr;
+    m_geffCurr = in.effectiveGravity();
+}
+
+void BoxScene::initGL() {
+    m_glTried = true;
+    m_lambert.load("shaders/lambert.vert", "shaders/lambert.frag");
+    std::vector<gfx::Vertex> v;
+    std::vector<uint32_t> i;
+    gfx::Mesh::cubeData(v, i);
+    m_cube.create(v, i);
+}
+
+void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
+    if (w <= 0 || h <= 0) return;
+    if (!m_glTried) initGL();
+    if (!m_fbo.ensureSize(w, h)) return;
+    const auto& tu = core::Tuning::instance();
+    const BoxGeometry g = readGeometry();
+
+    // 碗的参数在面板里改了 → 重建网格（只在变化时发生）
+    if (!m_bowl.valid() || g.bowlRadius != m_bowlBuiltFor.bowlRadius || g.bowlDepth != m_bowlBuiltFor.bowlDepth ||
+        g.bowlThickness != m_bowlBuiltFor.bowlThickness || g.innerHeight != m_bowlBuiltFor.innerHeight) {
+        std::vector<gfx::Vertex> v;
+        std::vector<uint32_t> i;
+        bowlMeshData(g, 48, 12, v, i);
+        m_bowl.create(v, i);
+        m_bowlBuiltFor = g;
+    }
+
+    m_fbo.bind();
+    const glm::vec3 clear = toVec3(tu.color("boxview.clear"));
+    glClearColor(clear.r, clear.g, clear.b, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    if (m_lambert.loaded()) {
+        // ---- 相机：在箱子后上方（+z、+y），看向碗心。箱子坐标系里固定不动 ----
+        const glm::vec3 target(0.0f, g.bowlBottomY() + 0.5f * g.bowlDepth, 0.0f);
+        const float pitch = glm::radians(static_cast<float>(tu.f("boxview.cam_pitch")));
+        const float dist = static_cast<float>(tu.f("boxview.cam_dist"));
+        m_camera.target = target;
+        m_camera.eye = target + dist * glm::vec3(0.0f, std::sin(pitch), std::cos(pitch));
+        m_camera.fovYDeg = static_cast<float>(tu.f("boxview.fov"));
+        m_camera.nearZ = 0.02f;
+        m_camera.farZ = 10.0f;
+        // 投影的宽高比 = 这张 FBO 的宽高比 = 右下格的宽高比，所以不会拉伸
+        const glm::mat4 viewProj = m_camera.proj(static_cast<float>(w) / static_cast<float>(h)) * m_camera.view();
+
+        m_lambert.use();
+        m_lambert.set("uViewProj", viewProj);
+        m_lambert.set("uLightDir", glm::normalize(glm::vec3(0.3f, 1.0f, 0.5f)));  // 箱口上方的光
+        m_lambert.set("uSunColor", glm::vec3(0.75f));
+        m_lambert.set("uAmbientSky", glm::vec3(0.40f));
+        m_lambert.set("uAmbientGround", glm::vec3(0.20f));
+        m_lambert.set("uCamPos", m_camera.eye);
+        m_lambert.set("uFogColor", clear);
+        m_lambert.set("uFogDensity", 0.0f);
+
+        auto drawCube = [&](const glm::mat4& model, const glm::vec3& color) {
+            m_lambert.set("uModel", model);
+            m_lambert.set("uColor", color);
+            m_cube.draw();
+        };
+        auto box = [&](const glm::vec3& c, const glm::vec3& s, const glm::vec3& color) {
+            drawCube(glm::translate(glm::mat4(1.0f), c) * glm::scale(glm::mat4(1.0f), s), color);
+        };
+
+        glEnable(GL_DEPTH_TEST);
+        // ---- 箱底和四壁（没有盖子） ----
+        const float W = g.innerWidth, H = g.innerHeight, T = kWallThickness;
+        const float hw = 0.5f * W, hh = 0.5f * H;
+        box({0.0f, -hh - 0.5f * T, 0.0f}, {W + 2 * T, T, W + 2 * T}, kFloorColor);
+        box({-hw - 0.5f * T, 0.0f, 0.0f}, {T, H, W + 2 * T}, kWallColor);  // 左
+        box({hw + 0.5f * T, 0.0f, 0.0f}, {T, H, W + 2 * T}, kWallColor);   // 右
+        box({0.0f, 0.0f, -hw - 0.5f * T}, {W, H, T}, kWallColor);          // 前（车头方向）
+
+        // ---- 碗 ----
+        m_lambert.set("uModel", glm::mat4(1.0f));
+        m_lambert.set("uColor", kBowlColor);
+        m_bowl.draw();
+
+        // ---- 后壁（靠相机的那面）：半透明，不挡视线 ----
+        //   透明物体要在所有不透明物体**之后**画：混合公式 结果 = α·新颜色 + (1−α)·已有颜色，
+        //   「已有颜色」必须是它后面的东西（碗、箱底）已经画好的结果。
+        //   不透明度用常量混合（glBlendColor）给出，不用改 lambert 着色器。
+        //   关掉深度写入：它不应挡住之后画的东西（目前只有箭头，箭头本来就不做深度测试）。
+        const float nearAlpha = static_cast<float>(tu.f("boxview.near_wall_alpha"));
+        if (nearAlpha > 0.0f) {
+            const bool blend = nearAlpha < 1.0f;
+            if (blend) {
+                glEnable(GL_BLEND);
+                glBlendColor(0.0f, 0.0f, 0.0f, nearAlpha);
+                glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA);
+                glDepthMask(GL_FALSE);
+            }
+            box({0.0f, 0.0f, hw + 0.5f * T}, {W, H, T}, kWallColor);
+            if (blend) {
+                glDepthMask(GL_TRUE);
+                glDisable(GL_BLEND);
+            }
+        }
+
+        // ---- 箭头：始终画在最上层（关深度测试），不被碗挡住 ----
+        //   灰：静止时的重力 (0,-9.81,0)；橙红：当前的等效重力 g_eff（插值后）
+        //   加速 → 箭头向后（朝相机、画面下方）倒；左转（箱子不倾斜时）→ 箭头向右倒
+        glDisable(GL_DEPTH_TEST);
+        const glm::vec3 origin(0.0f, g.bowlBottomY() + g.bowlDepth + static_cast<float>(tu.f("boxview.arrow_height")), 0.0f);
+        const float len0 = static_cast<float>(tu.f("boxview.arrow_len"));
+        auto arrow = [&](const glm::vec3& vec, const glm::vec3& color, float width) {
+            const float mag = glm::length(vec);
+            if (mag < 1e-4f) return;
+            const glm::vec3 dir = vec / mag;
+            const float len = len0 * mag / kG;
+            // 把单位立方体的 +y 轴转到 dir 方向（四元数「从 a 转到 b」）
+            const glm::mat4 rot = glm::toMat4(glm::rotation(glm::vec3(0.0f, 1.0f, 0.0f), dir));
+            const glm::mat4 at = glm::translate(glm::mat4(1.0f), origin) * rot;
+            const float headLen = std::min(0.3f * len, 2.5f * width);
+            drawCube(at * glm::translate(glm::mat4(1.0f), {0.0f, 0.5f * (len - headLen), 0.0f}) *
+                         glm::scale(glm::mat4(1.0f), {width, len - headLen, width}),
+                     color);
+            drawCube(at * glm::translate(glm::mat4(1.0f), {0.0f, len - 0.5f * headLen, 0.0f}) *
+                         glm::scale(glm::mat4(1.0f), {2.2f * width, headLen, 2.2f * width}),
+                     color);
+        };
+        arrow({0.0f, -kG, 0.0f}, kRefColor, 0.006f);
+        arrow(glm::mix(m_geffPrev, m_geffCurr, static_cast<float>(alpha)), kGeffColor, 0.009f);
+    }
+
+    gfx::Framebuffer::bindDefault();
+    m_fbo.blitToDefault(x, y, w, h);
+}
+
+}  // namespace box

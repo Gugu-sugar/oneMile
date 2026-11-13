@@ -72,6 +72,10 @@ RideFlatScene::RideFlatScene() {
     t.defColor("sky.horizon", {0.62, 0.74, 0.86}, "背景渐变：地平线（屏幕底部）颜色");
     t.defColor("sky.zenith", {0.16, 0.30, 0.55}, "背景渐变：天顶（屏幕顶部）颜色");
     t.def("sky.vignette", 0.6, 0.0, 1.0, "暗角强度");
+    const ui::LayoutParams lp;
+    t.def("layout.right_frac", lp.rightFrac, 0.1, 0.6, "右栏（手机 + 保温箱）占窗口宽度的比例");
+    t.def("layout.phone_frac", lp.phoneFrac, 0.1, 0.9, "手机面板占右栏高度的比例（其余是保温箱）");
+    t.def("layout.gap", lp.gap, 0.0, 32.0, "各块之间的缝隙（像素）");
     reset();
 }
 
@@ -89,6 +93,7 @@ ride::VehicleParams RideFlatScene::readParams() const {
 
 void RideFlatScene::reset() {
     m_vehicle.reset();
+    m_box.reset();
     m_curr = m_vehicle.state();
     m_prev = m_curr;
     m_camYaw = m_camYawPrev = m_curr.heading;
@@ -140,6 +145,7 @@ void RideFlatScene::fixedUpdate(const core::InputState& in, double dt) {
     m_prev = m_curr;
     m_vehicle.step(c, readParams(), dt);
     m_curr = m_vehicle.state();
+    m_box.step(m_vehicle.boxInput(), dt);  // 车 → 箱子：单向耦合，箱子不反过来影响车
 
     // 相机航向一阶低通追随车头：转弯时相机慢半拍，能看到车身的侧面和倾斜
     const double tau = core::Tuning::instance().f("cam.yaw_tau");
@@ -210,6 +216,25 @@ void RideFlatScene::render(const core::RenderContext& ctx, double alpha) {
     if (ctx.width <= 0 || ctx.height <= 0) return;
     const auto& t = core::Tuning::instance();
 
+    // ---- 三栏布局（D012）：窗口尺寸 → 三个矩形，每块用自己的视口和宽高比 ----
+    ui::LayoutParams lp;
+    lp.rightFrac = t.f("layout.right_frac");
+    lp.phoneFrac = t.f("layout.phone_frac");
+    lp.gap = static_cast<int>(std::lround(t.f("layout.gap")));
+    const ui::Layout L = ui::computeLayout(ctx.width, ctx.height, ui::LayoutMode::Split, lp);
+
+    if (!L.ride.empty()) drawRide(L.ride, alpha);
+    // 保温箱：先画进自己的 FBO，再 1:1 拷到右下格
+    m_box.renderTo(L.box.x, L.box.y, L.box.w, L.box.h, alpha);
+    glViewport(0, 0, ctx.width, ctx.height);  // 交还整个窗口（ImGui 会画满全屏）
+    if (!L.phone.empty()) drawPhonePanel(L.phone, ctx.height);
+}
+
+void RideFlatScene::drawRide(const ui::Rect& r, double alpha) {
+    const auto& t = core::Tuning::instance();
+    // 视口只覆盖左格：NDC 的 [-1,1]² 映射到这个矩形。天空的全屏三角形也就只铺满左格
+    glViewport(r.x, r.y, r.w, r.h);
+
     drawSky();
 
     // ---- 渲染插值：画面落在两个物理步之间 ----
@@ -227,8 +252,8 @@ void RideFlatScene::render(const core::RenderContext& ctx, double alpha) {
                    glm::vec3(0, static_cast<float>(t.f("cam.height")), 0);
     m_camera.target = carPos + camFwd * static_cast<float>(t.f("cam.look_ahead")) +
                       glm::vec3(0, static_cast<float>(t.f("cam.look_height")), 0);
-    const glm::mat4 viewProj =
-        m_camera.proj(static_cast<float>(ctx.width) / static_cast<float>(ctx.height)) * m_camera.view();
+    // 宽高比按左格算：用整个窗口的宽高比会把画面横向压扁
+    const glm::mat4 viewProj = m_camera.proj(r.aspect()) * m_camera.view();
 
     // ---- 光照参数（两个着色器共用） ----
     const double az = glm::radians(t.f("light.azimuth")), el = glm::radians(t.f("light.elevation"));
@@ -274,6 +299,30 @@ void RideFlatScene::render(const core::RenderContext& ctx, double alpha) {
                 kBoxSize, kBoxColor);
     }
     glDisable(GL_DEPTH_TEST);  // 交还给 ImGui（它自己也会设置，这里只是保持状态整洁）
+}
+
+void RideFlatScene::drawPhonePanel(const ui::Rect& r, int windowHeight) {
+    // 手机面板（占位）：ImGui 窗口钉在右上格。ImGui 原点在左上、单位是逻辑像素，要换算
+    const ImGuiIO& io = ImGui::GetIO();
+    const float sx = io.DisplayFramebufferScale.x > 0 ? io.DisplayFramebufferScale.x : 1.0f;
+    const float sy = io.DisplayFramebufferScale.y > 0 ? io.DisplayFramebufferScale.y : 1.0f;
+    ImGui::SetNextWindowPos(ImVec2(static_cast<float>(r.x) / sx, static_cast<float>(r.toTopLeftY(windowHeight)) / sy));
+    ImGui::SetNextWindowSize(ImVec2(static_cast<float>(r.w) / sx, static_cast<float>(r.h) / sy));
+    ImGui::SetNextWindowBgAlpha(1.0f);
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
+                                   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+                                   ImGuiWindowFlags_NoBringToFrontOnFocus;
+    ImGui::Begin("手机（占位）", nullptr, flags);
+    const auto& s = m_curr;
+    ImGui::Text("车速  %.0f km/h", s.speed * 3.6);
+    ImGui::TextDisabled("订单：—（W5）");
+    ImGui::TextDisabled("剩余时间：—（W5）");
+    ImGui::TextDisabled("导航：—（W3）");
+    ImGui::Separator();
+    const glm::vec3 g = m_box.input().effectiveGravity();
+    ImGui::Text("箱内等效重力");
+    ImGui::Text("(%+.2f, %+.2f, %+.2f)", g.x, g.y, g.z);
+    ImGui::End();
 }
 
 void RideFlatScene::debugUI() {

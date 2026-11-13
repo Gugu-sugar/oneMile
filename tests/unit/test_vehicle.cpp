@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -179,4 +180,37 @@ TEST_CASE("车辆：同样的输入两次运行逐位相同") {
     CHECK(a.state().pos.x == b.state().pos.x);
     CHECK(a.state().pos.z == b.state().pos.z);
     CHECK(a.boxInput().linAccel.x == b.boxInput().linAccel.x);
+}
+
+TEST_CASE("车辆：倾角二阶平滑，入弯/出弯时箱子横向加速度不跳变（T003c）") {
+    // 与 ride_turn 回放相同：加速 4 s → 左转 2 s → 松开 1 s → 右转 2 s → 松开
+    VehicleParams p;
+    Vehicle v;
+    v.reset();
+    VehicleControls c;
+    c.throttle = true;
+    run(v, c, p, 4.0);
+    double maxStep = 0, prev = v.boxInput().linAccel.x;
+    auto phase = [&](bool left, bool right, double seconds) {
+        c.left = left;
+        c.right = right;
+        for (int i = 0; i < static_cast<int>(std::lround(seconds / kDt)); ++i) {
+            v.step(c, p, kDt);
+            const double ax = v.boxInput().linAccel.x;
+            maxStep = std::max(maxStep, std::abs(ax - prev));
+            prev = ax;
+        }
+    };
+    phase(true, false, 2.0);
+    phase(false, false, 1.0);
+    phase(false, true, 2.0);
+    phase(false, false, 1.0);
+    MESSAGE("横向加速度相邻两步最大变化 " << maxStep << " m/s²（一阶低通时约 12）");
+    CHECK(maxStep < 3.0);
+
+    // 复位后倾角速度也清零：静止时不会自己倒
+    v.reset();
+    CHECK(v.state().leanRate == 0.0);
+    run(v, VehicleControls{}, p, 1.0);
+    CHECK(v.state().lean == 0.0);
 }

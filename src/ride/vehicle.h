@@ -30,8 +30,8 @@ struct VehicleParams {
     double minTurnRadius = 2.5;     // 低速时的最小转弯半径 m
     double maxLatAccel = 4.0;       // 高速转弯时横向加速度的上限
     double steerRise = 0.3;         // 转向从 0 打满的时间 s
-    double steerReturn = 0.2;       // 松开 A/D 后回正的时间 s
-    double leanTau = 0.15;          // 倾角追随目标的时间常数 s
+    double steerReturn = 0.4;       // 松开 A/D 后回正的时间 s
+    double leanTau = 0.25;          // 倾角追随的等效时间常数 s（二阶临界阻尼，ω = 2/τ；斜坡输入时滞后与一阶 τ 相同）
     double leanRatio = 1.0;         // 倾角 = 物理倾角 × 这个比例（1 = 真实；见 T003 卡片）
     double boxHeight = 1.0;         // 保温箱中心离地高度 m
     double boxBack = 0.15;          // 保温箱中心在后轴后方多远 m
@@ -69,6 +69,7 @@ public:
         double brakeH = 0;     // 急刹力度 0..1
         double steer = 0;      // 转向量 -1..1（正 = 左）
         double lean = 0;       // 倾角 φ（弧度，正 = 向左倒）
+        double leanRate = 0;   // 倾角速度 φ̇（rad/s）：二阶跟随的第二个状态（T003c）
         double longAccel = 0;  // 本步的纵向加速度 dv/dt（给日志看）
     };
 

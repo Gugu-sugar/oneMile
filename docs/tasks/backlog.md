@@ -10,7 +10,8 @@
 | [T002a](T002a-time-replay.md) | 时间与回放：命令行、固定步长、录制回放、CSV、截图 | 完成 | T001 |
 | [T002b](T002b-hotreload-tuning.md) | 热重载与调参：着色器、tuning.json、F1 面板 | 完成 | T002a |
 | [T003](T003-ride-flat.md) | 方块车在平地上骑 + 跟随相机 | 完成 | T002b |
-| [T004](T004-box-viewport.md) | BoxInput + 三栏画面布局（多视口） | 待办 | T002b |
+| [T004](T004-box-viewport.md) | BoxInput + 三栏画面布局（多视口） | 完成 | T002b |
+| [T003c](T003c-lean-smoothing.md) | 倾角二阶平滑：去掉入弯、出弯的加速度尖峰 | 完成 | T003 |
 | [T005](T005-soup-v0.md) | 汤 v0：会晃、会洒、能统计体积 | 待办 | T004 |
 | [T003b](T003b-lean-dynamics.md) | 倾角动力学：会偏、要拽、到极限单脚撑地（排在 T005 之后，可能落到 W2） | 草稿 | T005 |
 

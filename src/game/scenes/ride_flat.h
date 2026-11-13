@@ -1,15 +1,19 @@
 #pragma once
+#include "box/box_scene.h"
 #include "core/scene.h"
 #include "gfx/camera.h"
 #include "gfx/mesh.h"
 #include "gfx/shader.h"
 #include "ride/vehicle.h"
+#include "ui/layout.h"
 
 namespace game {
 
 // T003：平地上骑方块车。W 油门、S 轻刹、空格 急刹、A/D 转向、R 复位。
 // 第三人称跟随相机（不随车身倾斜，所以能看到车倒向弯内）；Lambert 光照 + 程序化网格地面。
 // 参数：ride.*（车辆）、cam.*（相机）、light.* / ground.* / fog.*（画面）、sky.*（背景）。
+// T004 起画面分三栏（D012）：左 骑行；右上 手机面板（占位）；右下 保温箱（box::BoxScene，接收车的 BoxInput）。
+// 布局参数 layout.*。
 class RideFlatScene : public core::Scene {
 public:
     RideFlatScene();
@@ -24,8 +28,11 @@ private:
     ride::VehicleParams readParams() const;
     void initGL();
     void drawSky();
+    void drawRide(const ui::Rect& r, double alpha);
+    void drawPhonePanel(const ui::Rect& r, int windowHeight);
 
     ride::Vehicle m_vehicle;
+    box::BoxScene m_box;  // 保温箱内部（右下格）
     ride::Vehicle::State m_prev, m_curr;  // 渲染插值用
     double m_camYawPrev = 0, m_camYaw = 0;  // 相机航向（低通追随车头），也做插值
     int m_restarts = 0;

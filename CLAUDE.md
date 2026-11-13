@@ -65,6 +65,8 @@ $E --record out/my.txt                                     # 人手动操作并�
 $E --frames 30 --gl-selftest                               # 确认 GL debug 回调生效
 $E --scene ride_flat                                        # T003 起：平地骑方块车（W/S/空格/A/D，R 复位）
 $E --scene ride_flat --replay tests/replays/ride_turn.txt --fast --hidden --log out/turn.csv   # 车辆回放：ride_accel / ride_brake / ride_turn
+$E --scene box_test                                         # T004 起：只有箱子，键盘直接推（W/S 前后、A/D 左右、空格 颠簸）
+$E --scene box_test --replay tests/replays/box_test_keys.txt --fast --hidden --log out/box.csv  # 箱子回放（看 box.geff_*）
 ```
 - 退出码：0 正常 / 1 启动失败（参数、场景、回放文件）/ 2 运行中出现意外 GL 错误。
 - 日志前缀：`[INFO]` `[WARN]` `[GL ERROR]` `[GL WARN]` `[FATAL]`，自测时 grep `[GL ERROR]`。

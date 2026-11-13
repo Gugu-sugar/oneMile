@@ -1,0 +1,14 @@
+# box_test 按键脚本：依次 W（前加速）、S（刹车）、A（左转）、D（右转）、空格（颠簸），各 1 秒，中间松开 0.5 秒（120 步 = 1 秒）
+{"format":"delivery-replay","version":1,"scene":"box_test","tuningHash":""}
+0 W
+120 -
+180 S
+300 -
+360 A
+480 -
+540 D
+660 -
+720 SPACE
+840 -
+900 W A
+1020 END

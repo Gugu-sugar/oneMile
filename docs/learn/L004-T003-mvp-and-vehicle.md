@@ -111,6 +111,7 @@
   - 原因是：车身倒向合力方向，箱子是跟着车身一起倒的，所以合力在箱子看来就是「正下方」。
   - 现实中送外卖的骑手稳稳过弯，汤确实不怎么洒。洒汤发生在入弯和出弯的那一下：车身在 0.2 秒内从直立倒到 20°，高处的箱子被甩了一下。
   - 这是一个物理和玩法要一起权衡的点，见实验 2。
+  - **更正（T004）**：这「一下」比我在 T003 报的大得多，入弯约 8 m/s²，出弯约 11 m/s²，而且是一步之内突然出现的。原因和讲解见 [L005 §2.5](L005-T004-viewports-and-box-frame.md)。
 
 ### 2.7 为什么电瓶车「一拧就窜」（试骑后补充：motor torque curve）
 你试骑后说「像摩托车，不像电瓶车」，第一条就出在这里。
@@ -132,7 +133,7 @@
 建议按这个顺序读：
 1. `src/ride/vehicle.h`：先看 `VehicleParams` 的注释。每个手感参数是什么含义，读一遍就有数了。
 2. `src/ride/vehicle.cpp:78` `Vehicle::step`：注释把它分成 5 段，依次是力度渐变、纵向、转向、倾角、位置。注意它不碰 GL，也不读键盘，所以能写单元测试。纵向那段调用的 `motorAccel`（`:55`）是 2.7 节的电机曲线。
-3. `src/ride/vehicle.cpp:130` `updateBoxInput`：箱子中心位置做两次差分，得到加速度。
+3. `src/ride/vehicle.cpp:143` `updateBoxInput`：箱子中心位置做两次差分，得到加速度。
 4. `src/game/scenes/ride_flat.cpp:127` `fixedUpdate`：把按键变成 `VehicleControls`，再推进车和相机。
 5. `src/game/scenes/ride_flat.cpp:208` `render`：插值 → 相机 → viewProj → 光照参数 → 地面 → 各个零件。**MVP 就在这一段。**
 6. `shaders/lambert.vert` → `shaders/lambert.frag` → `shaders/ground.frag`。
