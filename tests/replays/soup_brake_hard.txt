@@ -1,0 +1,7 @@
+# T005 汤：起步加速 5 秒到 40 km/h，滑行 1 秒，然后按住空格（急刹）直到停下，再静止 3 秒看汤回摆（120 步 = 1 秒）
+{"format":"delivery-replay","version":1,"scene":"ride_flat","tuningHash":""}
+0 W
+600 -
+720 SPACE
+1440 -
+1800 END

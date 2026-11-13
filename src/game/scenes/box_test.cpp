@@ -52,6 +52,7 @@ void BoxTestScene::registerMetrics(core::Metrics& m) {
     m_cols.gy = m.column("box.geff_y");
     m_cols.gz = m.column("box.geff_z");
     m_cols.restarts = m.column("boxtest.restarts");
+    m_box.registerMetrics(m);
 }
 
 void BoxTestScene::fixedUpdate(const core::InputState& in, double dt) {
@@ -74,6 +75,7 @@ void BoxTestScene::writeMetrics(core::Metrics& m) const {
     m.set(m_cols.gy, g.y);
     m.set(m_cols.gz, g.z);
     m.set(m_cols.restarts, m_restarts);
+    m_box.writeMetrics(m);
 }
 
 void BoxTestScene::render(const core::RenderContext& ctx, double alpha) {
@@ -90,6 +92,7 @@ void BoxTestScene::debugUI() {
     ImGui::Text("等效重力   (%+.2f, %+.2f, %+.2f) m/s²", g.x, g.y, g.z);
     ImGui::Text("|g_eff| = %.2f m/s²，偏离竖直 %.1f°", glm::length(g),
                 glm::degrees(std::acos(glm::clamp(-g.y / glm::length(g), -1.0f, 1.0f))));
+    ImGui::Text("汤剩余 %.1f%%（%.0f mL）", m_box.soupFraction() * 100.0, m_box.soup().volume(box::BoxScene::readBowlShape()) * 1e6);
     ImGui::TextDisabled("坐标：x 右、y 上、z 后（车头朝 -z）");
 }
 

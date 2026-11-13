@@ -10,6 +10,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtx/quaternion.hpp>
 
+#include "core/metrics.h"
 #include "core/tuning.h"
 
 namespace box {
@@ -90,6 +91,14 @@ BoxScene::BoxScene() {
     tu.def("boxview.fov", 40.0, 15.0, 90.0, "箱子视口相机的垂直视角（度）");
     tu.def("boxview.arrow_len", 0.12, 0.02, 0.4, "等效重力箭头长度 m（|g_eff| = 9.81 时的长度）");
     tu.def("boxview.arrow_height", 0.10, 0.0, 0.3, "箭头起点在碗沿上方多高 m");
+    const SoupParams sp;
+    tu.def("soup.fill", sp.fill, 0.05, 0.95, "汤的初始深度 / 碗深（填得越满越容易洒）");
+    tu.def("soup.freq_scale", sp.freqScale, 0.3, 3.0, "晃动频率倍数：1 = 按一阶晃动模态估算（约 1.8 Hz），越大晃得越快");
+    tu.def("soup.damping", sp.damping, 0.0, 1.0, "汤面晃动的阻尼比 ζ：越小回摆越多、越难静止");
+    tu.def("soup.spill_coeff", sp.spillCoeff, 0.01, 50.0, "溢出流量系数（宽顶堰）：越大越过碗沿的汤流得越快；很大时等于瞬间倒掉");
+    tu.defColor("soup.color", {0.85, 0.52, 0.18}, "汤的颜色");
+    tu.def("soup.alpha", 0.85, 0.0, 1.0, "汤面不透明度");
+    tu.def("boxview.show_arrow", 1.0, 0.0, 1.0, "是否显示等效重力箭头（1 显示，0 隐藏）");
     tu.def("boxview.near_wall_alpha", 0.25, 0.0, 1.0, "靠相机那面箱壁的不透明度：1 = 实心，0 = 不画");
     tu.defColor("boxview.clear", {0.10, 0.10, 0.12}, "箱子视口背景色");
 }
@@ -107,15 +116,54 @@ BoxGeometry BoxScene::readGeometry() {
     return g;
 }
 
+BowlShape BoxScene::readBowlShape() {
+    const auto& tu = core::Tuning::instance();
+    BowlShape b;
+    b.radius = tu.f("bowl.radius");
+    b.depth = tu.f("bowl.depth");
+    return b;
+}
+
+SoupParams BoxScene::readSoupParams() {
+    const auto& tu = core::Tuning::instance();
+    SoupParams p;
+    p.fill = tu.f("soup.fill");
+    p.freqScale = tu.f("soup.freq_scale");
+    p.damping = tu.f("soup.damping");
+    p.spillCoeff = tu.f("soup.spill_coeff");
+    return p;
+}
+
 void BoxScene::reset() {
     m_in = BoxInput{};
     m_geffPrev = m_geffCurr = m_in.effectiveGravity();
+    m_soup.reset(readBowlShape(), readSoupParams());
+    m_soupPrev = m_soup.state();
 }
 
-void BoxScene::step(const BoxInput& in, double /*dt*/) {
+void BoxScene::step(const BoxInput& in, double dt) {
     m_in = in;
     m_geffPrev = m_geffCurr;
     m_geffCurr = in.effectiveGravity();
+    m_soupPrev = m_soup.state();
+    m_soup.step(glm::dvec3(m_geffCurr), readBowlShape(), readSoupParams(), dt);
+}
+
+double BoxScene::soupFraction() const { return m_soup.fraction(readBowlShape()); }
+
+void BoxScene::registerMetrics(core::Metrics& m) {
+    m_cols.volume = m.column("soup.volume_ml");
+    m_cols.fraction = m.column("soup.fraction");
+    m_cols.slopeX = m.column("soup.slope_x");
+    m_cols.slopeZ = m.column("soup.slope_z");
+}
+
+void BoxScene::writeMetrics(core::Metrics& m) const {
+    const BowlShape b = readBowlShape();
+    m.set(m_cols.volume, m_soup.volume(b) * 1e6);  // m³ → mL
+    m.set(m_cols.fraction, m_soup.fraction(b));
+    m.set(m_cols.slopeX, m_soup.state().slope.x);
+    m.set(m_cols.slopeZ, m_soup.state().slope.y);
 }
 
 void BoxScene::initGL() {
@@ -125,6 +173,11 @@ void BoxScene::initGL() {
     std::vector<uint32_t> i;
     gfx::Mesh::cubeData(v, i);
     m_cube.create(v, i);
+    // 单位圆盘（y = 0，法线朝上）：汤面用一个仿射矩阵把它放到交线圆上
+    v.clear();
+    i.clear();
+    addLathe([](float s) { return glm::vec4(s, 0.0f, 0.0f, 1.0f); }, 48, 1, v, i);
+    m_disc.create(v, i);
 }
 
 void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
@@ -195,6 +248,38 @@ void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
         m_lambert.set("uColor", kBowlColor);
         m_bowl.draw();
 
+        // ---- 汤面（T005）：单位圆盘 → 交线圆上的平面，用一个仿射矩阵完成 ----
+        //   交线圆（水平投影）圆心 c = m/(2a)、半径 ρ；平面 y = 碗底 + m·(x,z) + c₀。
+        //   单位圆盘上的点 (u, 0, w) ↦ (cₓ + ρu,  碗底 + 高(c) + ρ(mₓu + m_z w),  c_z + ρw)
+        //   矩阵各列：x 列 (ρ, ρmₓ, 0)，z 列 (0, ρm_z, ρ)，y 列取 (0,1,0)；
+        //   着色器里法线乘的是逆转置，(0,1,0) 自动变成汤面的真实法线 ∝ (−mₓ, 1, −m_z)。
+        {
+            const BowlShape b = readBowlShape();
+            Soup::State s = m_soup.state();
+            const double t = alpha;
+            s.slope = glm::mix(m_soupPrev.slope, s.slope, t);
+            s.d = m_soupPrev.d + (s.d - m_soupPrev.d) * t;
+            const float rho = static_cast<float>(Soup::footprintRadius(s, b));
+            if (rho > 1e-4f) {
+                const glm::dvec2 c = Soup::footprintCenter(s, b);
+                const float yc = g.bowlBottomY() + static_cast<float>(Soup::surfaceHeightAt(s, b, c));
+                const float mx = static_cast<float>(s.slope.x), mz = static_cast<float>(s.slope.y);
+                glm::mat4 model(1.0f);
+                model[0] = glm::vec4(rho, rho * mx, 0.0f, 0.0f);
+                model[1] = glm::vec4(0.0f, 1.0f, 0.0f, 0.0f);
+                model[2] = glm::vec4(0.0f, rho * mz, rho, 0.0f);
+                model[3] = glm::vec4(static_cast<float>(c.x), yc, static_cast<float>(c.y), 1.0f);
+                const float soupAlpha = static_cast<float>(tu.f("soup.alpha"));
+                glEnable(GL_BLEND);
+                glBlendColor(0.0f, 0.0f, 0.0f, soupAlpha);
+                glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA);
+                m_lambert.set("uModel", model);
+                m_lambert.set("uColor", toVec3(tu.color("soup.color")));
+                m_disc.draw();
+                glDisable(GL_BLEND);
+            }
+        }
+
         // ---- 后壁（靠相机的那面）：半透明，不挡视线 ----
         //   透明物体要在所有不透明物体**之后**画：混合公式 结果 = α·新颜色 + (1−α)·已有颜色，
         //   「已有颜色」必须是它后面的东西（碗、箱底）已经画好的结果。
@@ -238,8 +323,10 @@ void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
                          glm::scale(glm::mat4(1.0f), {2.2f * width, headLen, 2.2f * width}),
                      color);
         };
-        arrow({0.0f, -kG, 0.0f}, kRefColor, 0.006f);
-        arrow(glm::mix(m_geffPrev, m_geffCurr, static_cast<float>(alpha)), kGeffColor, 0.009f);
+        if (tu.f("boxview.show_arrow") > 0.5) {
+            arrow({0.0f, -kG, 0.0f}, kRefColor, 0.006f);
+            arrow(glm::mix(m_geffPrev, m_geffCurr, static_cast<float>(alpha)), kGeffColor, 0.009f);
+        }
     }
 
     gfx::Framebuffer::bindDefault();

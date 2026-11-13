@@ -2,10 +2,15 @@
 #include <glm/glm.hpp>
 
 #include "box/box_input.h"
+#include "box/soup.h"
 #include "gfx/camera.h"
 #include "gfx/framebuffer.h"
 #include "gfx/mesh.h"
 #include "gfx/shader.h"
+
+namespace core {
+class Metrics;
+}
 
 namespace box {
 
@@ -27,31 +32,44 @@ struct BoxGeometry {
 // 相机固定在这个坐标系里（从车尾上方看进箱口），所以箱子在画面里不动，动的是里面的东西；
 // 这正是骑手回头看箱子的感受。
 //
-// 本卡（T004）只有箱壁、碗和一根「等效重力箭头」；T005 在 step() 里加汤的模拟。
+// T004：箱壁、碗和一根「等效重力箭头」；T005：碗里的汤（box::Soup，平面汤面 v0）。
 class BoxScene {
 public:
-    BoxScene();  // 登记 box.* / bowl.* / boxview.* 参数
+    BoxScene();  // 登记 box.* / bowl.* / boxview.* / soup.* 参数
     ~BoxScene();
 
-    void reset();
-    // 每个物理步调用一次：记录本步的输入（T005 起在这里推进汤）
+    void reset();  // 输入清零、汤复原（R 重开本单）
+    // 每个物理步调用一次：记录输入并推进汤（汤内部按 240 Hz 子步）
     void step(const BoxInput& in, double dt);
     const BoxInput& input() const { return m_in; }
+    const Soup& soup() const { return m_soup; }
+    double soupFraction() const;  // 汤的剩余比例（完好度）0..1
+
+    // CSV：soup.volume_ml / soup.fraction / soup.slope_x / soup.slope_z
+    void registerMetrics(core::Metrics& m);
+    void writeMetrics(core::Metrics& m) const;
 
     // 渲染到内部 FBO（w×h 像素，应与要贴的格子同尺寸），再拷到默认帧缓冲的 (x,y,w,h)
     void renderTo(int x, int y, int w, int h, double alpha);
 
     static BoxGeometry readGeometry();
+    static BowlShape readBowlShape();
+    static SoupParams readSoupParams();
 
 private:
     void initGL();
 
     BoxInput m_in;
     glm::vec3 m_geffPrev{0.0f, -9.81f, 0.0f}, m_geffCurr{0.0f, -9.81f, 0.0f};  // 渲染插值用
+    Soup m_soup;
+    Soup::State m_soupPrev;  // 渲染插值用
+    struct Cols {
+        int volume = -1, fraction = -1, slopeX = -1, slopeZ = -1;
+    } m_cols;
 
     bool m_glTried = false;
     gfx::Shader m_lambert;
-    gfx::Mesh m_cube, m_bowl;
+    gfx::Mesh m_cube, m_bowl, m_disc;
     BoxGeometry m_bowlBuiltFor;  // 碗的网格按哪组参数生成的（参数变了就重建）
     gfx::Framebuffer m_fbo;
     gfx::Camera m_camera;

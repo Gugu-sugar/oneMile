@@ -127,6 +127,7 @@ void RideFlatScene::registerMetrics(core::Metrics& m) {
     c.gy = m.column("box.geff_y");
     c.gz = m.column("box.geff_z");
     c.restarts = m.column("ride.restarts");
+    m_box.registerMetrics(m);  // 汤：soup.*
 }
 
 void RideFlatScene::fixedUpdate(const core::InputState& in, double dt) {
@@ -183,6 +184,7 @@ void RideFlatScene::writeMetrics(core::Metrics& m) const {
     m.set(c.gy, g.y);
     m.set(c.gz, g.z);
     m.set(c.restarts, m_restarts);
+    m_box.writeMetrics(m);
 }
 
 void RideFlatScene::initGL() {
@@ -315,6 +317,7 @@ void RideFlatScene::drawPhonePanel(const ui::Rect& r, int windowHeight) {
     ImGui::Begin("手机（占位）", nullptr, flags);
     const auto& s = m_curr;
     ImGui::Text("车速  %.0f km/h", s.speed * 3.6);
+    ImGui::Text("汤    %.0f%%", m_box.soupFraction() * 100.0);
     ImGui::TextDisabled("订单：—（W5）");
     ImGui::TextDisabled("剩余时间：—（W5）");
     ImGui::TextDisabled("导航：—（W3）");
