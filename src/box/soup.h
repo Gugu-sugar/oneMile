@@ -18,6 +18,8 @@ struct SoupParams {
     double freqScale = 1.0;    // 晃动频率 = 一阶模态频率 × 这个系数
     double damping = 0.08;     // 阻尼比 ζ（0 = 永远晃，1 = 临界阻尼不回摆）
     double spillCoeff = 0.57;  // 溢出流量系数 C：Q = C·b·√|g|·H^{3/2}（宽顶堰 ≈ 0.6·(2/3)·√2 ≈ 0.57）
+    double viscosity = 2e-6;   // 运动黏度 ν（m²/s，水 ≈ 1e-6）。只有 v1（SoupSwe）用：薄水层的贴壁摩擦
+    double smoothing = 2e-5;   // 流量平滑系数（m²/s）。只有 v1 用：抹掉一两格大小的锯齿，不影响整碗的晃动
 };
 
 struct BowlShape {

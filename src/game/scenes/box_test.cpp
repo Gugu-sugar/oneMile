@@ -11,6 +11,7 @@ namespace game {
 
 void BoxTestDriver::reset() {
     m_accel = glm::dvec3(0.0);
+    m_bumpT = -1.0;
     m_out = box::BoxInput{};
 }
 
@@ -22,10 +23,22 @@ void BoxTestDriver::step(const core::InputState& in, const BoxTestParams& p, dou
     if (in.isDown(Key::Brake)) target.z += p.forward;     // 刹车 = 朝 +z
     if (in.isDown(Key::Left)) target.x -= p.lateral;      // 左转：向心加速度指向弯心（左）
     if (in.isDown(Key::Right)) target.x += p.lateral;
-    if (in.isDown(Key::HardBrake)) target.y += p.vertical;  // 颠簸：箱子被往上顶
     // 一阶低通，精确指数形式：结果与步长无关
     m_accel += (target - m_accel) * (1.0 - std::exp(-dt / p.tau));
-    m_out.linAccel = glm::vec3(m_accel);
+
+    // 颠簸（T006 修订）：过一个坑的竖直加速度，a_y(t) = A·sin(2πt/T)，一个周期。
+    //   前半周 a_y > 0：箱子被往上顶，g_eff 变大（东西变重）；
+    //   后半周 a_y < 0：箱子下落，g_eff 变小（A = 9.81 时最低点刚好失重）。
+    //   一个周期积分为 0，所以颠完之后箱子的竖直速度回到 0。
+    // 以前空格只产生向上的加速度（只会变重），演示不了「颠起来」
+    if (in.isDown(Key::HardBrake) && m_bumpT < 0.0) m_bumpT = 0.0;
+    double ay = 0.0;
+    if (m_bumpT >= 0.0) {
+        ay = p.vertical * std::sin(2.0 * 3.14159265358979323846 * m_bumpT / p.bumpTime);
+        m_bumpT += dt;
+        if (m_bumpT >= p.bumpTime) m_bumpT = -1.0;  // 这次颠完；还按着的话下一步重新开始
+    }
+    m_out.linAccel = glm::vec3(static_cast<float>(m_accel.x), static_cast<float>(ay), static_cast<float>(m_accel.z));
 }
 
 BoxTestScene::BoxTestScene() {
@@ -33,7 +46,8 @@ BoxTestScene::BoxTestScene() {
     const BoxTestParams d;
     t.def("boxtest.forward", d.forward, 0.0, 15.0, "box_test：W/S 产生的前后加速度 m/s²");
     t.def("boxtest.lateral", d.lateral, 0.0, 15.0, "box_test：A/D 产生的左右加速度 m/s²");
-    t.def("boxtest.vertical", d.vertical, 0.0, 20.0, "box_test：空格产生的竖直（颠簸）加速度 m/s²");
+    t.def("boxtest.vertical", d.vertical, 0.0, 20.0, "box_test：空格颠簸的竖直加速度峰值 m/s²（9.81 时下落段刚好失重）");
+    t.def("boxtest.bump_time", d.bumpTime, 0.05, 2.0, "box_test：一次颠簸的时长 s（前一半顶起，后一半下落）");
     t.def("boxtest.tau", d.tau, 0.005, 1.0, "box_test：加速度跟随按键的时间常数 s");
     m_driver.reset();
     m_box.reset();
@@ -41,7 +55,8 @@ BoxTestScene::BoxTestScene() {
 
 BoxTestParams BoxTestScene::readParams() const {
     const auto& t = core::Tuning::instance();
-    return {t.f("boxtest.forward"), t.f("boxtest.lateral"), t.f("boxtest.vertical"), t.f("boxtest.tau")};
+    return {t.f("boxtest.forward"), t.f("boxtest.lateral"), t.f("boxtest.vertical"), t.f("boxtest.tau"),
+            t.f("boxtest.bump_time")};
 }
 
 void BoxTestScene::registerMetrics(core::Metrics& m) {
@@ -92,7 +107,7 @@ void BoxTestScene::debugUI() {
     ImGui::Text("等效重力   (%+.2f, %+.2f, %+.2f) m/s²", g.x, g.y, g.z);
     ImGui::Text("|g_eff| = %.2f m/s²，偏离竖直 %.1f°", glm::length(g),
                 glm::degrees(std::acos(glm::clamp(-g.y / glm::length(g), -1.0f, 1.0f))));
-    ImGui::Text("汤剩余 %.1f%%（%.0f mL）", m_box.soupFraction() * 100.0, m_box.soup().volume(box::BoxScene::readBowlShape()) * 1e6);
+    ImGui::Text("汤剩余 %.1f%%（%.0f mL）", m_box.soupFraction() * 100.0, m_box.soupVolume() * 1e6);
     ImGui::TextDisabled("坐标：x 右、y 上、z 后（车头朝 -z）");
 }
 

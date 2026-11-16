@@ -1,0 +1,6 @@
+# T006 汤：box_test 里按住 W（3 m/s² 向前加速，单独不怎么洒），3 秒时按一下空格颠一次（0.4 秒：先顶起再下落），再看 3 秒（120 步 = 1 秒）
+{"format":"delivery-replay","version":1,"scene":"box_test","tuningHash":""}
+0 W
+360 W SPACE
+364 W
+780 END

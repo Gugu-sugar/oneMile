@@ -13,7 +13,7 @@
 ## 计划中的篇目
 - [x] [vehicle-bicycle.md](vehicle-bicycle.md) —— 电瓶车运动学模型、倾角与 BoxInput（T003）
 - [x] [soup-v0.md](soup-v0.md) —— 汤 v0：平面汤面、阻尼弹簧晃动、体积闭式解与堰流溢出（T005）
-- [ ] soup-shallow-water.md —— 虚拟管道法浅水方程与溢出
+- [x] [soup-shallow-water.md](soup-shallow-water.md) —— 汤 v1：高度场、虚拟管道法浅水方程、稳定条件、溢出、解析解对照（T006）
 - [ ] box-frame-gravity.md —— 非惯性系与等效重力
 - [ ] fries-rigid-body.md —— 胶囊刚体与序列冲量
 - [ ] liquid-shading.md —— 液体表面着色（Fresnel、折射、Beer–Lambert）

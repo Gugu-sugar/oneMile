@@ -1,0 +1,4 @@
+# T006 汤：box_test 里按住 W（3 m/s² 向前加速，单独不怎么洒），全程不颠，给 soup_bump 做对照（120 步 = 1 秒）
+{"format":"delivery-replay","version":1,"scene":"box_test","tuningHash":""}
+0 W
+780 END

@@ -3,6 +3,8 @@
 
 #include "box/box_input.h"
 #include "box/soup.h"
+#include "box/soup_surface.h"
+#include "box/soup_swe.h"
 #include "gfx/camera.h"
 #include "gfx/framebuffer.h"
 #include "gfx/mesh.h"
@@ -32,7 +34,9 @@ struct BoxGeometry {
 // 相机固定在这个坐标系里（从车尾上方看进箱口），所以箱子在画面里不动，动的是里面的东西；
 // 这正是骑手回头看箱子的感受。
 //
-// T004：箱壁、碗和一根「等效重力箭头」；T005：碗里的汤（box::Soup，平面汤面 v0）。
+// T004：箱壁、碗和一根「等效重力箭头」；T005：碗里的汤（box::Soup，平面汤面 v0）；
+// T006：汤 v1（box::SoupSwe，高度场浅水方程）。两个模型同时推进、吃同样的输入，
+// 参数 soup.model 决定画哪个、统计哪个（0 = 平面 v0，1 = 浅水 v1），在 F1 面板里可以随时切换对比。
 class BoxScene {
 public:
     BoxScene();  // 登记 box.* / bowl.* / boxview.* / soup.* 参数
@@ -42,10 +46,13 @@ public:
     // 每个物理步调用一次：记录输入并推进汤（汤内部按 240 Hz 子步）
     void step(const BoxInput& in, double dt);
     const BoxInput& input() const { return m_in; }
-    const Soup& soup() const { return m_soup; }
-    double soupFraction() const;  // 汤的剩余比例（完好度）0..1
+    const Soup& soup() const { return m_soup; }          // v0
+    const SoupSwe& soupSwe() const { return m_swe; }     // v1
+    static bool useShallowWater();                       // 当前选的是不是 v1（soup.model）
+    double soupFraction() const;  // 当前模型的汤剩余比例（完好度）0..1
+    double soupVolume() const;    // 当前模型的汤体积 m³
 
-    // CSV：soup.volume_ml / soup.fraction / soup.slope_x / soup.slope_z
+    // CSV：soup.volume_ml / soup.fraction / soup.slope_x / soup.slope_z / soup.ripple_mm / soup.rim_gap_mm
     void registerMetrics(core::Metrics& m);
     void writeMetrics(core::Metrics& m) const;
 
@@ -63,12 +70,17 @@ private:
     glm::vec3 m_geffPrev{0.0f, -9.81f, 0.0f}, m_geffCurr{0.0f, -9.81f, 0.0f};  // 渲染插值用
     Soup m_soup;
     Soup::State m_soupPrev;  // 渲染插值用
+    SoupSwe m_swe;
+    std::vector<double> m_swePrev;  // 上一步的水深（渲染插值用）
+    int m_sweGridN = 0;             // m_swe 是按多大的网格建的（soup.grid_n 变了就重建）
     struct Cols {
-        int volume = -1, fraction = -1, slopeX = -1, slopeZ = -1;
+        int volume = -1, fraction = -1, slopeX = -1, slopeZ = -1, ripple = -1, rimGap = -1;
     } m_cols;
 
     bool m_glTried = false;
-    gfx::Shader m_lambert;
+    gfx::Shader m_lambert, m_soupShader;
+    SoupSurfaceGL m_soupMesh;
+    std::vector<SoupVertex> m_soupVerts;  // 每帧重算的汤面顶点（留着内存反复用）
     gfx::Mesh m_cube, m_bowl, m_disc;
     BoxGeometry m_bowlBuiltFor;  // 碗的网格按哪组参数生成的（参数变了就重建）
     gfx::Framebuffer m_fbo;

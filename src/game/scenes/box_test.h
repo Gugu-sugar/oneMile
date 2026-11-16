@@ -11,13 +11,15 @@ namespace game {
 // 不新增按键（Key 枚举不动，旧回放不受影响），复用骑车的键位，含义尽量贴近骑车时的感受：
 //   W：向前加速（箱子加速度朝 -z）      S：刹车（加速度朝 +z）
 //   A：左转（向心加速度朝左 -x）        D：右转（朝右 +x）
-//   空格：颠簸（加速度竖直向上 +y）
-// 目标加速度经过一阶低通（时间常数 boxtest.tau），不会阶跃。箱子不倾斜（tilt 恒为单位四元数）。
+//   空格：颠簸一次（T006 修订）。竖直加速度走一个正弦周期：先被往上顶（东西变重），再下落（接近失重）。
+//         按住不放就一个接一个地颠（搓板路）
+// 水平方向的目标加速度经过一阶低通（时间常数 boxtest.tau），不会阶跃；颠簸不过低通。箱子不倾斜（tilt 恒为单位四元数）。
 struct BoxTestParams {
     double forward = 3.0;   // 前后加速度 m/s²
     double lateral = 4.0;   // 左右（向心）加速度 m/s²
-    double vertical = 5.0;  // 竖直颠簸加速度 m/s²
+    double vertical = 9.0;  // 颠簸的竖直加速度峰值 m/s²（9.81 时下落段刚好失重）
     double tau = 0.1;       // 低通时间常数 s
+    double bumpTime = 0.4;  // 一次颠簸的时长 s（前一半顶起，后一半下落）
 };
 
 // 纯计算：输入 → BoxInput。不依赖 GL，可单元测试
@@ -28,7 +30,8 @@ public:
     const box::BoxInput& output() const { return m_out; }
 
 private:
-    glm::dvec3 m_accel{0.0};
+    glm::dvec3 m_accel{0.0};  // 低通后的水平加速度
+    double m_bumpT = -1.0;    // 当前这次颠簸已经过了多久 s；< 0 表示没有在颠
     box::BoxInput m_out;
 };
 

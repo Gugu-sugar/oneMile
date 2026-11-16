@@ -43,8 +43,12 @@ TEST_CASE("g_eff 方向：box_test 键盘直驱（A1/A3）") {
     CHECK(left.x == doctest::Approx(p.lateral).epsilon(0.01));  // 左转：向右偏
     const glm::vec3 right = driveBoxTest(keyBit(Key::Right), 1.0);
     CHECK(right.x == doctest::Approx(-p.lateral).epsilon(0.01));
-    const glm::vec3 bump = driveBoxTest(keyBit(Key::HardBrake), 1.0);
-    CHECK(bump.y == doctest::Approx(-9.81 - p.vertical).epsilon(0.01));  // 被往上顶：东西更「重」
+    // 空格：颠簸一次（T006 修订），竖直加速度走一个正弦周期：先被往上顶（东西更「重」），再下落（变「轻」）
+    const glm::vec3 bumpUp = driveBoxTest(keyBit(Key::HardBrake), 0.25 * p.bumpTime);
+    CHECK(bumpUp.y == doctest::Approx(-9.81 - p.vertical).epsilon(0.02));
+    const glm::vec3 bumpDown = driveBoxTest(keyBit(Key::HardBrake), 0.75 * p.bumpTime);
+    CHECK(bumpDown.y + 9.81 == doctest::Approx(p.vertical).epsilon(0.02));  // 比的是箱子的加速度，不是接近 0 的 g_eff
+    CHECK(bumpDown.x == doctest::Approx(0.0));  // 颠簸只有竖直分量
 
     // 低通：按下 1 个时间常数后约到 63%
     const glm::vec3 early = driveBoxTest(keyBit(Key::Throttle), p.tau);

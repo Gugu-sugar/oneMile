@@ -92,12 +92,27 @@ BoxScene::BoxScene() {
     tu.def("boxview.arrow_len", 0.12, 0.02, 0.4, "等效重力箭头长度 m（|g_eff| = 9.81 时的长度）");
     tu.def("boxview.arrow_height", 0.10, 0.0, 0.3, "箭头起点在碗沿上方多高 m");
     const SoupParams sp;
+    tu.def("soup.model", 1.0, 0.0, 1.0, "汤的模型：0 = v0 平面汤面（T005），1 = v1 浅水方程高度场（T006）。两个同时在算，随时可切换对比");
+    tu.def("soup.grid_n", 64.0, 16.0, 128.0, "v1 高度场每边的格数（改了之后汤会重新装满）");
     tu.def("soup.fill", sp.fill, 0.05, 0.95, "汤的初始深度 / 碗深（填得越满越容易洒）");
-    tu.def("soup.freq_scale", sp.freqScale, 0.3, 3.0, "晃动频率倍数：1 = 按一阶晃动模态估算（约 1.8 Hz），越大晃得越快");
-    tu.def("soup.damping", sp.damping, 0.0, 1.0, "汤面晃动的阻尼比 ζ：越小回摆越多、越难静止");
+    tu.def("soup.freq_scale", sp.freqScale, 0.3, 3.0, "晃动频率倍数：1 = 按物理算（v0 约 1.8 Hz，v1 约 2.0 Hz），越大晃得越快");
+    tu.def("soup.damping", sp.damping, 0.0, 1.0, "汤面晃动的阻尼比 ζ：越小回摆越多、越难静止（v1 里波纹也按它衰减）");
     tu.def("soup.spill_coeff", sp.spillCoeff, 0.01, 50.0, "溢出流量系数（宽顶堰）：越大越过碗沿的汤流得越快；很大时等于瞬间倒掉");
+    tu.def("soup.viscosity", sp.viscosity * 1e6, 0.0, 100.0, "v1：汤的运动黏度 mm²/s（水 ≈ 1）。只影响贴着碗壁的薄水层：越大薄层越流不动，水线越干净");
+    tu.def("soup.smoothing", sp.smoothing * 1e6, 0.0, 200.0, "v1：流量平滑系数 mm²/s：抹掉一两格大小的锯齿。0 = 关；太大波纹会糊掉");
     tu.defColor("soup.color", {0.85, 0.52, 0.18}, "汤的颜色");
-    tu.def("soup.alpha", 0.85, 0.0, 1.0, "汤面不透明度");
+    tu.def("soup.alpha", 0.85, 0.0, 1.0, "汤面不透明度（v1：很深的地方的不透明度上限）");
+    tu.def("soup.thin_depth", 0.0008, 0.0, 0.01, "v1：水深小于这个值（m）的地方不画，也就是不画挂在碗壁上的薄水膜。调小（如 0.00005）会画出来，是毛糙的碎片");
+    tu.def("soup.clarity_mm", 4.0, 0.2, 40.0, "v1：汤的清澈度 mm：水深等于它时不透明度达到上限的 63%。越大越清（边缘透明的一圈越宽），越小越浑");
+    tu.def("soup.deep_darken", 0.75, 0.3, 1.0, "v1：深处的汤色乘以它。1 = 深浅一个颜色，越小深处越浓");
+    tu.def("soup.ripple_shade", 0.15, 0.0, 1.0, "v1：汤的本体颜色跟着波纹变明暗的比例。0 = 完全不跟（液体）；1 = 每道波纹一面亮一面暗（像起皱的膜，修订 1 的样子）");
+    tu.def("soup.meniscus", 0.8, 0.0, 3.0, "v1：弯月面强度：水线处汤面沿碗壁上翘的坡度（只改法线）。0 = 关掉");
+    tu.def("soup.meniscus_mm", 2.5, 0.2, 10.0, "v1：弯月面的范围 mm：水深小于它的地方才上翘");
+    tu.def("soup.specular", 1.0, 0.0, 2.0, "v1：汤面高光（光源的倒影）强度。0 = 关掉");
+    tu.def("soup.shininess", 300.0, 4.0, 1000.0, "v1：汤面高光指数，越大光斑越小越锐（液体的高光很锐）");
+    tu.def("soup.reflect_sky", 3.0, 0.0, 20.0, "v1：汤面倒影里箱口外（天空、灯）的亮度，被照亮的白色物体 ≈ 1。越大倒影越亮；正对着看只反射约 2%，所以要比 1 大得多才看得见");
+    tu.def("soup.reflect_wall", 0.35, 0.0, 2.0, "v1：汤面倒影里箱壁的亮度。和 reflect_sky 都调成 0 就没有倒影");
+    tu.def("soup.reflect_soft_mm", 20.0, 1.0, 100.0, "v1：箱口边缘在倒影里的模糊宽度 mm（量的是箱口平面上的距离）。越小倒影的明暗分界越锐");
     tu.def("boxview.show_arrow", 1.0, 0.0, 1.0, "是否显示等效重力箭头（1 显示，0 隐藏）");
     tu.def("boxview.near_wall_alpha", 0.25, 0.0, 1.0, "靠相机那面箱壁的不透明度：1 = 实心，0 = 不画");
     tu.defColor("boxview.clear", {0.10, 0.10, 0.12}, "箱子视口背景色");
@@ -131,44 +146,86 @@ SoupParams BoxScene::readSoupParams() {
     p.freqScale = tu.f("soup.freq_scale");
     p.damping = tu.f("soup.damping");
     p.spillCoeff = tu.f("soup.spill_coeff");
+    p.viscosity = tu.f("soup.viscosity") * 1e-6;  // mm²/s → m²/s
+    p.smoothing = tu.f("soup.smoothing") * 1e-6;
     return p;
 }
+
+bool BoxScene::useShallowWater() { return core::Tuning::instance().f("soup.model") >= 0.5; }
 
 void BoxScene::reset() {
     m_in = BoxInput{};
     m_geffPrev = m_geffCurr = m_in.effectiveGravity();
-    m_soup.reset(readBowlShape(), readSoupParams());
+    const BowlShape b = readBowlShape();
+    const SoupParams p = readSoupParams();
+    m_soup.reset(b, p);
     m_soupPrev = m_soup.state();
+    m_sweGridN = static_cast<int>(std::lround(core::Tuning::instance().f("soup.grid_n")));
+    m_swe.reset(b, p, m_sweGridN);
+    m_swePrev = m_swe.depths();
 }
 
 void BoxScene::step(const BoxInput& in, double dt) {
     m_in = in;
     m_geffPrev = m_geffCurr;
     m_geffCurr = in.effectiveGravity();
+    const BowlShape b = readBowlShape();
+    const SoupParams p = readSoupParams();
+    const glm::dvec3 g(m_geffCurr);
+    // 两个模型都推进（v0 几乎不花时间），吃同样的输入，这样切换 soup.model 时看到的是同一段历史下的两种结果
     m_soupPrev = m_soup.state();
-    m_soup.step(glm::dvec3(m_geffCurr), readBowlShape(), readSoupParams(), dt);
+    m_soup.step(g, b, p, dt);
+    // v1 的网格是按碗的尺寸和格数建的：面板里改了这些，就重新建网格、重新装汤
+    const int gridN = static_cast<int>(std::lround(core::Tuning::instance().f("soup.grid_n")));
+    if (gridN != m_sweGridN || b.radius != m_swe.bowl().radius || b.depth != m_swe.bowl().depth) {
+        m_sweGridN = gridN;
+        m_swe.reset(b, p, gridN);
+    }
+    m_swePrev = m_swe.depths();
+    m_swe.step(g, p, dt);
 }
 
-double BoxScene::soupFraction() const { return m_soup.fraction(readBowlShape()); }
+double BoxScene::soupFraction() const {
+    return useShallowWater() ? m_swe.fraction() : m_soup.fraction(readBowlShape());
+}
+
+double BoxScene::soupVolume() const { return useShallowWater() ? m_swe.volume() : m_soup.volume(readBowlShape()); }
 
 void BoxScene::registerMetrics(core::Metrics& m) {
     m_cols.volume = m.column("soup.volume_ml");
     m_cols.fraction = m.column("soup.fraction");
     m_cols.slopeX = m.column("soup.slope_x");
     m_cols.slopeZ = m.column("soup.slope_z");
+    m_cols.ripple = m.column("soup.ripple_mm");
+    m_cols.rimGap = m.column("soup.rim_gap_mm");
 }
 
 void BoxScene::writeMetrics(core::Metrics& m) const {
-    const BowlShape b = readBowlShape();
-    m.set(m_cols.volume, m_soup.volume(b) * 1e6);  // m³ → mL
-    m.set(m_cols.fraction, m_soup.fraction(b));
-    m.set(m_cols.slopeX, m_soup.state().slope.x);
-    m.set(m_cols.slopeZ, m_soup.state().slope.y);
+    m.set(m_cols.volume, soupVolume() * 1e6);  // m³ → mL
+    m.set(m_cols.fraction, soupFraction());
+    if (useShallowWater()) {
+        // v1：斜率取汤面的最小二乘平面（和 v0 的斜率可比）；波纹 = 汤面偏离这个平面的均方根
+        const SoupSwe::SurfaceFit fit = m_swe.fitPlane();
+        m.set(m_cols.slopeX, fit.slope.x);
+        m.set(m_cols.slopeZ, fit.slope.y);
+        m.set(m_cols.ripple, fit.rippleRms * 1e3);
+        m.set(m_cols.rimGap, m_swe.rimGap() * 1e3);
+    } else {
+        // v0：平面没有波纹。汤面最高点在交线圆上、沿斜率方向最远处，那里的碗壁高度 a·r²
+        const BowlShape b = readBowlShape();
+        const Soup::State& s = m_soup.state();
+        const double r = glm::length(Soup::footprintCenter(s, b)) + Soup::footprintRadius(s, b);
+        m.set(m_cols.slopeX, s.slope.x);
+        m.set(m_cols.slopeZ, s.slope.y);
+        m.set(m_cols.ripple, 0.0);
+        m.set(m_cols.rimGap, (b.depth - b.a() * r * r) * 1e3);
+    }
 }
 
 void BoxScene::initGL() {
     m_glTried = true;
     m_lambert.load("shaders/lambert.vert", "shaders/lambert.frag");
+    m_soupShader.load("shaders/soup.vert", "shaders/soup.frag");
     std::vector<gfx::Vertex> v;
     std::vector<uint32_t> i;
     gfx::Mesh::cubeData(v, i);
@@ -253,7 +310,46 @@ void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
         //   单位圆盘上的点 (u, 0, w) ↦ (cₓ + ρu,  碗底 + 高(c) + ρ(mₓu + m_z w),  c_z + ρw)
         //   矩阵各列：x 列 (ρ, ρmₓ, 0)，z 列 (0, ρm_z, ρ)，y 列取 (0,1,0)；
         //   着色器里法线乘的是逆转置，(0,1,0) 自动变成汤面的真实法线 ∝ (−mₓ, 1, −m_z)。
-        {
+        if (useShallowWater() && m_soupShader.loaded()) {
+            // ---- 汤面 v1（T006）：高度场网格。每帧由水深重算顶点（位置、法线、水深）并重传到显存 ----
+            //   顶点已经在箱子坐标系里，不需要模型矩阵。碗已经画好并写了深度，
+            //   所以汤面沉到碗壁以下的部分会被深度测试挡掉，水线自然落在汤面与碗壁相交的地方。
+            buildSoupSurface(m_swe, &m_swePrev, alpha, g.bowlBottomY(), tu.f("soup.thin_depth"), m_soupVerts);
+            m_soupMesh.upload(m_swe.n(), m_soupVerts);
+            m_soupShader.use();
+            m_soupShader.set("uViewProj", viewProj);
+            m_soupShader.set("uLightDir", glm::normalize(glm::vec3(0.3f, 1.0f, 0.5f)));
+            m_soupShader.set("uSunColor", glm::vec3(0.75f));
+            m_soupShader.set("uAmbientSky", glm::vec3(0.40f));
+            m_soupShader.set("uAmbientGround", glm::vec3(0.20f));
+            m_soupShader.set("uCamPos", m_camera.eye);
+            m_soupShader.set("uColor", toVec3(tu.color("soup.color")));
+            m_soupShader.set("uAlpha", static_cast<float>(tu.f("soup.alpha")));
+            m_soupShader.set("uClarity", static_cast<float>(tu.f("soup.clarity_mm") * 1e-3));  // mm → m
+            m_soupShader.set("uDeepDarken", static_cast<float>(tu.f("soup.deep_darken")));
+            m_soupShader.set("uRippleShade", static_cast<float>(tu.f("soup.ripple_shade")));
+            m_soupShader.set("uMeniscus", static_cast<float>(tu.f("soup.meniscus")));
+            m_soupShader.set("uMeniscusDepth", static_cast<float>(tu.f("soup.meniscus_mm") * 1e-3));
+            m_soupShader.set("uRimRadius", g.bowlRadius + g.bowlThickness);
+            m_soupShader.set("uBowlCenter", glm::vec2(0.0f));
+            m_soupShader.set("uSpecular", static_cast<float>(tu.f("soup.specular")));
+            m_soupShader.set("uShininess", static_cast<float>(tu.f("soup.shininess")));
+            // 倒影（修订 2）：汤面反射的是保温箱的内部。着色器要知道箱口在哪：
+            // 箱子坐标系的原点在箱子中心，箱口是 y = 内高/2 平面上边长为内宽的正方形
+            m_soupShader.set("uReflectSky", static_cast<float>(tu.f("soup.reflect_sky")));
+            m_soupShader.set("uReflectWall", static_cast<float>(tu.f("soup.reflect_wall")));
+            m_soupShader.set("uReflectSoft", static_cast<float>(tu.f("soup.reflect_soft_mm") * 1e-3));
+            m_soupShader.set("uBoxHalf", 0.5f * g.innerWidth);
+            m_soupShader.set("uBoxTop", 0.5f * g.innerHeight);
+            // 半透明（预乘 alpha）：结果 = 着色器输出的颜色 + (1−α)·已有颜色。
+            // 着色器输出的颜色 = 汤色×α + 反射：α 逐像素随水深变（浅处透明），反射不随 α 变淡。
+            // 颜色缓冲的 alpha 通道保持不变（ZERO, ONE），免得影响之后把 FBO 贴到窗口
+            glEnable(GL_BLEND);
+            glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+            m_soupMesh.draw();
+            glDisable(GL_BLEND);
+            m_lambert.use();  // 后面的后壁和箭头继续用 lambert
+        } else {
             const BowlShape b = readBowlShape();
             Soup::State s = m_soup.state();
             const double t = alpha;
