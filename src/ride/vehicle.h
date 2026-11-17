@@ -36,8 +36,28 @@ struct VehicleParams {
     double boxHeight = 1.0;         // 保温箱中心离地高度 m
     double boxBack = 0.15;          // 保温箱中心在后轴后方多远 m
 
+    // ---- 倾角动力学（T003b，leanModel = 1 时生效；见 docs/algorithms/vehicle-bicycle.md §2.6）----
+    // 上面的 steerRise / steerReturn / leanTau / leanRatio 只对旧模型（leanModel = 0）有效
+    double leanModel = 1.0;         // 0 = 倾角跟随（T003c）；1 = 倾角动力学（倒立摆 + 自稳转向）。D029
+    double comHeight = 0.8;         // 等效摆长 h（车 + 人的重心高度）m：越大倒得越慢
+    double pushTorque = 3.0;        // 压车：A/D 按满时给倾角的角加速度 rad/s²
+    double pushLeanDeg = 18.0;      // 骑手想压到的倾角（度）：压到这里就不再使劲；0 = 纯力矩
+    double pushRise = 0.25;         // 压车力度从 0 到满的时间 s
+    double pushFall = 0.25;         // 松开后压车力度回落到 0 的时间 s
+    double leanDamping = 4.0;       // 倾角阻尼 1/s
+    double stableSpeedKmh = 12.0;   // 临界车速 v_c：以下越倒越歪，以上自己回正
+    double selfSteerMax = 1.15;     // 自稳强度上限 s_max（≥1）：越大高速回正越快
+    double leanLimitDeg = 35.0;     // 倾角到这里触发单脚撑地
+    double walkSpeedKmh = 5.0;      // 这个车速以下双脚点地（随车速渐入），车不会自己倒
+    double walkTau = 0.33;          // 双脚点地时把车扶正的时间常数 s
+    double footTime = 1.5;          // 单脚撑地持续时间 s（期间油门和 A/D 无效）。D030
+    double footBrake = 5.0;         // 单脚撑地时的自动减速度 m/s²
+    double footTau = 0.6;           // 单脚撑地时把车扶正的时间常数 s（越小撑得越猛、箱子冲击越大）
+    double footBoxScale = 0.3;      // 撑地期间箱子感到的水平晃动打几折（1 = 物理真实；人为减轻，D033）
+
     double topSpeed() const { return topSpeedKmh / 3.6; }
     double baseSpeed() const { return baseSpeedKmh / 3.6; }
+    bool dynamicLean() const { return leanModel >= 0.5; }
 };
 
 // 参数的元数据表（tuning 名、成员指针、范围、说明），场景用它统一登记和读取，避免名字写两遍
@@ -54,6 +74,9 @@ struct VehicleControls {
 };
 
 // 电瓶车：运动学自行车模型（不算轮胎力，直接由「曲率」决定怎么转）。
+// 曲率从哪来有两种模型（VehicleParams::leanModel，D029）：
+//   0 倾角跟随：A/D 直接定曲率，倾角追着「协调转弯」的角度走（T003 / T003c）
+//   1 倾角动力学：A/D 是压车，倾角是一根倒立摆，曲率由倾角带出来；倒过头单脚撑地（T003b）
 //
 // 坐标：世界 Y 向上；朝向 heading=0 时车头朝 -Z，左转 heading 增大。
 // 原点在后轮着地点。车身姿态 = 先绕世界 Y 转 heading（航向），再绕车身 Z 轴转 lean（φ>0 向左倒）。
@@ -67,10 +90,14 @@ public:
         double throttle = 0;   // 油门力度 0..1
         double brakeL = 0;     // 轻刹力度 0..1
         double brakeH = 0;     // 急刹力度 0..1
-        double steer = 0;      // 转向量 -1..1（正 = 左）
+        double steer = 0;      // 转向量 -1..1（正 = 左）；倾角动力学模型里是「压车力度」
         double lean = 0;       // 倾角 φ（弧度，正 = 向左倒）
         double leanRate = 0;   // 倾角速度 φ̇（rad/s）：二阶跟随的第二个状态（T003c）
         double longAccel = 0;  // 本步的纵向加速度 dv/dt（给日志看）
+        double curvature = 0;  // 本步的曲率 κ（1/m，正 = 左转）
+        double footTimer = 0;  // > 0：正在单脚撑地，还剩多少秒（T003b）
+        double brakeF = 0;     // 撑地时自动刹车的力度 0..1
+        int footCount = 0;     // 复位以来撑地的次数
     };
 
     void reset(const glm::dvec3& pos = glm::dvec3(0.0), double heading = 0.0);
@@ -89,6 +116,8 @@ public:
     static double motorAccel(double speed, const VehicleParams& p);
 
 private:
+    void stepSteerFollow(const VehicleControls& c, const VehicleParams& p, double dt);   // leanModel = 0
+    void stepSteerDynamic(const VehicleControls& c, const VehicleParams& p, double dt);  // leanModel = 1
     void updateBoxInput(const VehicleParams& p, double dt);
 
     State m_s;
@@ -98,6 +127,7 @@ private:
     glm::dvec3 m_prevAngVel{0.0};
     glm::dquat m_prevOrient{1, 0, 0, 0};
     int m_history = 0;  // 有效历史步数（复位后从 0 数起，不足时不做差分，避免尖峰）
+    double m_footImpulse = 0;  // 本步触发撑地时的冲击强度（m/s），写进 BoxInput.impulse 后清零
 };
 
 }  // namespace ride

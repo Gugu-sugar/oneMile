@@ -1,0 +1,6 @@
+# T003b 高速松手回正：加速 5 秒到最高速，按住 A 2.5 秒（稳在约 15°），松手后约 4 秒自己回正
+{"format":"delivery-replay","version":1,"scene":"ride_flat","tuningHash":""}
+0 W
+600 W A
+900 W
+1800 END

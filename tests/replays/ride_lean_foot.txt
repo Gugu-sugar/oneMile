@@ -1,0 +1,7 @@
+# T003b 低速歪倒：点一下油门到约 10 km/h 滑行，点按 A 0.3 秒后松手不管 → 越倒越歪 → 单脚撑地（120 步 = 1 秒）
+{"format":"delivery-replay","version":1,"scene":"ride_flat","tuningHash":""}
+0 W
+84 -
+180 A
+216 -
+720 END

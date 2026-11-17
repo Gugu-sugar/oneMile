@@ -19,6 +19,9 @@ void run(Vehicle& v, const VehicleControls& c, const VehicleParams& p, double se
     for (int i = 0; i < n; ++i) v.step(c, p, kDt);
 }
 VehicleControls throttle() { VehicleControls c; c.throttle = true; return c; }
+// 旧的倾角模型（倾角跟随，T003 / T003c）。T003b 之后默认是倾角动力学，旧模型的用例显式选它（D029）
+VehicleParams followParams() { VehicleParams p; p.leanModel = 0.0; return p; }
+constexpr double kDeg = 57.29577951308232;
 }  // namespace
 
 TEST_CASE("车辆：油门约 0.6 秒到满，0→40 km/h 约 4 秒（A1）") {
@@ -69,8 +72,8 @@ TEST_CASE("车辆：轻刹、急刹减速度不同，且不会倒车（A2）") {
     CHECK(v.state().speed == 0.0);
 }
 
-TEST_CASE("车辆：转弯时车身倒向弯内，车速越高倾角越大（A3）") {
-    VehicleParams p;
+TEST_CASE("车辆（倾角跟随）：转弯时车身倒向弯内，车速越高倾角越大（A3）") {
+    VehicleParams p = followParams();
     auto leanAt = [&](double seconds, bool left) {
         Vehicle v;
         v.reset();
@@ -139,8 +142,8 @@ TEST_CASE("车辆：电机低速恒扭矩、高速恒功率，起步「窜」（
     CHECK(t15 < 1.3);  // 原来的匀加速模型是 1.69 s
 }
 
-TEST_CASE("BoxInput：稳态转弯时等效重力几乎垂直于箱底（倾角 = 合力方向）") {
-    VehicleParams p;
+TEST_CASE("BoxInput（倾角跟随）：稳态转弯时等效重力几乎垂直于箱底（倾角 = 合力方向）") {
+    VehicleParams p = followParams();
     Vehicle v;
     v.reset();
     run(v, throttle(), p, 6.0);
@@ -182,9 +185,9 @@ TEST_CASE("车辆：同样的输入两次运行逐位相同") {
     CHECK(a.boxInput().linAccel.x == b.boxInput().linAccel.x);
 }
 
-TEST_CASE("车辆：倾角二阶平滑，入弯/出弯时箱子横向加速度不跳变（T003c）") {
+TEST_CASE("车辆（倾角跟随）：倾角二阶平滑，入弯/出弯时箱子横向加速度不跳变（T003c）") {
     // 与 ride_turn 回放相同：加速 4 s → 左转 2 s → 松开 1 s → 右转 2 s → 松开
-    VehicleParams p;
+    VehicleParams p = followParams();
     Vehicle v;
     v.reset();
     VehicleControls c;

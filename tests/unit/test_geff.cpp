@@ -75,6 +75,7 @@ TEST_CASE("g_eff 方向：骑车左转（A3，与倾角有关）") {
     // 先加速到高速，再左转 2 秒进入稳态
     auto turnLeft = [](double leanRatio) {
         ride::VehicleParams p;
+        p.leanModel = 0.0;  // lean_ratio 只对旧的倾角跟随模型有效（T003b 之后默认是倾角动力学，D029）
         p.leanRatio = leanRatio;
         ride::Vehicle v;
         v.reset();

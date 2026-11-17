@@ -65,6 +65,7 @@ $E --record out/my.txt                                     # 人手动操作并�
 $E --frames 30 --gl-selftest                               # 确认 GL debug 回调生效
 $E --scene ride_flat                                        # T003 起：平地骑方块车（W/S/空格/A/D，R 复位）
 $E --scene ride_flat --replay tests/replays/ride_turn.txt --fast --hidden --log out/turn.csv   # 车辆回放：ride_accel / ride_brake / ride_turn
+$E --scene ride_flat --replay tests/replays/ride_lean_foot.txt --fast --hidden --log out/foot.csv  # T003b 起：倾角动力学（看 ride.lean_deg、ride.foot、box.geff_x）；另有 ride_lean_low（拽回）、ride_lean_release（高速松手回正）
 $E --scene box_test                                         # T004 起：只有箱子，键盘直接推（W/S 前后、A/D 左右、空格 颠一次：先顶起再失重，T006 起）
 $E --scene box_test --replay tests/replays/box_test_keys.txt --fast --hidden --log out/box.csv  # 箱子回放（看 box.geff_*）
 $E --scene ride_flat --replay tests/replays/soup_brake_hard.txt --fast --hidden --log out/soup.csv  # T005 起：汤（看 soup.fraction）；另有 soup_brake_light
@@ -75,6 +76,7 @@ $E --scene box_test --replay tests/replays/soup_bump.txt --fast --hidden --log o
 - **用 `--steps N` 或回放文件的 `END` 控制时长，不要用 `--frames`**：`--hidden`/`--fast`/`--fps-cap` 会关闭 vsync，帧数和物理时间不再对应。
 - 回放文件格式见 `src/core/replay.h` 的注释；测试脚本放 `tests/replays/`（进 git），自测产物一律放 `out/`（不进 git）。截图必须用 Read 打开亲眼看。
 - 新场景：实现 `core::Scene`，在 `src/game/scenes/register.cpp` 里注册。`fixedUpdate` 里只能读 `InputState`，不能读键盘、时钟或全局随机数（`rand`、`random_device`），否则回放不可复现；需要随机（城市生成、杂物、突发意外）时用场景持有的带种子 PRNG，种子写进回放文件头（tech-spec §5）。
+- **倾角模型**（T003b 起）：`ride.lean_model` = 1 是倾角动力学（默认，A/D 是压车，会倒，会单脚撑地），= 0 是旧的倾角跟随。单元测试里旧模型的用例要显式设 `p.leanModel = 0`。不按 A/D 的回放两个模型结果相同。
 - **调参**：可调数值用 `core::Tuning::instance().def("组.名", 默认, 最小, 最大, "说明")` 登记（在场景构造函数里），用 `f("组.名")` 读取；`config/tuning.json` 会自动补全。带 `"_owner": "human"` 的项是人拍板的，**不得修改**。F1 打开面板。
 - **着色器**：放在 `shaders/`，用 `gfx::Shader::load("shaders/x.vert", "shaders/x.frag")` 加载，运行中改动会自动热重载；报错格式是 `[SHADER ERROR] 文件:行:`。GL 资源在第一次 `render` 时懒加载（单元测试没有 GL 上下文）。
 - 自测时如果临时改了 `shaders/` 或 `config/`，测完必须还原（先备份到 scratchpad，最后用 cmp 确认）。

@@ -46,6 +46,9 @@ const Part kParts[] = {
 };
 constexpr glm::vec3 kBoxSize(0.46f, 0.46f, 0.46f);
 constexpr glm::vec3 kBoxColor(0.95f, 0.75f, 0.10f);
+// 单脚撑地时伸出的腿（占位造型）：中心在车身一侧 0.55 m、从地面到胯部
+constexpr glm::vec3 kLegCenter(0.55f, 0.32f, -0.40f);
+constexpr glm::vec3 kLegSize(0.12f, 0.64f, 0.14f);
 
 }  // namespace
 
@@ -127,6 +130,12 @@ void RideFlatScene::registerMetrics(core::Metrics& m) {
     c.gy = m.column("box.geff_y");
     c.gz = m.column("box.geff_z");
     c.restarts = m.column("ride.restarts");
+    // T003b 倾角动力学：倾角速度（度/秒）、曲率（1/m）、是否正在单脚撑地、撑地次数、冲击强度
+    c.leanRate = m.column("ride.lean_rate");
+    c.curvature = m.column("ride.curvature");
+    c.foot = m.column("ride.foot");
+    c.footCount = m.column("ride.foot_count");
+    c.impulse = m.column("box.impulse");
     m_box.registerMetrics(m);  // 汤：soup.*
 }
 
@@ -184,6 +193,11 @@ void RideFlatScene::writeMetrics(core::Metrics& m) const {
     m.set(c.gy, g.y);
     m.set(c.gz, g.z);
     m.set(c.restarts, m_restarts);
+    m.set(c.leanRate, s.leanRate * kRadToDeg);
+    m.set(c.curvature, s.curvature);
+    m.set(c.foot, s.footTimer > 0 ? 1.0 : 0.0);
+    m.set(c.footCount, s.footCount);
+    m.set(c.impulse, b.impulse);
     m_box.writeMetrics(m);
 }
 
@@ -299,6 +313,19 @@ void RideFlatScene::drawRide(const ui::Rect& r, double alpha) {
         // 保温箱：位置与 BoxInput 计算用的箱子中心一致
         drawBox(glm::vec3(0.0f, static_cast<float>(t.f("ride.box_height")), static_cast<float>(t.f("ride.box_back"))),
                 kBoxSize, kBoxColor);
+
+        // 单脚撑地（T003b）：在倒的那一侧画一条竖直的腿。腿不跟车身一起倾斜，
+        // 所以用「平移 · 航向」（不含倾角）的坐标系。倾角 > 0 是向左倒，左边是 -x
+        if (s.footTimer > 0) {
+            const glm::mat4 upright = glm::translate(glm::mat4(1.0f), carPos) *
+                                      glm::rotate(glm::mat4(1.0f), static_cast<float>(s.heading), glm::vec3(0, 1, 0));
+            const float side = s.lean > 0 ? -1.0f : 1.0f;
+            const glm::mat4 model = upright * glm::translate(glm::mat4(1.0f), kLegCenter * glm::vec3(side, 1, 1)) *
+                                    glm::scale(glm::mat4(1.0f), kLegSize);
+            m_lambert.set("uModel", model);
+            m_lambert.set("uColor", kRider);
+            m_cube.draw();
+        }
     }
     glDisable(GL_DEPTH_TEST);  // 交还给 ImGui（它自己也会设置，这里只是保持状态整洁）
 }
@@ -318,6 +345,7 @@ void RideFlatScene::drawPhonePanel(const ui::Rect& r, int windowHeight) {
     const auto& s = m_curr;
     ImGui::Text("车速  %.0f km/h", s.speed * 3.6);
     ImGui::Text("汤    %.0f%%", m_box.soupFraction() * 100.0);
+    if (s.footTimer > 0) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.2f, 1.0f), "撑地中 %.1f s", s.footTimer);
     ImGui::TextDisabled("订单：—（W5）");
     ImGui::TextDisabled("剩余时间：—（W5）");
     ImGui::TextDisabled("导航：—（W3）");
@@ -337,7 +365,8 @@ void RideFlatScene::debugUI() {
     ImGui::ProgressBar(static_cast<float>(s.throttle), ImVec2(120, 0), "油门");
     ImGui::SameLine();
     ImGui::ProgressBar(static_cast<float>(std::max(s.brakeL, s.brakeH)), ImVec2(120, 0), s.brakeH > s.brakeL ? "急刹" : "轻刹");
-    ImGui::Text("转向 %+.2f   倾角 %+.1f°", s.steer, s.lean * kRadToDeg);
+    ImGui::Text("转向 %+.2f   倾角 %+.1f°   撑地 %d 次%s", s.steer, s.lean * kRadToDeg, s.footCount,
+                s.footTimer > 0 ? "（撑地中）" : "");
     ImGui::Text("箱子加速度 (%+.2f, %+.2f, %+.2f) m/s²", b.linAccel.x, b.linAccel.y, b.linAccel.z);
     const glm::vec3 g = b.effectiveGravity();
     ImGui::Text("等效重力   (%+.2f, %+.2f, %+.2f) m/s²", g.x, g.y, g.z);

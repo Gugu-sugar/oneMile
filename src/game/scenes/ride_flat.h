@@ -41,7 +41,8 @@ private:
     struct Cols {
         int x = -1, z = -1, heading = -1, speed = -1, kmh = -1, throttle = -1, brakeL = -1, brakeH = -1, steer = -1,
             leanDeg = -1, longAccel = -1, ax = -1, ay = -1, az = -1, wx = -1, wy = -1, wz = -1, alx = -1, aly = -1,
-            alz = -1, tiltDeg = -1, gx = -1, gy = -1, gz = -1, restarts = -1;
+            alz = -1, tiltDeg = -1, gx = -1, gy = -1, gz = -1, restarts = -1,
+            leanRate = -1, curvature = -1, foot = -1, footCount = -1, impulse = -1;  // T003b
     } m_cols;
 
     // GL 资源（第一次 render 时创建）

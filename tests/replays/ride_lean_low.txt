@@ -1,0 +1,9 @@
+# T003b 低速拽回：同 ride_lean_foot，但松手 0.4 秒后按 D 往回拽 0.25 秒，再给油冲过临界车速（约 12 km/h），车自己稳住，不撑地
+{"format":"delivery-replay","version":1,"scene":"ride_flat","tuningHash":""}
+0 W
+84 -
+180 A
+216 -
+264 D
+294 W
+900 END
