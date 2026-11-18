@@ -314,10 +314,10 @@ SoupSwe::SurfaceFit SoupSwe::fitPlane() const {
     return fit;
 }
 
-double SoupSwe::rimGap() const {
+double SoupSwe::rimGap(double minDepth) const {
     double top = 0;
     for (const int c : m_cells)
-        if (m_h[c] >= kWetDepth) top = std::max(top, m_b[c] + m_h[c]);
+        if (m_h[c] >= minDepth) top = std::max(top, m_b[c] + m_h[c]);
     return m_bowl.depth - top;
 }
 

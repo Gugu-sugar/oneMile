@@ -75,7 +75,9 @@ public:
     // 在某处加水（v > 0）或取水（v < 0，最多取光那一格）。返回实际加减的体积。碗外返回 0
     double addVolume(const glm::dvec2& xz, double v);
     SurfaceFit fitPlane() const;
-    double rimGap() const;  // 碗沿高度 − 汤面最高点（m）。≤ 0 表示已经漫过碗沿
+    // 碗沿高度 − 汤面最高点（m）。≤ 0 表示已经漫过碗沿。
+    // minDepth：水深不到它的格子不算汤面。汤退下去后碗壁上会挂一层薄膜，预警（T008）要把它排除
+    double rimGap(double minDepth = kWetDepth) const;
     const std::vector<SpillEvent>& spillEvents() const { return m_events; }  // 最近一次 step() 的溢出
     int lastSubsteps() const { return m_lastSub; }  // 最近一个 240 Hz 子步内部切了几小步
 

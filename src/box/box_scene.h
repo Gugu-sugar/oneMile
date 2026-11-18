@@ -6,6 +6,8 @@
 #include "box/soup.h"
 #include "box/soup_surface.h"
 #include "box/soup_swe.h"
+#include "box/stain.h"
+#include "box/stain_gl.h"
 #include "gfx/camera.h"
 #include "gfx/framebuffer.h"
 #include "gfx/mesh.h"
@@ -54,9 +56,15 @@ public:
     double soupFraction() const;  // 当前模型的汤剩余比例（完好度）0..1
     double soupVolume() const;    // 当前模型的汤体积 m³
     const Fries& fries() const { return m_fries; }
+    const Stain& stain() const { return m_stain; }
+    const SpillWarning& spillWarning() const { return m_warning; }
+    // 预警用的液面离碗沿距离 m：不计碗壁上的薄膜（warn.film_mm）
+    double warningGap() const;
 
     // CSV：soup.volume_ml / soup.fraction / soup.slope_x / soup.slope_z / soup.ripple_mm / soup.rim_gap_mm /
-    //      fries.in_count / fries.fraction / fries.ke_mj / fries.awake
+    //      fries.in_count / fries.fraction / fries.ke_mj / fries.awake /
+    //      warn.gap_mm / warn.active / warn.level /
+    //      stain.volume_ml / stain.wet_area_cm2 / stain.peak_mm / stain.cx_cm / stain.cz_cm
     void registerMetrics(core::Metrics& m);
     void writeMetrics(core::Metrics& m) const;
 
@@ -68,9 +76,13 @@ public:
     static SoupParams readSoupParams();
     static FriesParams readFriesParams();
     static FriesLayout readFriesLayout();
+    static StainParams readStainParams();
+    static SpillWarningParams readWarningParams();
 
 private:
     void initGL();
+    void resetStain();
+    void drawWarningBorder(int w, int h, double alpha);
 
     BoxInput m_in;
     glm::vec3 m_geffPrev{0.0f, -9.81f, 0.0f}, m_geffCurr{0.0f, -9.81f, 0.0f};  // 渲染插值用
@@ -80,13 +92,19 @@ private:
     std::vector<double> m_swePrev;  // 上一步的水深（渲染插值用）
     int m_sweGridN = 0;             // m_swe 是按多大的网格建的（soup.grid_n 变了就重建）
     Fries m_fries;
+    Stain m_stain;
+    SpillWarning m_warning;
     struct Cols {
         int volume = -1, fraction = -1, slopeX = -1, slopeZ = -1, ripple = -1, rimGap = -1;
         int friesIn = -1, friesFraction = -1, friesKe = -1, friesAwake = -1;
+        int warnGap = -1, warnActive = -1, warnLevel = -1;
+        int stainVolume = -1, stainArea = -1, stainPeak = -1, stainCx = -1, stainCz = -1;
     } m_cols;
 
     bool m_glTried = false;
-    gfx::Shader m_lambert, m_soupShader;
+    gfx::Shader m_lambert, m_soupShader, m_floorShader, m_borderShader;
+    StainGL m_stainGL;
+    unsigned m_emptyVao = 0;  // 全屏三角形用（顶点由 gl_VertexID 算出来）
     SoupSurfaceGL m_soupMesh;
     std::vector<SoupVertex> m_soupVerts;  // 每帧重算的汤面顶点（留着内存反复用）
     gfx::Mesh m_cube, m_bowl, m_disc, m_capsule;

@@ -1,0 +1,5 @@
+# T008：box_test 里按住 A（左转）1.5 秒，松开后静止 4 秒。看箱底右侧的湿痕
+{"format":"delivery-replay","version":1,"scene":"box_test","tuningHash":""}
+120 A
+300 -
+780 END

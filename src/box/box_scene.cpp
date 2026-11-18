@@ -154,9 +154,28 @@ BoxScene::BoxScene() {
     tu.def("fries.tray_height", fl.trayHeight, 0.01, 0.12, "纸盒内高 m：越低越容易颠出来（按 R 复位后生效）");
     tu.defColor("fries.color", {0.93, 0.72, 0.30}, "薯条的颜色");
     tu.defColor("fries.tray_color", {0.78, 0.26, 0.20}, "纸盒的颜色");
+    const SpillWarningParams wp;
+    tu.def("warn.gap_mm", wp.gapOn * 1e3, 1.0, 30.0, "溢出预警：液面离碗沿小于它（mm）时边框变红。越大越早提醒，也越容易一直亮着");
+    tu.def("warn.release_mm", wp.gapRelease * 1e3, 0.0, 15.0, "溢出预警的迟滞 mm：液面要退到「阈值 + 它」以上才解除，避免在阈值附近闪烁");
+    tu.def("warn.hold_s", wp.hold, 0.0, 3.0, "溢出预警最短持续时间 s：从最后一次进入危险区算起");
+    tu.def("warn.film_mm", 0.8, 0.1, 5.0, "溢出预警：水深小于它（mm）的格子不算汤面，排除汤退下后挂在碗壁上的薄膜");
+    tu.def("warn.fade_in_s", wp.fadeIn, 0.005, 1.0, "边框变红的时间常数 s");
+    tu.def("warn.fade_out_s", wp.fadeOut, 0.005, 2.0, "边框褪色的时间常数 s");
+    tu.def("warn.border_px", 6.0, 1.0, 40.0, "红色边框实色部分的宽度（像素），向内还有一段淡出");
+    tu.defColor("warn.color", {0.95, 0.12, 0.10}, "溢出预警边框的颜色");
+    const StainParams stp;
+    tu.def("stain.sigma_mm", stp.sigma * 1e3, 2.0, 40.0, "湿痕斑点的高斯半径 mm：越大一滴汤摊得越开");
+    tu.def("stain.stretch", stp.stretch, 0.0, 10.0, "湿痕沿落地速度方向拉长的程度 s/m：0 = 圆斑");
+    tu.def("stain.saturate_mm", 0.4, 0.02, 5.0, "液膜厚度达到它（mm）时箱底湿度约 63%：越小一点点汤就很显眼");
+    tu.def("stain.darken", 0.55, 0.1, 1.0, "全湿时箱底颜色乘以它：越小湿痕越暗");
+    tu.def("stain.tint", 0.45, 0.0, 1.0, "全湿时混入多少汤的颜色");
+    tu.def("stain.gloss", 0.35, 0.0, 2.0, "湿痕的高光强度：0 = 没有水光");
+    tu.def("stain.shininess", 80.0, 4.0, 500.0, "湿痕的高光指数：越大光斑越小越锐");
 }
 
-BoxScene::~BoxScene() = default;
+BoxScene::~BoxScene() {
+    if (m_emptyVao) glDeleteVertexArrays(1, &m_emptyVao);
+}
 
 BoxGeometry BoxScene::readGeometry() {
     const auto& tu = core::Tuning::instance();
@@ -221,7 +240,41 @@ FriesLayout BoxScene::readFriesLayout() {
     return l;
 }
 
+StainParams BoxScene::readStainParams() {
+    const auto& tu = core::Tuning::instance();
+    StainParams p;
+    p.sigma = tu.f("stain.sigma_mm") * 1e-3;
+    p.stretch = tu.f("stain.stretch");
+    return p;
+}
+
+SpillWarningParams BoxScene::readWarningParams() {
+    const auto& tu = core::Tuning::instance();
+    SpillWarningParams p;
+    p.gapOn = tu.f("warn.gap_mm") * 1e-3;
+    p.gapRelease = tu.f("warn.release_mm") * 1e-3;
+    p.hold = tu.f("warn.hold_s");
+    p.fadeIn = tu.f("warn.fade_in_s");
+    p.fadeOut = tu.f("warn.fade_out_s");
+    return p;
+}
+
 bool BoxScene::useShallowWater() { return core::Tuning::instance().f("soup.model") >= 0.5; }
+
+void BoxScene::resetStain() {
+    const BoxGeometry g = readGeometry();
+    // 汤从碗沿（碗内壁最低点之上 D）落到箱底（碗内壁最低点之下一个壁厚）
+    m_stain.reset(0.5 * g.innerWidth, g.bowlRadius + g.bowlThickness, g.bowlDepth + g.bowlThickness);
+}
+
+double BoxScene::warningGap() const {
+    if (useShallowWater()) return m_swe.rimGap(core::Tuning::instance().f("warn.film_mm") * 1e-3);
+    // v0：汤面最高点在交线圆上、沿斜率方向最远处，那里的碗壁高度 a·r²
+    const BowlShape b = readBowlShape();
+    const Soup::State& s = m_soup.state();
+    const double r = glm::length(Soup::footprintCenter(s, b)) + Soup::footprintRadius(s, b);
+    return b.depth - b.a() * r * r;
+}
 
 void BoxScene::reset() {
     m_in = BoxInput{};
@@ -234,6 +287,8 @@ void BoxScene::reset() {
     m_swe.reset(b, p, m_sweGridN);
     m_swePrev = m_swe.depths();
     m_fries.reset(readFriesLayout(), readFriesParams());
+    resetStain();
+    m_warning.reset();
 }
 
 void BoxScene::step(const BoxInput& in, double dt) {
@@ -255,6 +310,17 @@ void BoxScene::step(const BoxInput& in, double dt) {
     m_swePrev = m_swe.depths();
     m_swe.step(g, p, dt);
     m_fries.step(in, readFriesParams(), dt);
+
+    // 湿痕（T008）：只有 v1 知道汤从碗沿的哪里流出去。面板里改了箱子或碗的尺寸就重新开始
+    const BoxGeometry geo = readGeometry();
+    if (m_stain.halfWidth() != 0.5 * geo.innerWidth || m_stain.keepOut() != geo.bowlRadius + geo.bowlThickness ||
+        m_stain.fallHeight() != geo.bowlDepth + geo.bowlThickness)
+        resetStain();
+    if (useShallowWater()) {
+        const StainParams sp = readStainParams();
+        for (const SoupSwe::SpillEvent& e : m_swe.spillEvents()) m_stain.deposit(e, g, sp);
+    }
+    m_warning.update(warningGap(), readWarningParams(), dt);
 }
 
 double BoxScene::soupFraction() const {
@@ -274,6 +340,14 @@ void BoxScene::registerMetrics(core::Metrics& m) {
     m_cols.friesFraction = m.column("fries.fraction");
     m_cols.friesKe = m.column("fries.ke_mj");
     m_cols.friesAwake = m.column("fries.awake");
+    m_cols.warnGap = m.column("warn.gap_mm");
+    m_cols.warnActive = m.column("warn.active");
+    m_cols.warnLevel = m.column("warn.level");
+    m_cols.stainVolume = m.column("stain.volume_ml");
+    m_cols.stainArea = m.column("stain.wet_area_cm2");
+    m_cols.stainPeak = m.column("stain.peak_mm");
+    m_cols.stainCx = m.column("stain.cx_cm");
+    m_cols.stainCz = m.column("stain.cz_cm");
 }
 
 void BoxScene::writeMetrics(core::Metrics& m) const {
@@ -283,6 +357,14 @@ void BoxScene::writeMetrics(core::Metrics& m) const {
     m.set(m_cols.friesFraction, m_fries.fraction());
     m.set(m_cols.friesKe, m_fries.kineticEnergy() * 1e3);  // J → mJ
     m.set(m_cols.friesAwake, m_fries.awakeCount());
+    m.set(m_cols.warnGap, warningGap() * 1e3);
+    m.set(m_cols.warnActive, m_warning.active() ? 1.0 : 0.0);
+    m.set(m_cols.warnLevel, m_warning.level());
+    m.set(m_cols.stainVolume, m_stain.volume() * 1e6);  // m³ → mL
+    m.set(m_cols.stainArea, m_stain.wetArea() * 1e4);   // m² → cm²
+    m.set(m_cols.stainPeak, m_stain.peak() * 1e3);      // m → mm
+    m.set(m_cols.stainCx, m_stain.centroid().x * 100.0);  // m → cm
+    m.set(m_cols.stainCz, m_stain.centroid().y * 100.0);
     if (useShallowWater()) {
         // v1：斜率取汤面的最小二乘平面（和 v0 的斜率可比）；波纹 = 汤面偏离这个平面的均方根
         const SoupSwe::SurfaceFit fit = m_swe.fitPlane();
@@ -306,6 +388,9 @@ void BoxScene::initGL() {
     m_glTried = true;
     m_lambert.load("shaders/lambert.vert", "shaders/lambert.frag");
     m_soupShader.load("shaders/soup.vert", "shaders/soup.frag");
+    m_floorShader.load("shaders/lambert.vert", "shaders/box_floor.frag");  // 箱底复用 lambert 的顶点着色器
+    m_borderShader.load("shaders/warn_border.vert", "shaders/warn_border.frag");
+    glCreateVertexArrays(1, &m_emptyVao);
     std::vector<gfx::Vertex> v;
     std::vector<uint32_t> i;
     gfx::Mesh::cubeData(v, i);
@@ -317,10 +402,30 @@ void BoxScene::initGL() {
     m_disc.create(v, i);
 }
 
+// 溢出预警（T008）：在箱子画面的最上层叠一圈红色边框。边框画进箱子自己的 FBO，所以只占保温箱这一格
+void BoxScene::drawWarningBorder(int w, int h, double alpha) {
+    const float level = static_cast<float>(glm::mix(m_warning.levelPrev(), m_warning.level(), alpha));
+    if (level < 0.005f || !m_borderShader.loaded()) return;
+    const auto& tu = core::Tuning::instance();
+    glDisable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);
+    // 颜色缓冲的 alpha 通道保持不变，免得影响之后把 FBO 贴到窗口
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+    m_borderShader.use();
+    m_borderShader.set("uSize", glm::vec2(static_cast<float>(w), static_cast<float>(h)));
+    m_borderShader.set("uWidth", static_cast<float>(tu.f("warn.border_px")));
+    m_borderShader.set("uLevel", level);
+    m_borderShader.set("uColor", toVec3(tu.color("warn.color")));
+    glBindVertexArray(m_emptyVao);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glDisable(GL_BLEND);
+}
+
 void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
     if (w <= 0 || h <= 0) return;
     if (!m_glTried) initGL();
     if (!m_fbo.ensureSize(w, h)) return;
+    m_stainGL.apply(m_stain);  // 先把这段时间洒的汤画进湿痕纹理（会改变绑定的帧缓冲，所以在 m_fbo.bind 之前）
     const auto& tu = core::Tuning::instance();
     const BoxGeometry g = readGeometry();
 
@@ -375,7 +480,31 @@ void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
         // ---- 箱底和四壁（没有盖子） ----
         const float W = g.innerWidth, H = g.innerHeight, T = kWallThickness;
         const float hw = 0.5f * W, hh = 0.5f * H;
-        box({0.0f, -hh - 0.5f * T, 0.0f}, {W + 2 * T, T, W + 2 * T}, kFloorColor);
+        const glm::vec3 floorCenter(0.0f, -hh - 0.5f * T, 0.0f), floorSize(W + 2 * T, T, W + 2 * T);
+        if (m_floorShader.loaded() && m_stainGL.texture()) {
+            // 箱底（T008）：和 lambert 一样的光照，再按湿痕纹理变暗、变光滑
+            m_floorShader.use();
+            m_floorShader.set("uViewProj", viewProj);
+            m_floorShader.set("uModel", glm::translate(glm::mat4(1.0f), floorCenter) * glm::scale(glm::mat4(1.0f), floorSize));
+            m_floorShader.set("uColor", kFloorColor);
+            m_floorShader.set("uLightDir", glm::normalize(glm::vec3(0.3f, 1.0f, 0.5f)));
+            m_floorShader.set("uSunColor", glm::vec3(0.75f));
+            m_floorShader.set("uAmbientSky", glm::vec3(0.40f));
+            m_floorShader.set("uAmbientGround", glm::vec3(0.20f));
+            m_floorShader.set("uCamPos", m_camera.eye);
+            m_floorShader.set("uSoupColor", toVec3(tu.color("soup.color")));
+            m_floorShader.set("uHalfWidth", static_cast<float>(m_stain.halfWidth()));
+            m_floorShader.set("uSaturate", static_cast<float>(tu.f("stain.saturate_mm")));
+            m_floorShader.set("uDarken", static_cast<float>(tu.f("stain.darken")));
+            m_floorShader.set("uTint", static_cast<float>(tu.f("stain.tint")));
+            m_floorShader.set("uGloss", static_cast<float>(tu.f("stain.gloss")));
+            m_floorShader.set("uShininess", static_cast<float>(tu.f("stain.shininess")));
+            glBindTextureUnit(0, m_stainGL.texture());
+            m_cube.draw();
+            m_lambert.use();
+        } else {
+            box(floorCenter, floorSize, kFloorColor);
+        }
         box({-hw - 0.5f * T, 0.0f, 0.0f}, {T, H, W + 2 * T}, kWallColor);  // 左
         box({hw + 0.5f * T, 0.0f, 0.0f}, {T, H, W + 2 * T}, kWallColor);   // 右
         box({0.0f, 0.0f, -hw - 0.5f * T}, {W, H, T}, kWallColor);          // 前（车头方向）
@@ -529,6 +658,8 @@ void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
             arrow(glm::mix(m_geffPrev, m_geffCurr, static_cast<float>(alpha)), kGeffColor, 0.009f);
         }
     }
+
+    drawWarningBorder(w, h, alpha);
 
     gfx::Framebuffer::bindDefault();
     m_fbo.blitToDefault(x, y, w, h);
