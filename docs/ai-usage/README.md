@@ -19,7 +19,7 @@
 |---|---|---|
 | 原始对话记录 | `%USERPROFILE%\.claude\projects\C--Users-25316-Desktop-PROJECTS-CG\` | Claude Code 自动保存，每个会话一个 `.jsonl` 文件，里面有每条消息用的模型。不在项目文件夹里，也不进 git；默认约 30 天后清理 |
 | 原始对话记录的备份 | `Desktop\PROJECTS\CG-ai-records\claude-code\` | 模型每周末和每张卡提交时整个复制一次（D023），只增不删，命令见本页末尾。首次备份 2026-11-13：5 个会话，41 MB |
-| 人的指令和验收记录 | `docs/BOARD.md` §5、`docs/decisions.md` | 每条都注明是谁决定的 |
+| 人的指令和验收记录 | `docs/board-archive/`、`docs/decisions/` | 每条都注明是谁决定的 |
 | 每张卡的计划、实施和检查记录 | `docs/tasks/Txxx-*.md` | |
 | 每周进展和旧汇报 | `docs/devlog/` | |
 | 代码历史 | `git log` | 一张卡一次提交，人验收通过后才提交 |

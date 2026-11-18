@@ -7,9 +7,20 @@
 1. **`docs/BOARD.md`** —— 人机交互接口。当前状态、人给你的指令、待决问题都在这里。**先读它再做任何事。**
 2. **`docs/WORKFLOW.md`** —— 七步工作流、汇报模板、自检清单。
 3. 当前任务卡 `docs/tasks/Txxx-*.md`（BOARD 里会指明是哪张）。
-4. 按需读：`docs/design.md`（需求，唯一来源）、`docs/tech-spec.md`（技术方案）、`docs/decisions.md`（已拍板的决定）。
 
 读完后，在回复开头用一行说明：「已读 BOARD；本次任务：Txxx / 临时请求；状态：……」。
+
+## 按需查阅（用到再打开，不要通读）
+
+| 要找什么 | 去哪里 | 怎么读 |
+|---|---|---|
+| 需求 | `docs/design.md`（唯一来源） | 只读任务卡引用的段落 |
+| 技术方案 | `docs/tech-spec.md` | 只读任务卡引用的段落 |
+| 已拍板的决定 | `docs/decisions.md`（索引）→ `docs/decisions/` | 只读任务卡「相关决定与发现」列出的条目 |
+| 未处理问题的详情 | `docs/findings.md` | 同上 |
+| 场景和回放清单 | `tests/replays/README.md` | 自测时查对应模块 |
+| 人当时怎么说的 | `docs/board-archive/` | 按周查，平时不读 |
+| 过去的进展和旧汇报 | `docs/devlog/` | 按周查，平时不读 |
 
 ## 工作流（细节见 WORKFLOW.md）
 
@@ -17,7 +28,7 @@
 
 每个任务都要完整走完七步，不得只写代码不检查，也不得检查完不更新文档。任务卡标了「需先审计划：是」时，做完 ② 就停下，等人在 BOARD 里批准。
 
-**⑥ 学习报告**：人希望在开发中真正学到东西。每张卡完成后，在 `docs/learn/` 写一篇通俗报告，从课上的基本原理（光栅化、相机、变换、光照）出发，搭一座通向本次工程代码的桥。规则见 `docs/learn/README.md`。开工时如果某篇报告的「问答」节里有人的新疑问，先回答。
+**⑥ 学习报告**：人希望在开发中真正学到东西。每张卡完成后，在 `docs/learn/` 写一篇通俗报告，从课上的基本原理（光栅化、相机、变换、光照）出发，搭一座通向本次工程代码的桥。规则见 `docs/learn/README.md`。开工时按 WORKFLOW ⓪ 的命令检查「问答」节，有新疑问先回答。
 
 ## 边界
 
@@ -42,7 +53,7 @@
 - 做 design.md「明确不做」清单里的任何内容；当周必做没完成时动加分项
 - 用物理引擎或流体库代替手写的汤、薯条、车辆模拟（这些是评分技术点）
 - 声称通过了没实际运行的检查；隐瞒失败、跳过的步骤或已知问题
-- 顺手修复任务范围外的问题 —— 记到 BOARD §4「发现但未处理」
+- 顺手修复任务范围外的问题 —— 记到 `docs/findings.md`，并在 BOARD §4 加一句摘要
 - 同一个问题连续尝试 3 种思路都失败后还继续硬试 —— 停下来汇报现状和假设
 
 ## 常用命令（在 bash 中、项目根目录下执行；T002a 已验证）
@@ -63,21 +74,13 @@ $E --replay tests/replays/sandbox_drive.txt --fps-cap 30 --hidden --log out/a.cs
 $E --replay tests/replays/sandbox_drive.txt --fast --hidden --log out/b.csv && diff out/a.csv out/b.csv
 $E --record out/my.txt                                     # 人手动操作并录制（关窗口时写入 END）
 $E --frames 30 --gl-selftest                               # 确认 GL debug 回调生效
-$E --scene ride_flat                                        # T003 起：平地骑方块车（W/S/空格/A/D，R 复位）
-$E --scene ride_flat --replay tests/replays/ride_turn.txt --fast --hidden --log out/turn.csv   # 车辆回放：ride_accel / ride_brake / ride_turn
-$E --scene ride_flat --replay tests/replays/ride_lean_foot.txt --fast --hidden --log out/foot.csv  # T003b 起：倾角动力学（看 ride.lean_deg、ride.foot、box.geff_x）；另有 ride_lean_low（拽回）、ride_lean_release（高速松手回正）
-$E --scene box_test                                         # T004 起：只有箱子，键盘直接推（W/S 前后、A/D 左右、空格 颠一次：先顶起再失重，T006 起）
-$E --scene box_test --replay tests/replays/box_test_keys.txt --fast --hidden --log out/box.csv  # 箱子回放（看 box.geff_*）
-$E --scene ride_flat --replay tests/replays/soup_brake_hard.txt --fast --hidden --log out/soup.csv  # T005 起：汤（看 soup.fraction）；另有 soup_brake_light
-$E --scene box_test --replay tests/replays/soup_bump.txt --fast --hidden --log out/bump.csv          # T006 起：颠簸（对照 soup_bump_ref）；汤的波纹看 soup.ripple_mm，离碗沿多远看 soup.rim_gap_mm
-$E --scene box_test --replay tests/replays/fries_jolt.txt --fast --hidden --log out/fries.csv     # T007 起：薯条（Tab 猛颠，看 fries.in_count、fries.ke_mj）；另有 fries_rest、fries_jolt_vertical
 ```
 - 退出码：0 正常 / 1 启动失败（参数、场景、回放文件）/ 2 运行中出现意外 GL 错误。
 - 日志前缀：`[INFO]` `[WARN]` `[GL ERROR]` `[GL WARN]` `[FATAL]`，自测时 grep `[GL ERROR]`。
 - **用 `--steps N` 或回放文件的 `END` 控制时长，不要用 `--frames`**：`--hidden`/`--fast`/`--fps-cap` 会关闭 vsync，帧数和物理时间不再对应。
 - 回放文件格式见 `src/core/replay.h` 的注释；测试脚本放 `tests/replays/`（进 git），自测产物一律放 `out/`（不进 git）。截图必须用 Read 打开亲眼看。
+- 各场景的启动方式、回放清单、CSV 里看哪些列，以及倾角模型的约定：见 `tests/replays/README.md`。
 - 新场景：实现 `core::Scene`，在 `src/game/scenes/register.cpp` 里注册。`fixedUpdate` 里只能读 `InputState`，不能读键盘、时钟或全局随机数（`rand`、`random_device`），否则回放不可复现；需要随机（城市生成、杂物、突发意外）时用场景持有的带种子 PRNG，种子写进回放文件头（tech-spec §5）。
-- **倾角模型**（T003b 起）：`ride.lean_model` = 1 是倾角动力学（默认，A/D 是压车，会倒，会单脚撑地），= 0 是旧的倾角跟随。单元测试里旧模型的用例要显式设 `p.leanModel = 0`。不按 A/D 的回放两个模型结果相同。
 - **调参**：可调数值用 `core::Tuning::instance().def("组.名", 默认, 最小, 最大, "说明")` 登记（在场景构造函数里），用 `f("组.名")` 读取；`config/tuning.json` 会自动补全。带 `"_owner": "human"` 的项是人拍板的，**不得修改**。F1 打开面板。
 - **着色器**：放在 `shaders/`，用 `gfx::Shader::load("shaders/x.vert", "shaders/x.frag")` 加载，运行中改动会自动热重载；报错格式是 `[SHADER ERROR] 文件:行:`。GL 资源在第一次 `render` 时懒加载（单元测试没有 GL 上下文）。
 - 自测时如果临时改了 `shaders/` 或 `config/`，测完必须还原（先备份到 scratchpad，最后用 cmp 确认）。
