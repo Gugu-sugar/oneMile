@@ -1,0 +1,14 @@
+# T007 薯条对照：box_test 里只猛颠 5 次（Tab），没有水平加速度。薯条飞得很高，但基本原地落回纸盒
+{"format":"delivery-replay","version":1,"scene":"box_test","tuningHash":""}
+0 -
+180 TAB
+184 -
+360 TAB
+364 -
+540 TAB
+544 -
+720 TAB
+724 -
+900 TAB
+904 -
+1380 END

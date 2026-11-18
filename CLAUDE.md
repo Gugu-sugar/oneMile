@@ -70,6 +70,7 @@ $E --scene box_test                                         # T004 起：只有�
 $E --scene box_test --replay tests/replays/box_test_keys.txt --fast --hidden --log out/box.csv  # 箱子回放（看 box.geff_*）
 $E --scene ride_flat --replay tests/replays/soup_brake_hard.txt --fast --hidden --log out/soup.csv  # T005 起：汤（看 soup.fraction）；另有 soup_brake_light
 $E --scene box_test --replay tests/replays/soup_bump.txt --fast --hidden --log out/bump.csv          # T006 起：颠簸（对照 soup_bump_ref）；汤的波纹看 soup.ripple_mm，离碗沿多远看 soup.rim_gap_mm
+$E --scene box_test --replay tests/replays/fries_jolt.txt --fast --hidden --log out/fries.csv     # T007 起：薯条（Tab 猛颠，看 fries.in_count、fries.ke_mj）；另有 fries_rest、fries_jolt_vertical
 ```
 - 退出码：0 正常 / 1 启动失败（参数、场景、回放文件）/ 2 运行中出现意外 GL 错误。
 - 日志前缀：`[INFO]` `[WARN]` `[GL ERROR]` `[GL WARN]` `[FATAL]`，自测时 grep `[GL ERROR]`。

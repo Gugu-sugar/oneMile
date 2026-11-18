@@ -46,6 +46,18 @@
       "max": 15.0,
       "desc": "box_test：W/S 产生的前后加速度 m/s²"
     },
+    "jolt_accel": {
+      "value": 40.0,
+      "min": 0.0,
+      "max": 100.0,
+      "desc": "box_test：Tab 猛颠的竖直加速度峰值 m/s²（超过 9.81 薯条才离开盒底）"
+    },
+    "jolt_time": {
+      "value": 0.15,
+      "min": 0.05,
+      "max": 1.0,
+      "desc": "box_test：一次猛颠的时长 s（前一半顶起，后一半下落）"
+    },
     "lateral": {
       "value": 4.0,
       "min": 0.0,
@@ -161,6 +173,108 @@
       "min": 0.0,
       "max": 0.05,
       "desc": "雾的浓度 1/m（雾色 = sky.horizon）"
+    }
+  },
+  "fries": {
+    "color": {
+      "value": [
+        0.93,
+        0.72,
+        0.3
+      ],
+      "desc": "薯条的颜色"
+    },
+    "count": {
+      "value": 20.0,
+      "min": 1.0,
+      "max": 40.0,
+      "desc": "薯条根数（按 R 复位后生效）"
+    },
+    "friction": {
+      "value": 0.5,
+      "min": 0.0,
+      "max": 1.5,
+      "desc": "薯条的摩擦系数 μ：越大越不容易滑"
+    },
+    "iterations": {
+      "value": 8.0,
+      "min": 1.0,
+      "max": 40.0,
+      "desc": "序列冲量迭代次数：越大堆得越稳，也越慢"
+    },
+    "rest_threshold": {
+      "value": 0.2,
+      "min": 0.0,
+      "max": 2.0,
+      "desc": "接近速度超过它才反弹 m/s"
+    },
+    "restitution": {
+      "value": 0.1,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "薯条的恢复系数 e：0 = 落下不弹，1 = 弹力球"
+    },
+    "rolling": {
+      "value": 0.001,
+      "min": 0.0,
+      "max": 0.01,
+      "desc": "滚动阻力臂 m：越大薯条越滚不动"
+    },
+    "seed": {
+      "value": 7.0,
+      "min": 0.0,
+      "max": 9999.0,
+      "desc": "撒薯条的随机种子（按 R 复位后生效）"
+    },
+    "sleep_time": {
+      "value": 0.5,
+      "min": 0.1,
+      "max": 5.0,
+      "desc": "薯条持续静止这么久就休眠 s"
+    },
+    "tray_color": {
+      "value": [
+        0.78,
+        0.26,
+        0.2
+      ],
+      "desc": "纸盒的颜色"
+    },
+    "tray_height": {
+      "value": 0.05,
+      "min": 0.01,
+      "max": 0.12,
+      "desc": "纸盒内高 m：越低越容易颠出来（按 R 复位后生效）"
+    },
+    "tray_length": {
+      "value": 0.11,
+      "min": 0.09,
+      "max": 0.2,
+      "desc": "纸盒内长（前后）m，要比薯条长（按 R 复位后生效）"
+    },
+    "tray_width": {
+      "value": 0.07,
+      "min": 0.04,
+      "max": 0.15,
+      "desc": "纸盒内宽（左右）m（按 R 复位后生效）"
+    },
+    "tray_x": {
+      "value": 0.135,
+      "min": -0.15,
+      "max": 0.15,
+      "desc": "纸盒中心的 x m（碗在 x = 0，按 R 复位后生效）"
+    },
+    "wake_geff": {
+      "value": 0.5,
+      "min": 0.05,
+      "max": 5.0,
+      "desc": "等效重力变化超过它就叫醒全部薯条 m/s²"
+    },
+    "warm_start": {
+      "value": 1.0,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "热启动：1 = 沿用上一步的冲量（堆叠稳），0 = 每步从零解"
     }
   },
   "ground": {

@@ -54,6 +54,26 @@ void addLathe(const Profile& profile, int segments, int rings, std::vector<gfx::
         }
 }
 
+// 胶囊的网格（长轴 +y）：下半球 + 圆柱 + 上半球，也是一条剖面绕 y 轴转一圈
+void capsuleMeshData(float radius, float halfLen, int segments, int rings, std::vector<gfx::Vertex>& v,
+                     std::vector<uint32_t>& idx) {
+    v.clear();
+    idx.clear();
+    addLathe([=](float s) {
+        const float third = 1.0f / 3.0f;
+        if (s < third) {  // 下半球：θ 从 −90° 到 0°
+            const float th = (s / third - 1.0f) * 0.5f * kPi;
+            return glm::vec4(radius * std::cos(th), -halfLen + radius * std::sin(th), std::cos(th), std::sin(th));
+        }
+        if (s < 2.0f * third) {  // 圆柱
+            const float u = (s - third) / third;
+            return glm::vec4(radius, -halfLen + 2.0f * halfLen * u, 1.0f, 0.0f);
+        }
+        const float th = (s - 2.0f * third) / third * 0.5f * kPi;  // 上半球：θ 从 0° 到 90°
+        return glm::vec4(radius * std::cos(th), halfLen + radius * std::sin(th), std::cos(th), std::sin(th));
+    }, segments, rings, v, idx);
+}
+
 }  // namespace
 
 void bowlMeshData(const BoxGeometry& g, int segments, int rings, std::vector<gfx::Vertex>& v,
@@ -116,6 +136,24 @@ BoxScene::BoxScene() {
     tu.def("boxview.show_arrow", 1.0, 0.0, 1.0, "是否显示等效重力箭头（1 显示，0 隐藏）");
     tu.def("boxview.near_wall_alpha", 0.25, 0.0, 1.0, "靠相机那面箱壁的不透明度：1 = 实心，0 = 不画");
     tu.defColor("boxview.clear", {0.10, 0.10, 0.12}, "箱子视口背景色");
+    const FriesParams fp;
+    const FriesLayout fl;
+    tu.def("fries.count", fp.count, 1.0, 40.0, "薯条根数（按 R 复位后生效）");
+    tu.def("fries.seed", fp.seed, 0.0, 9999.0, "撒薯条的随机种子（按 R 复位后生效）");
+    tu.def("fries.friction", fp.friction, 0.0, 1.5, "薯条的摩擦系数 μ：越大越不容易滑");
+    tu.def("fries.restitution", fp.restitution, 0.0, 1.0, "薯条的恢复系数 e：0 = 落下不弹，1 = 弹力球");
+    tu.def("fries.rest_threshold", fp.restThreshold, 0.0, 2.0, "接近速度超过它才反弹 m/s");
+    tu.def("fries.rolling", fp.rolling, 0.0, 0.01, "滚动阻力臂 m：越大薯条越滚不动");
+    tu.def("fries.iterations", fp.iterations, 1.0, 40.0, "序列冲量迭代次数：越大堆得越稳，也越慢");
+    tu.def("fries.warm_start", 1.0, 0.0, 1.0, "热启动：1 = 沿用上一步的冲量（堆叠稳），0 = 每步从零解");
+    tu.def("fries.sleep_time", fp.sleepTime, 0.1, 5.0, "薯条持续静止这么久就休眠 s");
+    tu.def("fries.wake_geff", fp.wakeGeff, 0.05, 5.0, "等效重力变化超过它就叫醒全部薯条 m/s²");
+    tu.def("fries.tray_x", fl.trayCenterX, -0.15, 0.15, "纸盒中心的 x m（碗在 x = 0，按 R 复位后生效）");
+    tu.def("fries.tray_width", fl.trayWidth, 0.04, 0.15, "纸盒内宽（左右）m（按 R 复位后生效）");
+    tu.def("fries.tray_length", fl.trayLength, 0.09, 0.20, "纸盒内长（前后）m，要比薯条长（按 R 复位后生效）");
+    tu.def("fries.tray_height", fl.trayHeight, 0.01, 0.12, "纸盒内高 m：越低越容易颠出来（按 R 复位后生效）");
+    tu.defColor("fries.color", {0.93, 0.72, 0.30}, "薯条的颜色");
+    tu.defColor("fries.tray_color", {0.78, 0.26, 0.20}, "纸盒的颜色");
 }
 
 BoxScene::~BoxScene() = default;
@@ -151,6 +189,38 @@ SoupParams BoxScene::readSoupParams() {
     return p;
 }
 
+FriesParams BoxScene::readFriesParams() {
+    const auto& tu = core::Tuning::instance();
+    FriesParams p;
+    p.count = static_cast<int>(std::lround(tu.f("fries.count")));
+    p.seed = static_cast<int>(std::lround(tu.f("fries.seed")));
+    p.friction = tu.f("fries.friction");
+    p.restitution = tu.f("fries.restitution");
+    p.restThreshold = tu.f("fries.rest_threshold");
+    p.rolling = tu.f("fries.rolling");
+    p.iterations = static_cast<int>(std::lround(tu.f("fries.iterations")));
+    p.warmStart = tu.f("fries.warm_start") >= 0.5;
+    p.sleepTime = tu.f("fries.sleep_time");
+    p.wakeGeff = tu.f("fries.wake_geff");
+    return p;
+}
+
+FriesLayout BoxScene::readFriesLayout() {
+    const auto& tu = core::Tuning::instance();
+    const BoxGeometry g = readGeometry();
+    FriesLayout l;
+    l.boxHalfWidth = 0.5 * g.innerWidth;
+    l.floorY = g.floorY();
+    l.ceilingY = 0.5 * g.innerHeight;
+    l.bowlRadius = g.bowlRadius + g.bowlThickness;
+    l.bowlTopY = g.bowlBottomY() + g.bowlDepth;
+    l.trayCenterX = tu.f("fries.tray_x");
+    l.trayWidth = tu.f("fries.tray_width");
+    l.trayLength = tu.f("fries.tray_length");
+    l.trayHeight = tu.f("fries.tray_height");
+    return l;
+}
+
 bool BoxScene::useShallowWater() { return core::Tuning::instance().f("soup.model") >= 0.5; }
 
 void BoxScene::reset() {
@@ -163,6 +233,7 @@ void BoxScene::reset() {
     m_sweGridN = static_cast<int>(std::lround(core::Tuning::instance().f("soup.grid_n")));
     m_swe.reset(b, p, m_sweGridN);
     m_swePrev = m_swe.depths();
+    m_fries.reset(readFriesLayout(), readFriesParams());
 }
 
 void BoxScene::step(const BoxInput& in, double dt) {
@@ -183,6 +254,7 @@ void BoxScene::step(const BoxInput& in, double dt) {
     }
     m_swePrev = m_swe.depths();
     m_swe.step(g, p, dt);
+    m_fries.step(in, readFriesParams(), dt);
 }
 
 double BoxScene::soupFraction() const {
@@ -198,11 +270,19 @@ void BoxScene::registerMetrics(core::Metrics& m) {
     m_cols.slopeZ = m.column("soup.slope_z");
     m_cols.ripple = m.column("soup.ripple_mm");
     m_cols.rimGap = m.column("soup.rim_gap_mm");
+    m_cols.friesIn = m.column("fries.in_count");
+    m_cols.friesFraction = m.column("fries.fraction");
+    m_cols.friesKe = m.column("fries.ke_mj");
+    m_cols.friesAwake = m.column("fries.awake");
 }
 
 void BoxScene::writeMetrics(core::Metrics& m) const {
     m.set(m_cols.volume, soupVolume() * 1e6);  // m³ → mL
     m.set(m_cols.fraction, soupFraction());
+    m.set(m_cols.friesIn, m_fries.inTrayCount());
+    m.set(m_cols.friesFraction, m_fries.fraction());
+    m.set(m_cols.friesKe, m_fries.kineticEnergy() * 1e3);  // J → mJ
+    m.set(m_cols.friesAwake, m_fries.awakeCount());
     if (useShallowWater()) {
         // v1：斜率取汤面的最小二乘平面（和 v0 的斜率可比）；波纹 = 汤面偏离这个平面的均方根
         const SoupSwe::SurfaceFit fit = m_swe.fitPlane();
@@ -304,6 +384,31 @@ void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
         m_lambert.set("uModel", glm::mat4(1.0f));
         m_lambert.set("uColor", kBowlColor);
         m_bowl.draw();
+
+        // ---- 纸盒和薯条（T007）：都是不透明的，在半透明的汤和后壁之前画 ----
+        const glm::vec3 trayColor = toVec3(tu.color("fries.tray_color"));
+        for (const FriesAabb& a : friesTrayPieces(m_fries.layout()))
+            box(glm::vec3(0.5 * (a.min + a.max)), glm::vec3(a.max - a.min), trayColor);
+        if (!m_capsule.valid() || m_capsuleRadius != m_fries.radius() || m_capsuleHalfLen != m_fries.halfLength()) {
+            std::vector<gfx::Vertex> v;
+            std::vector<uint32_t> i;
+            capsuleMeshData(static_cast<float>(m_fries.radius()), static_cast<float>(m_fries.halfLength()), 10, 18, v, i);
+            m_capsule.create(v, i);
+            m_capsuleRadius = m_fries.radius();
+            m_capsuleHalfLen = m_fries.halfLength();
+        }
+        m_lambert.set("uColor", toVec3(tu.color("fries.color")));
+        const auto& curr = m_fries.bodies();
+        const auto& prev = m_fries.prevBodies();
+        for (size_t k = 0; k < curr.size(); ++k) {
+            // 渲染插值：在上一个物理步和这一个物理步之间取 alpha
+            const FriesBody& b1 = curr[k];
+            const FriesBody& b0 = k < prev.size() ? prev[k] : b1;
+            const glm::vec3 pos(glm::mix(b0.pos, b1.pos, alpha));
+            const glm::quat rot(glm::slerp(b0.rot, b1.rot, alpha));
+            m_lambert.set("uModel", glm::translate(glm::mat4(1.0f), pos) * glm::toMat4(rot));
+            m_capsule.draw();
+        }
 
         // ---- 汤面（T005）：单位圆盘 → 交线圆上的平面，用一个仿射矩阵完成 ----
         //   交线圆（水平投影）圆心 c = m/(2a)、半径 ρ；平面 y = 碗底 + m·(x,z) + c₀。

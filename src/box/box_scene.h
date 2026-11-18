@@ -2,6 +2,7 @@
 #include <glm/glm.hpp>
 
 #include "box/box_input.h"
+#include "box/fries.h"
 #include "box/soup.h"
 #include "box/soup_surface.h"
 #include "box/soup_swe.h"
@@ -37,6 +38,7 @@ struct BoxGeometry {
 // T004：箱壁、碗和一根「等效重力箭头」；T005：碗里的汤（box::Soup，平面汤面 v0）；
 // T006：汤 v1（box::SoupSwe，高度场浅水方程）。两个模型同时推进、吃同样的输入，
 // 参数 soup.model 决定画哪个、统计哪个（0 = 平面 v0，1 = 浅水 v1），在 F1 面板里可以随时切换对比。
+// T007：碗右边的纸盒和 20 根薯条（box::Fries，胶囊刚体 + 序列冲量）。
 class BoxScene {
 public:
     BoxScene();  // 登记 box.* / bowl.* / boxview.* / soup.* 参数
@@ -51,8 +53,10 @@ public:
     static bool useShallowWater();                       // 当前选的是不是 v1（soup.model）
     double soupFraction() const;  // 当前模型的汤剩余比例（完好度）0..1
     double soupVolume() const;    // 当前模型的汤体积 m³
+    const Fries& fries() const { return m_fries; }
 
-    // CSV：soup.volume_ml / soup.fraction / soup.slope_x / soup.slope_z / soup.ripple_mm / soup.rim_gap_mm
+    // CSV：soup.volume_ml / soup.fraction / soup.slope_x / soup.slope_z / soup.ripple_mm / soup.rim_gap_mm /
+    //      fries.in_count / fries.fraction / fries.ke_mj / fries.awake
     void registerMetrics(core::Metrics& m);
     void writeMetrics(core::Metrics& m) const;
 
@@ -62,6 +66,8 @@ public:
     static BoxGeometry readGeometry();
     static BowlShape readBowlShape();
     static SoupParams readSoupParams();
+    static FriesParams readFriesParams();
+    static FriesLayout readFriesLayout();
 
 private:
     void initGL();
@@ -73,15 +79,18 @@ private:
     SoupSwe m_swe;
     std::vector<double> m_swePrev;  // 上一步的水深（渲染插值用）
     int m_sweGridN = 0;             // m_swe 是按多大的网格建的（soup.grid_n 变了就重建）
+    Fries m_fries;
     struct Cols {
         int volume = -1, fraction = -1, slopeX = -1, slopeZ = -1, ripple = -1, rimGap = -1;
+        int friesIn = -1, friesFraction = -1, friesKe = -1, friesAwake = -1;
     } m_cols;
 
     bool m_glTried = false;
     gfx::Shader m_lambert, m_soupShader;
     SoupSurfaceGL m_soupMesh;
     std::vector<SoupVertex> m_soupVerts;  // 每帧重算的汤面顶点（留着内存反复用）
-    gfx::Mesh m_cube, m_bowl, m_disc;
+    gfx::Mesh m_cube, m_bowl, m_disc, m_capsule;
+    double m_capsuleRadius = 0.0, m_capsuleHalfLen = 0.0;  // 胶囊网格按哪组尺寸生成的
     BoxGeometry m_bowlBuiltFor;  // 碗的网格按哪组参数生成的（参数变了就重建）
     gfx::Framebuffer m_fbo;
     gfx::Camera m_camera;

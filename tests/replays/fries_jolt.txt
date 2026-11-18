@@ -1,0 +1,16 @@
+# T007 薯条：box_test 里按住 S（3 m/s² 刹车）猛颠 5 次（Tab），每次间隔 1.5 秒，最后静止 3 秒。fries.in_count 应小于 20
+{"format":"delivery-replay","version":1,"scene":"box_test","tuningHash":""}
+0 -
+120 S
+180 S TAB
+184 S
+360 S TAB
+364 S
+540 S TAB
+544 S
+720 S TAB
+724 S
+900 S TAB
+904 S
+1020 -
+1380 END

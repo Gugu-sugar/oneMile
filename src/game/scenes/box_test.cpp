@@ -12,6 +12,7 @@ namespace game {
 void BoxTestDriver::reset() {
     m_accel = glm::dvec3(0.0);
     m_bumpT = -1.0;
+    m_joltT = -1.0;
     m_out = box::BoxInput{};
 }
 
@@ -38,6 +39,13 @@ void BoxTestDriver::step(const core::InputState& in, const BoxTestParams& p, dou
         m_bumpT += dt;
         if (m_bumpT >= p.bumpTime) m_bumpT = -1.0;  // 这次颠完；还按着的话下一步重新开始
     }
+    // 猛颠（T007）：同样是一个正弦周期，只是又短又狠。后半周向下的加速度超过 g，薯条离开盒底
+    if (in.isDown(Key::LookBox) && m_joltT < 0.0) m_joltT = 0.0;
+    if (m_joltT >= 0.0) {
+        ay += p.joltAccel * std::sin(2.0 * 3.14159265358979323846 * m_joltT / p.joltTime);
+        m_joltT += dt;
+        if (m_joltT >= p.joltTime) m_joltT = -1.0;
+    }
     m_out.linAccel = glm::vec3(static_cast<float>(m_accel.x), static_cast<float>(ay), static_cast<float>(m_accel.z));
 }
 
@@ -49,6 +57,8 @@ BoxTestScene::BoxTestScene() {
     t.def("boxtest.vertical", d.vertical, 0.0, 20.0, "box_test：空格颠簸的竖直加速度峰值 m/s²（9.81 时下落段刚好失重）");
     t.def("boxtest.bump_time", d.bumpTime, 0.05, 2.0, "box_test：一次颠簸的时长 s（前一半顶起，后一半下落）");
     t.def("boxtest.tau", d.tau, 0.005, 1.0, "box_test：加速度跟随按键的时间常数 s");
+    t.def("boxtest.jolt_accel", d.joltAccel, 0.0, 100.0, "box_test：Tab 猛颠的竖直加速度峰值 m/s²（超过 9.81 薯条才离开盒底）");
+    t.def("boxtest.jolt_time", d.joltTime, 0.05, 1.0, "box_test：一次猛颠的时长 s（前一半顶起，后一半下落）");
     m_driver.reset();
     m_box.reset();
 }
@@ -56,7 +66,7 @@ BoxTestScene::BoxTestScene() {
 BoxTestParams BoxTestScene::readParams() const {
     const auto& t = core::Tuning::instance();
     return {t.f("boxtest.forward"), t.f("boxtest.lateral"), t.f("boxtest.vertical"), t.f("boxtest.tau"),
-            t.f("boxtest.bump_time")};
+            t.f("boxtest.bump_time"), t.f("boxtest.jolt_accel"), t.f("boxtest.jolt_time")};
 }
 
 void BoxTestScene::registerMetrics(core::Metrics& m) {
@@ -102,12 +112,14 @@ void BoxTestScene::debugUI() {
     const auto& b = m_driver.output();
     const glm::vec3 g = b.effectiveGravity();
     ImGui::SeparatorText("box_test");
-    ImGui::Text("W 前加速  S 刹车  A/D 左/右转  空格 颠簸  R 复位  F1 调参");
+    ImGui::Text("W 前加速  S 刹车  A/D 左/右转  空格 颠簸  Tab 猛颠  R 复位  F1 调参");
     ImGui::Text("箱子加速度 (%+.2f, %+.2f, %+.2f) m/s²", b.linAccel.x, b.linAccel.y, b.linAccel.z);
     ImGui::Text("等效重力   (%+.2f, %+.2f, %+.2f) m/s²", g.x, g.y, g.z);
     ImGui::Text("|g_eff| = %.2f m/s²，偏离竖直 %.1f°", glm::length(g),
                 glm::degrees(std::acos(glm::clamp(-g.y / glm::length(g), -1.0f, 1.0f))));
     ImGui::Text("汤剩余 %.1f%%（%.0f mL）", m_box.soupFraction() * 100.0, m_box.soupVolume() * 1e6);
+    ImGui::Text("薯条在盒内 %d / %d，醒着 %d", m_box.fries().inTrayCount(), static_cast<int>(m_box.fries().bodies().size()),
+                m_box.fries().awakeCount());
     ImGui::TextDisabled("坐标：x 右、y 上、z 后（车头朝 -z）");
 }
 

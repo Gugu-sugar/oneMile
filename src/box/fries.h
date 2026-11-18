@@ -1,0 +1,149 @@
+#pragma once
+#include <cstdint>
+#include <vector>
+
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
+
+#include "box/box_input.h"
+
+namespace box {
+
+// 薯条 v0（T007）：20 根手写的胶囊刚体，序列冲量求解。算法说明见 docs/algorithms/fries-rigid-body.md。
+// 全部在箱子坐标系里（x 右、y 上、z 后，原点在箱子中心），纯 CPU、不依赖 GL，可以单元测试。
+// 胶囊的长轴是本体坐标系的 +y。
+
+struct FriesParams {
+    int count = 20;              // 根数（reset 时生效）
+    double radius = 0.004;       // 胶囊半径 m（reset 时生效）
+    double halfLength = 0.036;   // 中段长度的一半 m：总长 = 2·(halfLength + radius) = 8 cm（reset 时生效）
+    double mass = 0.004;         // 每根质量 kg（reset 时生效）
+    double friction = 0.5;       // 库仑摩擦系数 μ
+    double restitution = 0.1;    // 恢复系数 e
+    double restThreshold = 0.2;  // 接近速度超过它才反弹 m/s
+    double rolling = 0.001;      // 滚动阻力臂 m：滚动力矩上限 = rolling × 法向力
+    int iterations = 8;          // 序列冲量迭代次数
+    bool warmStart = true;       // 热启动：沿用上一步的冲量（关掉可以看到堆叠明显变软）
+    double slop = 0.0005;        // 允许的穿透 m：小于它不修正，保持接触不断开
+    double baumgarte = 0.2;      // 每步修正穿透的比例
+    double maxPush = 0.2;        // 修正穿透的伪速度上限 m/s
+    double margin = 0.002;       // 提前产生接触的距离 m
+    double sleepSpeed = 0.02;    // 线速度低于它才可能休眠 m/s
+    double sleepSpin = 0.5;      // 角速度低于它才可能休眠 rad/s
+    double sleepTime = 0.5;      // 持续这么久就休眠 s
+    double wakeGeff = 0.5;       // 等效重力变化超过它就全部叫醒 m/s²
+    int seed = 7;                // 撒薯条的随机种子（reset 时生效）
+    double settleTime = 2.0;     // 开局前预先落定的时长 s（reset 时生效）
+};
+
+// 静态碰撞体的摆放（由 BoxGeometry 和 fries.tray_* 得到）
+struct FriesLayout {
+    double boxHalfWidth = 0.20;  // 箱内半宽（x 和 z）
+    double floorY = -0.19;
+    double ceilingY = 0.19;  // 箱顶当作有盖子（P4）
+    bool hasBowl = true;
+    double bowlRadius = 0.086;  // 碗当作实心圆柱（P5）：半径取碗口外沿
+    double bowlTopY = -0.129;
+    double trayCenterX = 0.135;  // 纸盒中心
+    double trayCenterZ = 0.0;
+    double trayWidth = 0.07;    // 内宽（x）
+    double trayLength = 0.11;   // 内长（z）
+    double trayHeight = 0.05;   // 内高（从盒底上表面算起）
+    double trayWall = 0.003;    // 纸板厚度
+};
+
+struct FriesAabb {
+    glm::dvec3 min{0.0}, max{0.0};
+};
+
+// 纸盒的 5 块板：[0] 盒底，[1..4] 四壁。渲染和碰撞用同一份数据
+std::vector<FriesAabb> friesTrayPieces(const FriesLayout& l);
+
+struct FriesBody {
+    glm::dvec3 pos{0.0};
+    glm::dquat rot{1.0, 0.0, 0.0, 0.0};
+    glm::dvec3 vel{0.0};
+    glm::dvec3 angVel{0.0};
+    double sleepTimer = 0.0;
+    bool asleep = false;
+};
+
+// 两条线段的最近点：返回线段参数 s、t ∈ [0,1]（Ericson《Real-Time Collision Detection》§5.1.9）
+void closestSegmentSegment(const glm::dvec3& p1, const glm::dvec3& q1, const glm::dvec3& p2, const glm::dvec3& q2,
+                           double& s, double& t);
+
+// 点到盒子的有符号距离（外部为正、内部为负）。outPoint 是表面最近点，outNormal 是朝外的单位法线
+double signedDistanceAabb(const FriesAabb& box, const glm::dvec3& p, glm::dvec3& outPoint, glm::dvec3& outNormal);
+
+class Fries {
+public:
+    // 撒薯条并预先落定（P7）。同样的参数和种子，结果完全相同
+    void reset(const FriesLayout& layout, const FriesParams& p);
+    // 推进 dt（内部按 240 Hz 切子步）
+    void step(const BoxInput& in, const FriesParams& p, double dt);
+
+    const std::vector<FriesBody>& bodies() const { return m_bodies; }
+    const std::vector<FriesBody>& prevBodies() const { return m_prev; }  // 上一个物理步的状态（渲染插值用）
+    std::vector<FriesBody>& bodiesForTest() { return m_bodies; }
+    const FriesLayout& layout() const { return m_layout; }
+    double radius() const { return m_radius; }
+    double halfLength() const { return m_halfLen; }
+
+    bool isInTray(const FriesBody& b) const;  // P6：质心的水平位置在纸盒内底范围内
+    int inTrayCount() const;
+    double fraction() const;       // 完好度 = 盒内根数 / 总数
+    double kineticEnergy() const;  // 总动能 J（箱子坐标系里）
+    int awakeCount() const;
+    double maxPenetration() const { return m_maxPenetration; }  // 最近一个子步的最大穿透 m
+    int contactCount() const { return static_cast<int>(m_contacts.size()); }
+
+private:
+    struct Contact {
+        int a = 0, b = -1;  // b < 0 表示静态碰撞体
+        uint64_t key = 0;   // 热启动匹配：哪两个物体 + 哪个特征
+        glm::dvec3 n{0.0}, t1{0.0}, t2{0.0};  // 法线（从 b 指向 a）和两个切向
+        glm::dvec3 ra{0.0}, rb{0.0};          // 质心到接触点
+        double sep = 0.0;                     // 间隙（负数是穿透）
+        double vnPre = 0.0;                   // 施加本步外力之前的法向相对速度
+        double massN = 0.0, massT1 = 0.0, massT2 = 0.0;
+        double target = 0.0;                  // 法向速度的下限
+        double jn = 0.0, jt1 = 0.0, jt2 = 0.0, jp = 0.0;  // 累积冲量（jp 是位置修正用的伪冲量）
+        glm::dvec3 jr{0.0};                   // 累积的滚动阻力冲量矩
+        glm::dmat3 rollMass{1.0};
+    };
+    struct CachedImpulse {
+        uint64_t key = 0;
+        double jn = 0.0;
+        glm::dvec3 jt{0.0}, jr{0.0};
+    };
+    struct Solid {
+        bool cylinder = false;
+        FriesAabb box;
+        double cx = 0.0, cz = 0.0, radius = 0.0, y0 = 0.0, y1 = 0.0;
+    };
+
+    void substep(const BoxInput& in, const FriesParams& p, double h);
+    void collide(const FriesParams& p, double h);
+    void collideSolid(int i, int solidIndex, const Solid& s, double margin);
+    void collidePair(int i, int j, double margin);
+    void solve(const FriesParams& p, double h);
+    glm::dmat3 worldInvInertia(const FriesBody& b) const;
+    double solidDistance(const Solid& s, const glm::dvec3& p, glm::dvec3& q, glm::dvec3& n) const;
+
+    FriesLayout m_layout;
+    std::vector<Solid> m_solids;
+    std::vector<FriesBody> m_bodies, m_prev;
+    std::vector<Contact> m_contacts;
+    std::vector<CachedImpulse> m_cache;
+    // 解算时的临时数组（留着内存反复用）
+    std::vector<glm::dvec3> m_v, m_w, m_pv, m_pw;
+    std::vector<double> m_invM, m_reach;
+    std::vector<char> m_inContact;
+    std::vector<glm::dmat3> m_invI;
+    double m_radius = 0.004, m_halfLen = 0.036, m_mass = 0.004;
+    double m_invIxx = 1.0, m_invIyy = 1.0;  // 本体系转动惯量的倒数：xx = zz（横轴），yy（长轴）
+    glm::dvec3 m_refGeff{0.0, -9.81, 0.0};  // 上次叫醒时的等效重力
+    double m_maxPenetration = 0.0;
+};
+
+}  // namespace box

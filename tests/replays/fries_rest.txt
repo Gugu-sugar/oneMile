@@ -1,0 +1,4 @@
+# T007 薯条：box_test 里什么都不按，静止 10 秒（120 步 = 1 秒）。fries.in_count 应一直是 20，fries.ke_mj 应为 0
+{"format":"delivery-replay","version":1,"scene":"box_test","tuningHash":""}
+0 -
+1200 END
