@@ -17,11 +17,14 @@ struct CliArgs {
     bool fast = false;              // 不看真实时间，每渲染帧固定推进 kFastStepsPerFrame 步
     std::string root;               // 项目根目录（默认为编译时的 PROJECT_ROOT）
     bool glSelfTest = false;        // 故意触发一次 GL 错误，验证 debug 回调
+    bool playtest = false;          // 试玩模式（T009）：进试玩场景、自动录制、隐藏调试界面
     bool help = false;
 };
 
 // 解析失败返回 false，并在 err 中给出原因。
 bool parseCli(int argc, const char* const* argv, CliArgs& out, std::string& err);
+// 试玩模式的默认值：没指定场景就进 playtest；不是回放时自动录制到 out/playtest_<timestamp>.txt
+void applyPlaytestDefaults(CliArgs& args, const std::string& timestamp);
 const char* cliUsage();
 
 }  // namespace core

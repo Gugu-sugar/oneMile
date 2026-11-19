@@ -5,6 +5,15 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
+# 试玩包（T009）：单独的构建目录里打开，日常开发不受影响
+#   cmake -S . -B build/playtest -G "Visual Studio 18 2026" -A x64 -DDELIVERY_PACK=ON
+#   cmake --build build/playtest --config Release --target playtest_pack
+option(DELIVERY_PACK "构建发给同学的试玩包：静态 CRT、无控制台、以 exe 目录为根" OFF)
+if(DELIVERY_PACK)
+    # 静态链接 C++ 运行库，同学的电脑不用装 VC++ 运行库。必须在创建任何目标之前设置
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
 # ---------------- 第三方库（third_party/ 只放原样源码，不修改） ----------------
 set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_TESTS    OFF CACHE BOOL "" FORCE)
@@ -47,13 +56,40 @@ add_library(delivery_core STATIC ${CORE_SOURCES})
 target_include_directories(delivery_core PUBLIC src)
 target_link_libraries(delivery_core PUBLIC glfw glad glm stb nlohmann_json imgui)
 # 运行时以项目根目录为基准查找 shaders/ config/（可用 --root 覆盖）
-target_compile_definitions(delivery_core PUBLIC PROJECT_ROOT="${CMAKE_SOURCE_DIR}" NOMINMAX WIN32_LEAN_AND_MEAN)
+if(DELIVERY_PACK)
+    set(DELIVERY_ROOT ".")  # 试玩包不依赖、也不暴露开发机上的路径
+else()
+    set(DELIVERY_ROOT "${CMAKE_SOURCE_DIR}")
+endif()
+target_compile_definitions(delivery_core PUBLIC PROJECT_ROOT="${DELIVERY_ROOT}" NOMINMAX WIN32_LEAN_AND_MEAN)
 if(WIN32)
-    target_link_libraries(delivery_core PUBLIC winmm)  # timeBeginPeriod：让 Sleep(1) 精确到约 1 ms
+    target_link_libraries(delivery_core PUBLIC winmm imm32)  # winmm：Sleep(1) 精确到约 1 ms；imm32：试玩时关闭输入法
 endif()
 
 add_executable(delivery src/main.cpp)
 target_link_libraries(delivery PRIVATE delivery_core)
+
+if(DELIVERY_PACK)
+    target_compile_definitions(delivery PRIVATE DELIVERY_PACK)
+    # 不弹控制台窗口，入口仍然是 main
+    set_target_properties(delivery PROPERTIES WIN32_EXECUTABLE ON)
+    target_link_options(delivery PRIVATE /ENTRY:mainCRTStartup)
+
+    # 打包：out/playtest_pack/delivery_playtest/ 和同级的 delivery_playtest.zip
+    set(PACK_PARENT "${CMAKE_SOURCE_DIR}/out/playtest_pack")
+    set(PACK_DIR "${PACK_PARENT}/delivery_playtest")
+    file(GLOB PLAYTEST_DOCS CONFIGURE_DEPENDS docs/playtest/*.txt)
+    add_custom_target(playtest_pack
+        COMMAND ${CMAKE_COMMAND} -E rm -rf "${PACK_PARENT}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${PACK_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:delivery>" "${PACK_DIR}/"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/shaders" "${PACK_DIR}/shaders"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/config" "${PACK_DIR}/config"
+        COMMAND ${CMAKE_COMMAND} -E copy ${PLAYTEST_DOCS} "${PACK_DIR}/"
+        COMMAND ${CMAKE_COMMAND} -E chdir "${PACK_PARENT}" ${CMAKE_COMMAND} -E tar cf delivery_playtest.zip --format=zip delivery_playtest
+        DEPENDS delivery
+        VERBATIM)
+endif()
 
 if(MSVC)
     foreach(t delivery_core delivery)

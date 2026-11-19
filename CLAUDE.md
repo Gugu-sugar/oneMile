@@ -74,6 +74,10 @@ $E --replay tests/replays/sandbox_drive.txt --fps-cap 30 --hidden --log out/a.cs
 $E --replay tests/replays/sandbox_drive.txt --fast --hidden --log out/b.csv && diff out/a.csv out/b.csv
 $E --record out/my.txt                                     # 人手动操作并录制（关窗口时写入 END）
 $E --frames 30 --gl-selftest                               # 确认 GL debug 回调生效
+$E --playtest                                               # 试玩模式（T009）：试玩场景 + 自动录制 + 隐藏调试界面
+# 打包试玩包（产物在 out/playtest_pack/，单独的构建目录，不影响日常开发）
+"$CM" -S . -B build/playtest -G "Visual Studio 18 2026" -A x64 -DDELIVERY_PACK=ON
+"$CM" --build build/playtest --config Release --target playtest_pack
 ```
 - 退出码：0 正常 / 1 启动失败（参数、场景、回放文件）/ 2 运行中出现意外 GL 错误。
 - 日志前缀：`[INFO]` `[WARN]` `[GL ERROR]` `[GL WARN]` `[FATAL]`，自测时 grep `[GL ERROR]`。

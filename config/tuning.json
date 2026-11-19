@@ -353,6 +353,28 @@
       "desc": "太阳光颜色（也是强度）"
     }
   },
+  "playtest": {
+    "distance_m": {
+      "value": 300.0,
+      "min": 50.0,
+      "max": 2000.0,
+      "desc": "试玩：一局要骑满的里程 m",
+      "_owner": "human"
+    },
+    "stop_kmh": {
+      "value": 1.0,
+      "min": 0.1,
+      "max": 5.0,
+      "desc": "试玩：车速低于它算停稳 km/h，高于它才开始计时"
+    },
+    "target_s": {
+      "value": 40.0,
+      "min": 10.0,
+      "max": 300.0,
+      "desc": "试玩：一局的目标用时 s（超过只标记超时，不扣分）",
+      "_owner": "human"
+    }
+  },
   "ride": {
     "air": {
       "value": 0.004,

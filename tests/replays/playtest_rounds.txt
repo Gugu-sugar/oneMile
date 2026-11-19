@@ -1,0 +1,11 @@
+# T009 试玩计分：第 1 局全油门骑到 300 m 后急刹停稳（完成）；R 进第 2 局，骑 5 秒就按 R（未完成）；第 3 局原地等待（120 步 = 1 秒）
+{"format":"delivery-replay","version":1,"scene":"playtest","tuningHash":""}
+0 W
+3480 SPACE
+4200 -
+4320 R
+4344 W
+4944 -
+4968 R
+4992 -
+5400 END

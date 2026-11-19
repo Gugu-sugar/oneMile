@@ -8,6 +8,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <imm.h>
 #include <timeapi.h>
 #endif
 
@@ -131,6 +132,10 @@ int runApp(const CliArgs& args) {
     ImGui::StyleColorsDark();
     ImGui_ImplGlfw_InitForOpenGL(window.handle(), true);
     ImGui_ImplOpenGL3_Init("#version 450 core");
+#ifdef _WIN32
+    // 试玩的同学多半开着中文输入法：不关的话按 WASD 会弹出候选框
+    if (args.playtest) ImmAssociateContextEx(static_cast<HWND>(ImGui::GetMainViewport()->PlatformHandleRaw), nullptr, 0);
+#endif
 
     if (args.glSelfTest) {
         std::fprintf(stderr, "[INFO] gl-selftest：下面应出现一条 [GL ERROR]\n");
@@ -190,22 +195,25 @@ int runApp(const CliArgs& args) {
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         scene->render(RenderContext{fbw, fbh}, alpha);
 
-        ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Once);
-        ImGui::SetNextWindowBgAlpha(0.75f);
-        ImGui::Begin("运行状态", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
-        ImGui::Text("场景 %s   帧 %d   物理步 %lld", args.scene.c_str(), frame, step);
-        ImGui::Text("帧率 %.0f FPS   本帧步数 %d   插值 α=%.2f", io.Framerate, n, alpha);
-        ImGui::Text("按键 %s", formatKeys(replaying ? replay.downAt(step > 0 ? step - 1 : 0) : liveDown).c_str());
-        if (replaying) ImGui::TextColored(ImVec4(0.4f, 0.9f, 1, 1), "回放中：%s", args.replay.c_str());
-        if (recorder.isOpen()) ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "● 录制中：%s", args.record.c_str());
-        if (clock.droppedTime() > 0) ImGui::Text("卡顿丢弃 %.2f s", clock.droppedTime());
-        if (gfx::Shader::compileErrorCount() > 0)
-            ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "着色器编译失败 %d 次（详见控制台）", gfx::Shader::compileErrorCount());
-        scene->debugUI();
-        ImGui::End();
+        // 试玩模式不显示调试面板，也不能打开调参面板：同学改了数值，成绩就没法比了
+        if (!args.playtest) {
+            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Once);
+            ImGui::SetNextWindowBgAlpha(0.75f);
+            ImGui::Begin("运行状态", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+            ImGui::Text("场景 %s   帧 %d   物理步 %lld", args.scene.c_str(), frame, step);
+            ImGui::Text("帧率 %.0f FPS   本帧步数 %d   插值 α=%.2f", io.Framerate, n, alpha);
+            ImGui::Text("按键 %s", formatKeys(replaying ? replay.downAt(step > 0 ? step - 1 : 0) : liveDown).c_str());
+            if (replaying) ImGui::TextColored(ImVec4(0.4f, 0.9f, 1, 1), "回放中：%s", args.replay.c_str());
+            if (recorder.isOpen()) ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "● 录制中：%s", args.record.c_str());
+            if (clock.droppedTime() > 0) ImGui::Text("卡顿丢弃 %.2f s", clock.droppedTime());
+            if (gfx::Shader::compileErrorCount() > 0)
+                ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "着色器编译失败 %d 次（详见控制台）", gfx::Shader::compileErrorCount());
+            scene->debugUI();
+            ImGui::End();
 
-        if (ImGui::IsKeyPressed(ImGuiKey_F1, false)) showTuning = !showTuning;
-        ui::drawTuningPanel(&showTuning, replaying || recorder.isOpen());
+            if (ImGui::IsKeyPressed(ImGuiKey_F1, false)) showTuning = !showTuning;
+            ui::drawTuningPanel(&showTuning, replaying || recorder.isOpen());
+        }
 
         ImGui::Render();
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());

@@ -15,6 +15,7 @@ $E --scene <场景> --replay tests/replays/<回放>.txt --fast --hidden --log ou
 |---|---|
 | `$E --scene ride_flat` | T003 起：平地骑方块车（W/S/空格/A/D，R 复位） |
 | `$E --scene box_test` | T004 起：只有箱子，键盘直接推（W/S 前后、A/D 左右、空格 颠一次：先顶起再失重，T006 起） |
+| `$E --playtest` | T009 起：试玩模式（`playtest` 场景，隐藏调试面板，禁用 F1，自动录制到 `out/playtest_<时间>.txt`） |
 
 ## 回放
 
@@ -30,6 +31,7 @@ $E --scene <场景> --replay tests/replays/<回放>.txt --fast --hidden --log ou
 | 薯条（T007 起） | `box_test` | `fries_jolt`、`fries_rest`、`fries_jolt_vertical` | Tab 猛颠，`fries.in_count`、`fries.ke_mj` |
 | 预警和湿痕（T008 起） | `ride_flat` | `stain_brake`、`stain_brake_hold`（结束时红框亮着）、`stain_reset` | `warn.active`、`warn.gap_mm`、`stain.volume_ml`、`stain.cz_cm` |
 | 湿痕（T008 起） | `box_test` | `stain_left` | `stain.cx_cm`（右侧湿痕会被纸盒挡住，看 CSV） |
+| 试玩计分（T009 起） | `playtest` | `playtest_rounds`（完成一局、未完成一局、第三局原地不动） | `playtest.round`、`playtest.time_s`、`playtest.distance_m`、`playtest.finished`、`playtest.archived` |
 
 ## 倾角模型（T003b 起）
 

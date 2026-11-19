@@ -341,7 +341,12 @@ void RideFlatScene::drawPhonePanel(const ui::Rect& r, int windowHeight) {
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
                                    ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
                                    ImGuiWindowFlags_NoBringToFrontOnFocus;
-    ImGui::Begin("手机（占位）", nullptr, flags);
+    ImGui::Begin(phoneTitle(), nullptr, flags);
+    drawPhoneContents();
+    ImGui::End();
+}
+
+void RideFlatScene::drawPhoneContents() {
     const auto& s = m_curr;
     ImGui::Text("车速  %.0f km/h", s.speed * 3.6);
     ImGui::Text("汤    %.0f%%", m_box.soupFraction() * 100.0);
@@ -353,7 +358,6 @@ void RideFlatScene::drawPhonePanel(const ui::Rect& r, int windowHeight) {
     const glm::vec3 g = m_box.input().effectiveGravity();
     ImGui::Text("箱内等效重力");
     ImGui::Text("(%+.2f, %+.2f, %+.2f)", g.x, g.y, g.z);
-    ImGui::End();
 }
 
 void RideFlatScene::debugUI() {

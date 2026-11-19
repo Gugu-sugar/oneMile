@@ -23,6 +23,13 @@ public:
     void render(const core::RenderContext& ctx, double alpha) override;
     void debugUI() override;
 
+protected:
+    // T009：试玩场景读车和箱子的状态，并替换手机面板里的内容
+    const ride::Vehicle::State& rideState() const { return m_curr; }
+    const box::BoxScene& boxScene() const { return m_box; }
+    virtual const char* phoneTitle() const { return "手机（占位）"; }
+    virtual void drawPhoneContents();
+
 private:
     void reset();
     ride::VehicleParams readParams() const;

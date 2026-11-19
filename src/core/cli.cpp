@@ -44,6 +44,7 @@ bool parseCli(int argc, const char* const* argv, CliArgs& a, std::string& err) {
         else if (opt == "--hidden") a.hidden = true;
         else if (opt == "--fast") a.fast = true;
         else if (opt == "--gl-selftest") a.glSelfTest = true;
+        else if (opt == "--playtest") a.playtest = true;
         else if (opt == "--help" || opt == "-h") a.help = true;
         else {
             err = "未知参数：" + opt;
@@ -53,6 +54,11 @@ bool parseCli(int argc, const char* const* argv, CliArgs& a, std::string& err) {
     // 只给了 --screenshot、没有任何结束条件时，默认跑 60 帧
     if (!a.screenshot.empty() && a.frames < 0 && a.steps < 0 && a.replay.empty()) a.frames = 60;
     return true;
+}
+
+void applyPlaytestDefaults(CliArgs& a, const std::string& timestamp) {
+    if (a.scene == CliArgs{}.scene) a.scene = "playtest";
+    if (a.replay.empty() && a.record.empty()) a.record = "out/playtest_" + timestamp + ".txt";
 }
 
 const char* cliUsage() {
@@ -68,6 +74,7 @@ const char* cliUsage() {
            "  --fps-cap N         限制渲染帧率（会关闭 vsync）\n"
            "  --fast              不看真实时间，尽快跑完（无头测试用）\n"
            "  --root <dir>        项目根目录\n"
+           "  --playtest          试玩模式：进试玩场景、自动录制到 out/、隐藏调试界面\n"
            "  --gl-selftest       故意触发一次 GL 错误\n";
 }
 
