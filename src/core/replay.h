@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "core/input.h"
+#include "core/rng.h"
 
 namespace core {
 
@@ -21,10 +22,14 @@ namespace core {
 // 每行表示「从这一步起，按住的键变成这些」，只记录变化，所以文件很小。
 // 步号必须单调不减。pressed（刚按下）不存，回放时由 InputTracker 从 down 的变化推出，
 // 和实时操作的推导方式完全相同，这样录制和回放才一致。
+//
+// 文件头的 "seed"（T010 起，可选）：场景 PRNG 的种子，城市布局由它决定。
+// 旧回放没有这个字段，按 kDefaultSeed 处理，所以版本号不变，已有回放照常可用。
 struct ReplayHeader {
     int version = 1;
     std::string scene;
     std::string tuningHash;  // T002b 起填写；回放时不一致会给出警告
+    std::uint64_t seed = kDefaultSeed;
 };
 
 void writeReplayHeader(std::ostream& os, const ReplayHeader& h);

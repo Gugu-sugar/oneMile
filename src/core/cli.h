@@ -1,6 +1,8 @@
 #pragma once
 #include <string>
 
+#include "core/rng.h"
+
 namespace core {
 
 // 命令行参数。所有自测都通过这些参数驱动，见 CLAUDE.md「常用命令」。
@@ -18,6 +20,8 @@ struct CliArgs {
     std::string root;               // 项目根目录（默认为编译时的 PROJECT_ROOT）
     bool glSelfTest = false;        // 故意触发一次 GL 错误，验证 debug 回调
     bool playtest = false;          // 试玩模式（T009）：进试玩场景、自动录制、隐藏调试界面
+    unsigned long long seed = kDefaultSeed;  // 场景 PRNG 的种子（T010，城市布局）；回放时以文件头为准
+    bool seedGiven = false;         // 命令行里显式给了 --seed
     bool help = false;
 };
 

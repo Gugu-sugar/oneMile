@@ -30,6 +30,25 @@ protected:
     virtual const char* phoneTitle() const { return "手机（占位）"; }
     virtual void drawPhoneContents();
 
+    // T010：城市场景在骑行画面里加东西用的钩子。画面顺序：天空 → adjustView → drawGround → drawWorld → 车。
+    struct ViewFrame {
+        glm::mat4 rideViewProj{1.0f};  // 骑行相机的 proj · view（视锥剔除永远按它算）
+        glm::mat4 viewProj{1.0f};      // 这一帧实际用来画的 proj · view（调试视图可以换掉）
+        glm::vec3 eye{0.0f};           // 实际相机位置（雾按它算距离）
+        glm::vec3 lightDir{0.0f, 1.0f, 0.0f};
+        float fogDensity = 0.0f;
+    };
+    // 画之前改相机（默认不改）：俯视调试视图在这里换 viewProj / eye / 雾
+    virtual void adjustView(ViewFrame&, float /*aspect*/) {}
+    // 地面（默认：y = 0 处一块 2 km 的网格平面）
+    virtual void drawGround() { drawGroundPlane(0.0f); }
+    // 车以外的世界物体（默认没有）
+    virtual void drawWorld() {}
+    void drawGroundPlane(float y);
+    // 给着色器设好这一帧的 uViewProj、光照和雾（会先 use()）
+    void applyFrameUniforms(gfx::Shader& sh) const;
+    const ViewFrame& viewFrame() const { return m_frame; }
+
 private:
     void reset();
     ride::VehicleParams readParams() const;
@@ -58,6 +77,7 @@ private:
     gfx::Mesh m_cube, m_plane;
     unsigned m_emptyVao = 0;
     gfx::Camera m_camera;
+    ViewFrame m_frame;
 
 public:
     ~RideFlatScene() override;

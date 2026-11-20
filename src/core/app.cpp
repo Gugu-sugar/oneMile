@@ -70,19 +70,7 @@ int runApp(const CliArgs& args) {
     Tuning& tuning = Tuning::instance();
     tuning.open(projectPath("config/tuning.json"));
 
-    registerAllScenes();
-    auto scene = createScene(args.scene);
-    if (!scene) {
-        std::fprintf(stderr, "[FATAL] 未知场景 \"%s\"。可用：", args.scene.c_str());
-        for (const auto& n : sceneNames()) std::fprintf(stderr, "%s ", n.c_str());
-        std::fprintf(stderr, "\n");
-        return 1;
-    }
-    tuning.saveIfNewEntries();  // 文件里还没有的新参数补写进去，让 json 总是列全
-    const std::string tuningHash = tuning.hash();
-    std::fprintf(stderr, "[INFO] tuning 哈希 %s\n", tuningHash.c_str());
-
-    // ---- 回放 / 录制 / 日志 ----
+    // ---- 回放文件先读：场景构造时就要用文件头里的种子（T010） ----
     ReplayReader replay;
     const bool replaying = !args.replay.empty();
     if (replaying) {
@@ -91,6 +79,29 @@ int runApp(const CliArgs& args) {
             std::fprintf(stderr, "[FATAL] 回放文件 %s：%s\n", args.replay.c_str(), err.c_str());
             return 1;
         }
+    }
+    // 种子：回放时以文件头为准（没写 seed 的旧回放就是默认种子），否则用 --seed
+    SceneConfig sceneCfg;
+    sceneCfg.seed = replaying ? replay.header().seed : args.seed;
+    if (replaying && args.seedGiven && args.seed != replay.header().seed)
+        std::fprintf(stderr, "[WARN] 回放文件头的种子是 %llu，忽略 --seed %llu\n",
+                     static_cast<unsigned long long>(replay.header().seed), args.seed);
+
+    registerAllScenes();
+    auto scene = createScene(args.scene, sceneCfg);
+    if (!scene) {
+        std::fprintf(stderr, "[FATAL] 未知场景 \"%s\"。可用：", args.scene.c_str());
+        for (const auto& n : sceneNames()) std::fprintf(stderr, "%s ", n.c_str());
+        std::fprintf(stderr, "\n");
+        return 1;
+    }
+    tuning.saveIfNewEntries();  // 文件里还没有的新参数补写进去，让 json 总是列全
+    const std::string tuningHash = tuning.hash();
+    std::fprintf(stderr, "[INFO] tuning 哈希 %s   种子 %llu\n", tuningHash.c_str(),
+                 static_cast<unsigned long long>(sceneCfg.seed));
+
+    // ---- 回放 / 录制 / 日志 ----
+    if (replaying) {
         if (!replay.header().scene.empty() && replay.header().scene != args.scene)
             std::fprintf(stderr, "[WARN] 回放录自场景 %s，当前场景是 %s\n", replay.header().scene.c_str(),
                          args.scene.c_str());
@@ -102,7 +113,7 @@ int runApp(const CliArgs& args) {
     }
     ReplayRecorder recorder;
     if (!args.record.empty()) {
-        if (!recorder.open(args.record, ReplayHeader{1, args.scene, tuningHash})) {
+        if (!recorder.open(args.record, ReplayHeader{1, args.scene, tuningHash, sceneCfg.seed})) {
             std::fprintf(stderr, "[FATAL] 无法写入录制文件 %s\n", args.record.c_str());
             return 1;
         }

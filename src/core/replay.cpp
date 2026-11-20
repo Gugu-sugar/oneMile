@@ -12,7 +12,8 @@ void writeReplayHeader(std::ostream& os, const ReplayHeader& h) {
     nlohmann::json j = {{"format", "delivery-replay"},
                         {"version", h.version},
                         {"scene", h.scene},
-                        {"tuningHash", h.tuningHash}};
+                        {"tuningHash", h.tuningHash},
+                        {"seed", h.seed}};
     os << "# 送外卖模拟器 输入回放。每行：<步号> <按住的键…>，- 表示不按；END 表示结束\n";
     os << j.dump() << '\n';
 }
@@ -48,6 +49,11 @@ bool ReplayReader::load(std::istream& is, std::string& err) {
                 m_header.version = j.value("version", 0);
                 m_header.scene = j.value("scene", "");
                 m_header.tuningHash = j.value("tuningHash", "");
+                // seed 可选（T010 起）：没有时用默认种子；必须是非负整数
+                if (j.contains("seed")) {
+                    if (!j["seed"].is_number_unsigned()) return fail("seed 必须是非负整数");
+                    m_header.seed = j["seed"].get<std::uint64_t>();
+                }
             } catch (const std::exception& e) {
                 return fail(std::string("文件头 JSON 解析失败：") + e.what());
             }

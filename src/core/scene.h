@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "core/input.h"
+#include "core/rng.h"
 
 namespace core {
 
@@ -30,10 +31,16 @@ public:
     virtual void debugUI() {}
 };
 
-using SceneFactory = std::function<std::unique_ptr<Scene>()>;
+// 创建场景时框架传进来的配置（T010）。种子来自 --seed 或回放文件头的 seed 字段，
+// 需要随机的场景（城市生成）用它初始化自己的 PRNG；不需要的场景忽略它。
+struct SceneConfig {
+    std::uint64_t seed = kDefaultSeed;
+};
+
+using SceneFactory = std::function<std::unique_ptr<Scene>(const SceneConfig&)>;
 
 void registerScene(const std::string& name, SceneFactory factory);
-std::unique_ptr<Scene> createScene(const std::string& name);
+std::unique_ptr<Scene> createScene(const std::string& name, const SceneConfig& cfg = {});
 std::vector<std::string> sceneNames();
 
 // 把所有场景注册进来（在 src/game/scenes/register.cpp 里实现）。

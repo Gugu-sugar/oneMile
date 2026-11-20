@@ -269,38 +269,25 @@ void RideFlatScene::drawRide(const ui::Rect& r, double alpha) {
     m_camera.target = carPos + camFwd * static_cast<float>(t.f("cam.look_ahead")) +
                       glm::vec3(0, static_cast<float>(t.f("cam.look_height")), 0);
     // 宽高比按左格算：用整个窗口的宽高比会把画面横向压扁
-    const glm::mat4 viewProj = m_camera.proj(r.aspect()) * m_camera.view();
+    m_frame.rideViewProj = m_camera.proj(r.aspect()) * m_camera.view();
+    m_frame.viewProj = m_frame.rideViewProj;
+    m_frame.eye = m_camera.eye;
+    m_frame.fogDensity = static_cast<float>(t.f("fog.density"));
 
-    // ---- 光照参数（两个着色器共用） ----
+    // ---- 光照参数（所有着色器共用） ----
     const double az = glm::radians(t.f("light.azimuth")), el = glm::radians(t.f("light.elevation"));
-    const glm::vec3 lightDir(static_cast<float>(std::cos(el) * std::cos(az)), static_cast<float>(std::sin(el)),
-                             static_cast<float>(-std::cos(el) * std::sin(az)));
-    auto setCommon = [&](gfx::Shader& sh) {
-        sh.use();
-        sh.set("uViewProj", viewProj);
-        sh.set("uLightDir", lightDir);
-        sh.set("uSunColor", toVec3(t.color("light.sun")));
-        sh.set("uAmbientSky", toVec3(t.color("light.ambient_sky")));
-        sh.set("uAmbientGround", toVec3(t.color("light.ambient_ground")));
-        sh.set("uCamPos", m_camera.eye);
-        sh.set("uFogColor", toVec3(t.color("sky.horizon")));
-        sh.set("uFogDensity", static_cast<float>(t.f("fog.density")));
-    };
+    m_frame.lightDir = glm::vec3(static_cast<float>(std::cos(el) * std::cos(az)), static_cast<float>(std::sin(el)),
+                                 static_cast<float>(-std::cos(el) * std::sin(az)));
+    adjustView(m_frame, r.aspect());  // T010：子类可以换相机（俯视调试视图）
 
     glEnable(GL_DEPTH_TEST);  // 课上的 Z-buffer：每个像素只保留离相机最近的那个片元
 
-    // ---- 地面：一块 2 km 的大平面，网格线在片元着色器里按世界坐标生成 ----
-    if (m_ground.loaded()) {
-        setCommon(m_ground);
-        m_ground.set("uModel", glm::mat4(1.0f));
-        m_ground.set("uColor", toVec3(t.color("ground.color")));
-        m_ground.set("uLineColor", toVec3(t.color("ground.line")));
-        m_plane.draw();
-    }
+    drawGround();
+    drawWorld();
 
     // ---- 方块车：每个零件的模型矩阵 = 车身变换（平移 · 航向 · 倾斜）× 零件变换（平移 · 缩放） ----
     if (m_lambert.loaded()) {
-        setCommon(m_lambert);
+        applyFrameUniforms(m_lambert);
         const glm::mat4 body = glm::translate(glm::mat4(1.0f), carPos) *
                                glm::mat4_cast(glm::quat(ride::Vehicle::orientationOf(s)));
         auto drawBox = [&](const glm::vec3& center, const glm::vec3& size, const glm::vec3& color) {
@@ -328,6 +315,30 @@ void RideFlatScene::drawRide(const ui::Rect& r, double alpha) {
         }
     }
     glDisable(GL_DEPTH_TEST);  // 交还给 ImGui（它自己也会设置，这里只是保持状态整洁）
+}
+
+void RideFlatScene::applyFrameUniforms(gfx::Shader& sh) const {
+    const auto& t = core::Tuning::instance();
+    sh.use();
+    sh.set("uViewProj", m_frame.viewProj);
+    sh.set("uLightDir", m_frame.lightDir);
+    sh.set("uSunColor", toVec3(t.color("light.sun")));
+    sh.set("uAmbientSky", toVec3(t.color("light.ambient_sky")));
+    sh.set("uAmbientGround", toVec3(t.color("light.ambient_ground")));
+    sh.set("uCamPos", m_frame.eye);
+    sh.set("uFogColor", toVec3(t.color("sky.horizon")));
+    sh.set("uFogDensity", m_frame.fogDensity);
+}
+
+void RideFlatScene::drawGroundPlane(float y) {
+    // 地面：一块 2 km 的大平面，网格线在片元着色器里按世界坐标生成
+    if (!m_ground.loaded()) return;
+    const auto& t = core::Tuning::instance();
+    applyFrameUniforms(m_ground);
+    m_ground.set("uModel", glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, y, 0.0f)));
+    m_ground.set("uColor", toVec3(t.color("ground.color")));
+    m_ground.set("uLineColor", toVec3(t.color("ground.line")));
+    m_plane.draw();
 }
 
 void RideFlatScene::drawPhonePanel(const ui::Rect& r, int windowHeight) {

@@ -20,4 +20,4 @@
 - [ ] liquid-shading.md —— 液体表面着色（Fresnel、折射、Beer–Lambert）
 - [ ] pbr-ibl.md —— PBR 与 IBL
 - [ ] shadows.md —— 阴影映射
-- [ ] city-procedural.md —— 程序化城市与实例化
+- [x] [city-procedural.md](city-procedural.md) —— 程序化城市（PCG32、点线面体布局）、实例化、视锥剔除、地面的深度冲突（T010）

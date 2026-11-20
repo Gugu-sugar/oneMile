@@ -1,0 +1,274 @@
+#include "game/scenes/city.h"
+
+#include <glad/gl.h>
+#include <imgui.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <string>
+
+#include <glm/gtc/matrix_transform.hpp>
+
+#include "core/metrics.h"
+#include "core/tuning.h"
+#include "gfx/frustum.h"
+
+namespace game {
+namespace {
+
+glm::vec3 toVec3(const std::array<double, 3>& c) {
+    return {static_cast<float>(c[0]), static_cast<float>(c[1]), static_cast<float>(c[2])};
+}
+
+// 地面各层的顶面高度 m。路面在 y = 0（车轮就在这里）；人行道和地块抬高一个马路牙子；
+// 空地块再高一点，是一块草地。所有地面块的底都在 kSlabBottom。
+//
+// 深度冲突（z-fighting）：深度缓冲的精度随距离平方变差。透视投影下，距离 z 处能分辨的深度差约为
+// z² / (near · 2^24)：near = 0.1 m 时，100 m 外约 6 mm，300 m 外约 5 cm，520 m 高的俯视相机约 16 cm。
+// 两个面离得比这还近，谁在前就由舍入决定，画面上会一块块闪。所以这里的规则是：
+//   ① 地面块在水平方向上互不重叠（路口、路段、人行道、地块正好拼满地图，单元测试检查），
+//      不同高度的顶面只会相邻，不会上下叠在一起；
+//   ② 兜底的大网格平面在路面下 5 cm，再用 glPolygonOffset 把它的深度往后推，远处也不会透上来；
+//   ③ 俯视调试相机把近平面放远（见 adjustView）。
+constexpr float kRoadTop = 0.0f;
+constexpr float kCurbTop = 0.15f;
+constexpr float kGrassTop = 0.22f;
+constexpr float kSlabBottom = -0.3f;
+constexpr float kFallbackPlaneY = -0.05f;
+
+}  // namespace
+
+void CityScene::Batch::add(const glm::vec3& center, const glm::vec3& size, const glm::vec3& color) {
+    // 单位立方体（中心在原点、边长 1）→ 平移到 center、按 size 缩放。
+    // 楼房和地面块都是轴对齐的，没有旋转；以后斜放的杂物在这里多乘一个旋转矩阵即可（D043）
+    gfx::InstanceData d;
+    d.model = glm::translate(glm::mat4(1.0f), center) * glm::scale(glm::mat4(1.0f), size);
+    d.color = color;
+    all.push_back(d);
+    // 包围球：盒子中心为球心，半对角线为半径。比盒子大，所以剔除是保守的
+    spheres.emplace_back(center, 0.5f * glm::length(size));
+}
+
+void CityScene::Batch::cull(const glm::mat4& viewProj, bool keepCulled) {
+    const gfx::Frustum fr(viewProj);
+    visible.clear();
+    culled.clear();
+    for (size_t i = 0; i < all.size(); ++i) {
+        if (fr.sphereVisible(glm::vec3(spheres[i]), spheres[i].w)) visible.push_back(all[i]);
+        else if (keepCulled) culled.push_back(all[i]);
+    }
+}
+
+CityScene::CityScene(std::uint64_t seed) : m_seed(seed) {
+    auto& t = core::Tuning::instance();
+    const ride::CityParams d;
+    t.def("city.block_m", d.blockM, 30.0, 120.0, "街区边长 m（两条路的路缘之间，含人行道）");
+    t.def("city.major_w", d.majorW, 6.0, 30.0, "大路车行道宽 m（双向两车道，不含人行道）");
+    t.def("city.minor_w", d.minorW, 3.0, 20.0, "小路车行道宽 m（不含人行道）");
+    t.def("city.sidewalk_m", d.sidewalkM, 0.0, 10.0, "人行道宽 m（在街区里沿路缘一圈）");
+    t.def("city.height_min", d.heightMin, 2.0, 100.0, "楼高下限 m");
+    t.def("city.height_max", d.heightMax, 2.0, 200.0, "楼高上限 m（高度按 u^1.5 分布，矮楼多）");
+    t.def("city.empty_lot", d.emptyLot, 0.0, 1.0, "地块空着的概率（留给以后的杂物）");
+    t.def("city.setback_min", d.setbackMin, 0.0, 10.0, "楼房离地块边的最小缩进 m（四边各自随机）");
+    t.def("city.setback_max", d.setbackMax, 0.0, 10.0, "楼房离地块边的最大缩进 m");
+    for (size_t i = 0; i < d.palette.size(); ++i) {
+        const auto& c = d.palette[i];
+        t.defColor("city.color_" + std::to_string(i + 1), {c.r, c.g, c.b}, "楼房配色（每栋楼从 6 种里挑一种，再加一点随机明暗）");
+    }
+    t.defColor("city.road_major", {0.22, 0.23, 0.26}, "大路路面颜色");
+    t.defColor("city.road_minor", {0.42, 0.40, 0.38}, "小路路面颜色");
+    t.defColor("city.sidewalk", {0.72, 0.70, 0.66}, "人行道颜色");
+    t.defColor("city.ground", {0.60, 0.62, 0.55}, "地块（有楼的）地面颜色");
+    t.defColor("city.lot_empty", {0.45, 0.62, 0.35}, "空地块（草地）颜色");
+    t.def("city.debug_view", 0.0, 0.0, 1.0, "1 = 俯视调试视图（同 F2；只影响画面，不进回放）");
+    t.def("city.debug_height", 520.0, 50.0, 1500.0, "俯视调试相机离地高度 m（相机在地图中心正上方）");
+    regenerate(readCityParams());
+}
+
+CityScene::~CityScene() {
+    if (m_statFrames > 0)
+        std::fprintf(stderr, "[INFO] city 剔除统计：%lld 帧，平均每帧提交楼房 %.1f / %zu 栋\n", m_statFrames,
+                     static_cast<double>(m_statSubmitted) / static_cast<double>(m_statFrames), m_buildings.all.size());
+}
+
+ride::CityParams CityScene::readCityParams() const {
+    const auto& t = core::Tuning::instance();
+    ride::CityParams p;
+    p.blockM = t.f("city.block_m");
+    p.majorW = t.f("city.major_w");
+    p.minorW = t.f("city.minor_w");
+    p.sidewalkM = t.f("city.sidewalk_m");
+    p.heightMin = t.f("city.height_min");
+    p.heightMax = std::max(p.heightMin, t.f("city.height_max"));
+    p.emptyLot = t.f("city.empty_lot");
+    p.setbackMin = t.f("city.setback_min");
+    p.setbackMax = std::max(p.setbackMin, t.f("city.setback_max"));
+    for (size_t i = 0; i < p.palette.size(); ++i) p.palette[i] = toVec3(t.color("city.color_" + std::to_string(i + 1)));
+    return p;
+}
+
+void CityScene::regenerate(const ride::CityParams& p) {
+    m_params = p;
+    m_layout = ride::generateCity(p, m_seed);
+    std::fprintf(stderr, "[INFO] city：种子 %llu，%zu 个路口，%zu 段路，%zu 栋楼，地图 %.0f × %.0f m，布局哈希 %016llx\n",
+                 static_cast<unsigned long long>(m_seed), m_layout.points.size() - 1, m_layout.roads.size(),
+                 m_layout.volumes.size(), m_layout.mapMax.x - m_layout.mapMin.x, m_layout.mapMax.y - m_layout.mapMin.y,
+                 static_cast<unsigned long long>(m_layout.hash()));
+
+    // ---- 数据层（点线面体）→ 渲染层（实例矩阵）。颜色每次生成时从 tuning 取 ----
+    const auto& t = core::Tuning::instance();
+    m_ground.clear();
+    m_buildings.clear();
+    using K = ride::CityArea::Kind;
+    for (const auto& a : m_layout.areas) {
+        float top = 0;
+        glm::vec3 color;
+        switch (a.kind) {
+            case K::Junction:
+            case K::RoadSegment:
+                top = kRoadTop;
+                color = toVec3(t.color(a.cls == ride::RoadClass::Major ? "city.road_major" : "city.road_minor"));
+                break;
+            case K::Sidewalk: top = kCurbTop; color = toVec3(t.color("city.sidewalk")); break;
+            // 街区地面不画：地块正好铺满它，再画一遍就会上下重叠（见文件开头的深度冲突说明）
+            case K::BlockGround: continue;
+            case K::Lot: top = kCurbTop; color = toVec3(t.color("city.ground")); break;
+            case K::LotEmpty: top = kGrassTop; color = toVec3(t.color("city.lot_empty")); break;
+        }
+        // 多边形现在都是矩形：按包围矩形拉伸成扁盒子（以后有非矩形时换成真正的拉伸网格）
+        const ride::Rect2 r = ride::boundsOf(a.poly);
+        const glm::dvec2 c = r.center(), s = r.size();
+        m_ground.add({static_cast<float>(c.x), (top + kSlabBottom) * 0.5f, static_cast<float>(c.y)},
+                     {static_cast<float>(s.x), top - kSlabBottom, static_cast<float>(s.y)}, color);
+    }
+    for (const auto& v : m_layout.volumes) {
+        const ride::Rect2 r = ride::boundsOf(v.footprint);
+        const glm::dvec2 c = r.center(), s = r.size();
+        const auto h = static_cast<float>(v.height);
+        m_buildings.add({static_cast<float>(c.x), h * 0.5f, static_cast<float>(c.y)},
+                        {static_cast<float>(s.x), h, static_cast<float>(s.y)}, v.color);
+    }
+}
+
+void CityScene::registerMetrics(core::Metrics& m) {
+    RideFlatScene::registerMetrics(m);
+    m_cityCols.seed = m.column("city.seed");
+    m_cityCols.buildings = m.column("city.buildings");
+}
+
+void CityScene::fixedUpdate(const core::InputState& input, double dt) {
+    // 调参面板改了城市参数 → 重新生成（同一种子，所以只有改动的那部分不同）
+    const ride::CityParams p = readCityParams();
+    if (!(p == m_params)) regenerate(p);
+    RideFlatScene::fixedUpdate(input, dt);
+}
+
+void CityScene::writeMetrics(core::Metrics& m) const {
+    RideFlatScene::writeMetrics(m);
+    m.set(m_cityCols.seed, static_cast<double>(m_seed));
+    m.set(m_cityCols.buildings, static_cast<double>(m_layout.volumes.size()));
+}
+
+bool CityScene::debugView() const {
+    return m_debugToggle || core::Tuning::instance().f("city.debug_view") > 0.5;
+}
+
+void CityScene::render(const core::RenderContext& ctx, double alpha) {
+    if (!m_cityGlTried) {
+        m_cityGlTried = true;
+        m_instShader.load("shaders/instanced.vert", "shaders/instanced.frag");
+        std::vector<gfx::Vertex> v;
+        std::vector<uint32_t> i;
+        gfx::Mesh::cubeData(v, i);
+        m_groundMesh.create(v, i);
+        m_buildingMesh.create(v, i);
+        m_culledMesh.create(v, i);
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) m_debugToggle = !m_debugToggle;
+    RideFlatScene::render(ctx, alpha);
+}
+
+void CityScene::adjustView(ViewFrame& f, float aspect) {
+    if (!debugView()) return;
+    // 俯视调试相机：在地图中心的正上方往下看，整座城都在画面里，屏幕上方是 -Z（出生时的车头方向）。
+    // 只换「画面用的」矩阵，f.rideViewProj 不动，所以剔除结果和骑行视角完全一样
+    const auto& t = core::Tuning::instance();
+    const glm::dvec2 c = (m_layout.mapMin + m_layout.mapMax) * 0.5;
+    const glm::vec3 center(static_cast<float>(c.x), 0.0f, static_cast<float>(c.y));
+    gfx::Camera top;
+    top.eye = center + glm::vec3(0.0f, static_cast<float>(t.f("city.debug_height")), 0.0f);
+    top.target = center;
+    top.up = glm::vec3(0.0f, 0.0f, -1.0f);  // 正下方看时 up 不能是 +Y（和视线平行，lookAt 会退化）
+    top.fovYDeg = 60.0f;
+    // 近平面放到相机高度的一半（最高的楼也离相机几百米）：深度精度 ∝ near，比默认的 0.1 m 好上千倍
+    top.nearZ = top.eye.y * 0.5f;
+    top.farZ = top.eye.y + 50.0f;
+    f.viewProj = top.proj(aspect) * top.view();
+    f.eye = top.eye;
+    f.fogDensity = 0.0f;  // 几百米高往下看，雾会把整座城盖住
+}
+
+void CityScene::drawGround() {
+    // 兜底平面的深度往后推：偏移 = factor × 斜率 + units × 最小可分辨深度差，所以斜着看、离得远时推得更多
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(4.0f, 16.0f);
+    drawGroundPlane(kFallbackPlaneY);
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    if (!m_instShader.loaded()) return;
+    m_ground.cull(viewFrame().rideViewProj, false);
+    m_groundMesh.setInstances(m_ground.visible);
+    applyFrameUniforms(m_instShader);
+    m_instShader.set("uOverrideAlpha", 0.0f);
+    m_groundMesh.draw();
+}
+
+void CityScene::drawWorld() {
+    if (!m_instShader.loaded()) return;
+    const bool dbg = debugView();
+    m_buildings.cull(viewFrame().rideViewProj, dbg);
+    m_buildingMesh.setInstances(m_buildings.visible);
+    applyFrameUniforms(m_instShader);
+    m_instShader.set("uOverrideAlpha", 0.0f);
+    const long long before = m_buildingMesh.drawCalls();
+    m_buildingMesh.draw();  // 所有看得见的楼房：一次 draw call
+    m_buildingDrawsLastFrame = m_buildingMesh.drawCalls() - before;
+    ++m_statFrames;
+    m_statSubmitted += static_cast<long long>(m_buildings.visible.size());
+
+    // 调试视图：被剔除的楼房画成半透明红色（只混合、不写深度，不挡住后面的东西）
+    if (dbg && !m_buildings.culled.empty()) {
+        m_culledMesh.setInstances(m_buildings.culled);
+        m_instShader.set("uOverrideColor", glm::vec3(0.95f, 0.15f, 0.12f));
+        m_instShader.set("uOverrideAlpha", 0.35f);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(GL_FALSE);
+        m_culledMesh.draw();
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
+        m_instShader.set("uOverrideAlpha", 0.0f);
+    }
+    // 调试视图：车在几百米高处只有几个像素，在车的位置立一根醒目的标记柱（8 × 8 m，品红色）
+    if (dbg) {
+        const glm::vec3 car(rideState().pos);
+        gfx::InstanceData marker;
+        marker.model = glm::translate(glm::mat4(1.0f), car + glm::vec3(0.0f, 1.0f, 0.0f)) *
+                       glm::scale(glm::mat4(1.0f), glm::vec3(8.0f, 2.0f, 8.0f));
+        marker.color = glm::vec3(1.0f, 0.1f, 0.9f);
+        m_culledMesh.setInstances({marker});
+        m_culledMesh.draw();
+    }
+}
+
+void CityScene::debugUI() {
+    RideFlatScene::debugUI();
+    ImGui::SeparatorText("city");
+    ImGui::Text("种子 %llu   路口 %zu   路段 %zu   楼房 %zu", static_cast<unsigned long long>(m_seed),
+                m_layout.points.size() - 1, m_layout.roads.size(), m_layout.volumes.size());
+    ImGui::Text("视锥剔除：楼房 提交 %zu / 总数 %zu   地面块 %zu / %zu", m_buildings.visible.size(),
+                m_buildings.all.size(), m_ground.visible.size(), m_ground.all.size());
+    ImGui::Text("楼房 draw call：%lld 次/帧", m_buildingDrawsLastFrame);
+    ImGui::Text("F2 俯视调试视图：%s（红色 = 被剔除）", debugView() ? "开" : "关");
+}
+
+}  // namespace game

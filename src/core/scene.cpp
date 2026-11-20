@@ -12,9 +12,9 @@ std::map<std::string, SceneFactory>& registry() {
 
 void registerScene(const std::string& name, SceneFactory factory) { registry()[name] = std::move(factory); }
 
-std::unique_ptr<Scene> createScene(const std::string& name) {
+std::unique_ptr<Scene> createScene(const std::string& name, const SceneConfig& cfg) {
     auto it = registry().find(name);
-    return it == registry().end() ? nullptr : it->second();
+    return it == registry().end() ? nullptr : it->second(cfg);
 }
 
 std::vector<std::string> sceneNames() {
