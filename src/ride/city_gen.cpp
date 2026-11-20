@@ -216,6 +216,13 @@ CityLayout generateCity(const CityParams& P, std::uint64_t seed) {
                     // 写成 dvec2(rng.range(), rng.range()) 换个编译器就可能先算第二个，城市就变了
                     double s[4];
                     for (double& sk : s) sk = rng.range(P.setbackMin, P.setbackMax);
+                    // 转角留空（D045）：街区四个角上的地块，临街的两边再多退 cornerClear，
+                    // 路口四周空出一块，骑车拐弯时有地方走大半径（F010）。s[0..3] 依次是 −x、−z、+x、+z 边
+                    const bool west = i == 0, east = i + 2 == xs.size(), north = j == 0, south = j + 2 == zs.size();
+                    if ((west || east) && (north || south)) {
+                        s[west ? 0 : 2] += P.cornerClear;
+                        s[north ? 1 : 3] += P.cornerClear;
+                    }
                     const glm::dvec2 fmin = lmin + glm::dvec2(s[0], s[1]);
                     const glm::dvec2 fmax = lmax - glm::dvec2(s[2], s[3]);
                     CityVolume v;

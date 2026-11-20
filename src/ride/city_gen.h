@@ -34,13 +34,14 @@ enum class RoadClass : std::uint8_t { Major, Minor };
 struct CityParams {
     double blockM = 62.0;      // 街区边长（两条路的路缘之间，含人行道）m
     double majorW = 14.0;      // 大路车行道宽 m
-    double minorW = 6.0;       // 小路车行道宽 m
+    double minorW = 8.0;       // 小路车行道宽 m（T010 时 6 m，D045 加宽）
     double sidewalkM = 3.0;    // 人行道宽 m（在街区里面，沿路缘一圈）
     double heightMin = 6.0;    // 楼高下限 m
     double heightMax = 40.0;   // 楼高上限 m
     double emptyLot = 0.1;     // 地块空着的概率
     double setbackMin = 1.0;   // 楼房离地块边的最小缩进 m
     double setbackMax = 3.0;   // 最大缩进 m
+    double cornerClear = 4.0;  // 街区转角地块临街两边额外的缩进 m（D045，给路口留拐弯空间）
     std::array<glm::vec3, 6> palette{{{0.93f, 0.55f, 0.45f},
                                       {0.98f, 0.82f, 0.45f},
                                       {0.55f, 0.78f, 0.70f},

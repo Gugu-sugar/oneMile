@@ -70,15 +70,15 @@ TEST_CASE("城市：6 × 6 街区、约 450 m、大路小路两级（A2）") {
     CHECK(intersections == kLines * kLines);
     CHECK(L.roads.size() == static_cast<size_t>(2 * kLines * (kLines - 1)));
     const glm::dvec2 size = L.mapMax - L.mapMin;
-    CHECK(size.x == doctest::Approx(438.0));  // 3 × 14 + 4 × 6 + 6 × 62
-    CHECK(size.y == doctest::Approx(438.0));
+    CHECK(size.x == doctest::Approx(446.0));  // 3 × 14 + 4 × 8 + 6 × 62（D045 小路加宽到 8 m）
+    CHECK(size.y == doctest::Approx(446.0));
     int majors = 0;
     for (int i = 0; i < kLines; ++i) majors += lineClass(i) == RoadClass::Major;
     CHECK(majors == 3);
     CHECK(lineClass(0) == RoadClass::Major);
     CHECK(lineClass(3) == RoadClass::Major);
     CHECK(lineClass(6) == RoadClass::Major);
-    for (const auto& r : L.roads) CHECK(r.width == doctest::Approx(r.cls == RoadClass::Major ? 14.0 : 6.0));
+    for (const auto& r : L.roads) CHECK(r.width == doctest::Approx(r.cls == RoadClass::Major ? 14.0 : 8.0));
 }
 
 TEST_CASE("城市：从任一路口出发 BFS 能到达全部路口（A2）") {
@@ -180,4 +180,27 @@ TEST_CASE("回放文件头：seed 可写可读，旧文件没有 seed 时用默�
 
     std::istringstream bad("{\"format\":\"delivery-replay\",\"version\":1,\"seed\":-3}\n0 END\n");
     CHECK_FALSE(r.load(bad, err));
+}
+
+TEST_CASE("城市：街区转角留出拐弯空间（D045）") {
+    // 每个街区的四个角，以路缘为起点、边长 = 人行道 + 最小缩进 + 转角留空 的方块里不能有楼。
+    // 默认 3 + 1 + 4 = 8 m，加上小路的半个路宽 4 m，从路中线到转角楼房至少 12 m
+    // （实测 19 km/h 入弯拐满 90° 要前进约 11 m，F010）
+    for (std::uint64_t seed : {1ull, 7ull, 2026ull}) {
+        CAPTURE(seed);
+        const CityParams p;
+        const CityLayout L = generateCity(p, seed);
+        const double c = p.sidewalkM + p.setbackMin + p.cornerClear;
+        for (const auto& a : L.areas) {
+            if (a.kind != CityArea::Kind::BlockGround) continue;
+            const Rect2 inner = boundsOf(a.poly);
+            const glm::dvec2 bmin = inner.min - p.sidewalkM, bmax = inner.max + p.sidewalkM;  // 街区（含人行道）
+            const Rect2 corners[4] = {{bmin, bmin + c},
+                                      {{bmax.x - c, bmin.y}, {bmax.x, bmin.y + c}},
+                                      {{bmin.x, bmax.y - c}, {bmin.x + c, bmax.y}},
+                                      {bmax - c, bmax}};
+            for (const auto& v : L.volumes)
+                for (const auto& k : corners) CHECK_FALSE(overlaps(boundsOf(v.footprint), k));
+        }
+    }
 }

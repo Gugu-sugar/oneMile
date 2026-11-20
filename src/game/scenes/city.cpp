@@ -71,6 +71,7 @@ CityScene::CityScene(std::uint64_t seed) : m_seed(seed) {
     t.def("city.empty_lot", d.emptyLot, 0.0, 1.0, "地块空着的概率（留给以后的杂物）");
     t.def("city.setback_min", d.setbackMin, 0.0, 10.0, "楼房离地块边的最小缩进 m（四边各自随机）");
     t.def("city.setback_max", d.setbackMax, 0.0, 10.0, "楼房离地块边的最大缩进 m");
+    t.def("city.corner_clear", d.cornerClear, 0.0, 12.0, "街区转角地块临街两边额外的缩进 m（路口拐弯空间，D045）");
     for (size_t i = 0; i < d.palette.size(); ++i) {
         const auto& c = d.palette[i];
         t.defColor("city.color_" + std::to_string(i + 1), {c.r, c.g, c.b}, "楼房配色（每栋楼从 6 种里挑一种，再加一点随机明暗）");
@@ -103,6 +104,7 @@ ride::CityParams CityScene::readCityParams() const {
     p.emptyLot = t.f("city.empty_lot");
     p.setbackMin = t.f("city.setback_min");
     p.setbackMax = std::max(p.setbackMin, t.f("city.setback_max"));
+    p.cornerClear = t.f("city.corner_clear");
     for (size_t i = 0; i < p.palette.size(); ++i) p.palette[i] = toVec3(t.color("city.color_" + std::to_string(i + 1)));
     return p;
 }
