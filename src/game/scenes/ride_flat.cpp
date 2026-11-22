@@ -151,9 +151,10 @@ void RideFlatScene::fixedUpdate(const core::InputState& in, double dt) {
     c.hardBrake = in.isDown(Key::HardBrake);
     c.left = in.isDown(Key::Left);
     c.right = in.isDown(Key::Right);
+    c.brakePressed = in.wasPressed(Key::Brake);  // T011：停稳后再按 S 进入推车模式
 
     m_prev = m_curr;
-    m_vehicle.step(c, readParams(), dt);
+    m_vehicle.step(c, readParams(), dt, obstacles());  // T011：没有障碍物的场景传 nullptr，不做碰撞
     m_curr = m_vehicle.state();
     m_box.step(m_vehicle.boxInput(), dt);  // 车 → 箱子：单向耦合，箱子不反过来影响车
 
@@ -268,6 +269,8 @@ void RideFlatScene::drawRide(const ui::Rect& r, double alpha) {
                    glm::vec3(0, static_cast<float>(t.f("cam.height")), 0);
     m_camera.target = carPos + camFwd * static_cast<float>(t.f("cam.look_ahead")) +
                       glm::vec3(0, static_cast<float>(t.f("cam.look_height")), 0);
+    // T011：车和相机之间隔着楼时把相机拉近（默认不改）。起点取车上方 look_height 处
+    m_camera.eye = clipCamera(carPos + glm::vec3(0, static_cast<float>(t.f("cam.look_height")), 0), m_camera.eye);
     // 宽高比按左格算：用整个窗口的宽高比会把画面横向压扁
     m_frame.rideViewProj = m_camera.proj(r.aspect()) * m_camera.view();
     m_frame.viewProj = m_frame.rideViewProj;

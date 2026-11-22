@@ -600,6 +600,24 @@
       "max": 2.0,
       "desc": "动力学：等效摆长 m（重心高度）。越大倒得越慢、越好救"
     },
+    "crash_lock": {
+      "value": 3.0,
+      "min": 0.0,
+      "max": 10.0,
+      "desc": "撞车后多久不能起步 s"
+    },
+    "crash_speed": {
+      "value": 2.0,
+      "min": 0.2,
+      "max": 10.0,
+      "desc": "碰撞：撞向墙的法向速度 ≥ 它算撞车（停车、锁定），否则算蹭墙 m/s（D048）"
+    },
+    "crash_time": {
+      "value": 0.08,
+      "min": 0.01,
+      "max": 0.5,
+      "desc": "撞车时箱子感到的减速持续多久 s：越短冲击越猛（40 km/h、0.08 s：平均约 14 g，峰值约 22 g）"
+    },
     "foot_box_scale": {
       "value": 0.3,
       "min": 0.0,
@@ -672,6 +690,18 @@
       "max": 20.0,
       "desc": "低速时最小转弯半径 m"
     },
+    "push_accel": {
+      "value": 2.0,
+      "min": 0.2,
+      "max": 10.0,
+      "desc": "推车：速度变化的快慢 m/s²"
+    },
+    "push_back_kmh": {
+      "value": 3.0,
+      "min": 0.5,
+      "max": 8.0,
+      "desc": "推车：后退的最快速度 km/h（停稳后再按 S 进入推车，W 上车）"
+    },
     "push_fall": {
       "value": 0.25,
       "min": 0.02,
@@ -696,11 +726,29 @@
       "max": 10.0,
       "desc": "动力学：压车力度 rad/s²。越大车身对 A/D 反应越快，也越容易压过头"
     },
+    "push_turn_deg": {
+      "value": 60.0,
+      "min": 5.0,
+      "max": 180.0,
+      "desc": "推车：A/D 原地转车头的最快角速度 °/s"
+    },
     "roll": {
       "value": 0.15,
       "min": 0.0,
       "max": 2.0,
       "desc": "滚动阻力 m/s²：松油门后的基础减速"
+    },
+    "scrape_keep": {
+      "value": 0.7,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "蹭墙后车速保留的比例"
+    },
+    "scrape_time": {
+      "value": 0.04,
+      "min": 0.01,
+      "max": 0.5,
+      "desc": "蹭墙时箱子冲击的持续时间 s"
     },
     "self_steer_max": {
       "value": 1.15,

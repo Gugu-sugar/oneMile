@@ -5,6 +5,7 @@
 #include "game/scenes/ride_flat.h"
 #include "gfx/instancing.h"
 #include "ride/city_gen.h"
+#include "ride/collision.h"
 
 namespace game {
 
@@ -31,6 +32,10 @@ protected:
     void adjustView(ViewFrame& f, float aspect) override;
     void drawGround() override;
     void drawWorld() override;
+    // T011 碰撞
+    const std::vector<ride::Aabb2>* obstacles() const override { return &m_colliders; }
+    glm::vec3 clipCamera(const glm::vec3& from, const glm::vec3& eye) const override;
+    void drawPhoneContents() override;
 
 private:
     ride::CityParams readCityParams() const;
@@ -52,6 +57,7 @@ private:
     ride::CityParams m_params;
     ride::CityLayout m_layout;
     Batch m_ground, m_buildings;
+    std::vector<ride::Aabb2> m_colliders;  // T011：楼房底面 + 地图边界墙（由城市数据生成）
     bool m_debugToggle = false;  // F2
 
     // GL 资源
@@ -65,6 +71,7 @@ private:
 
     struct Cols {
         int seed = -1, buildings = -1;
+        int crash = -1, scrape = -1, crashCount = -1, lock = -1, walking = -1, pushSpeed = -1, pen = -1;  // T011
     } m_cityCols;
 };
 

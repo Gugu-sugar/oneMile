@@ -150,12 +150,22 @@ void CityScene::regenerate(const ride::CityParams& p) {
         m_buildings.add({static_cast<float>(c.x), h * 0.5f, static_cast<float>(c.y)},
                         {static_cast<float>(s.x), h, static_cast<float>(s.y)}, v.color);
     }
+    // T011：碰撞体和画面读同一份「体」数据（D043）
+    m_colliders = ride::cityColliders(m_layout);
 }
 
 void CityScene::registerMetrics(core::Metrics& m) {
     RideFlatScene::registerMetrics(m);
     m_cityCols.seed = m.column("city.seed");
     m_cityCols.buildings = m.column("city.buildings");
+    // T011 碰撞与推车（只在 city 里登记，旧场景的 CSV 列不变）
+    m_cityCols.crash = m.column("ride.crash");            // 这一步撞车
+    m_cityCols.scrape = m.column("ride.scrape");          // 这一步蹭墙
+    m_cityCols.crashCount = m.column("ride.crash_count");
+    m_cityCols.lock = m.column("ride.lock_s");            // 撞车锁定还剩几秒
+    m_cityCols.walking = m.column("ride.walking");        // 推车模式
+    m_cityCols.pushSpeed = m.column("ride.push_speed");   // 推车速度 m/s（负 = 后退）
+    m_cityCols.pen = m.column("city.max_pen_cm");         // 推出后剩余的穿透 cm（应为 0）
 }
 
 void CityScene::fixedUpdate(const core::InputState& input, double dt) {
@@ -169,6 +179,42 @@ void CityScene::writeMetrics(core::Metrics& m) const {
     RideFlatScene::writeMetrics(m);
     m.set(m_cityCols.seed, static_cast<double>(m_seed));
     m.set(m_cityCols.buildings, static_cast<double>(m_layout.volumes.size()));
+    const auto& s = vehicle().state();
+    m.set(m_cityCols.crash, s.contactEvent == 2 ? 1.0 : 0.0);
+    m.set(m_cityCols.scrape, s.contactEvent == 1 ? 1.0 : 0.0);
+    m.set(m_cityCols.crashCount, s.crashCount);
+    m.set(m_cityCols.lock, s.crashTimer);
+    m.set(m_cityCols.walking, s.walking ? 1.0 : 0.0);
+    m.set(m_cityCols.pushSpeed, s.pushSpeed);
+    m.set(m_cityCols.pen, s.residualPen * 100.0);
+}
+
+glm::vec3 CityScene::clipCamera(const glm::vec3& from, const glm::vec3& eye) const {
+    // 从车上的一点到相机连一条线段，和每栋楼的盒子（底面 × 高度）求交，取最先碰到的那栋。
+    // 被挡住就把相机放到碰撞点前面 kGap（往车的方向退），画面就不会卡在楼里面
+    constexpr double kGap = 0.3;
+    const glm::dvec3 p0(from), p1(eye);
+    const double len = glm::length(p1 - p0);
+    if (len < 1e-6) return eye;
+    double tMin = 1.0;
+    for (const auto& v : m_layout.volumes) {
+        const ride::Rect2 r = ride::boundsOf(v.footprint);
+        double t = 0;
+        if (ride::segmentVsBox(p0, p1, {r.min.x, -1.0, r.min.y}, {r.max.x, v.height, r.max.y}, t)) tMin = std::min(tMin, t);
+    }
+    if (tMin >= 1.0) return eye;
+    const double t = std::max(0.0, tMin - kGap / len);
+    return glm::vec3(p0 + (p1 - p0) * t);
+}
+
+void CityScene::drawPhoneContents() {
+    // T011：撞车和推车的状态放在手机面板最上面，玩家一眼就知道为什么动不了
+    const auto& s = vehicle().state();
+    if (s.crashTimer > 0)
+        ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.25f, 1.0f), "撞车！%.1f 秒后可以起步", s.crashTimer);
+    else if (s.walking)
+        ImGui::TextColored(ImVec4(0.4f, 0.85f, 1.0f, 1.0f), "推车中：S 后退  A/D 转车头  W 上车");
+    RideFlatScene::drawPhoneContents();
 }
 
 bool CityScene::debugView() const {
@@ -271,6 +317,9 @@ void CityScene::debugUI() {
                 m_buildings.all.size(), m_ground.visible.size(), m_ground.all.size());
     ImGui::Text("楼房 draw call：%lld 次/帧", m_buildingDrawsLastFrame);
     ImGui::Text("F2 俯视调试视图：%s（红色 = 被剔除）", debugView() ? "开" : "关");
+    const auto& vs = vehicle().state();
+    ImGui::Text("碰撞：撞车 %d 次  蹭墙 %d 次  锁定 %.1f s%s", vs.crashCount, vs.scrapeCount, vs.crashTimer,
+                vs.walking ? "  推车中" : "");
 }
 
 }  // namespace game

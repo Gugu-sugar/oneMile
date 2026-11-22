@@ -34,6 +34,7 @@ $E --scene <场景> --replay tests/replays/<回放>.txt --fast --hidden --log ou
 | 湿痕（T008 起） | `box_test` | `stain_left` | `stain.cx_cm`（右侧湿痕会被纸盒挡住，看 CSV） |
 | 试玩计分（T009 起） | `playtest` | `playtest_rounds`（完成一局、未完成一局、第三局原地不动） | `playtest.round`、`playtest.time_s`、`playtest.distance_m`、`playtest.finished`、`playtest.archived` |
 | 城市（T010 起） | `city` | `city_ride`（沿中间大路往北骑，文件头 `"seed":1`，结束时还在骑） | `city.seed`、`city.buildings`；剔除统计在退出日志 `[INFO] city 剔除统计`；确定性：`--fps-cap 30` 和 `--fast` 的 CSV 必须相同 |
+| 碰撞（T011 起） | `city` | `city_crash_40`、`city_crash_20`（沿中间大路往北正面撞北墙）、`city_push_walk`（撞楼 → 锁定 → 推车后退、转头 → 骑走） | `ride.crash`、`ride.scrape`、`ride.lock_s`、`ride.walking`、`ride.push_speed`、`city.max_pen_cm`（应为 0）、`box.az`（冲击脉冲）、`soup.fraction`、`fries.in_count` |
 
 ## 倾角模型（T003b 起）
 

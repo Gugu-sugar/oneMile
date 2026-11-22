@@ -58,6 +58,15 @@ const std::vector<VehicleParamSpec>& vehicleParamSpecs() {
         {"ride.foot_brake", &P::footBrake, 0.0, 10.0, "单脚撑地时的自动减速度 m/s²"},
         {"ride.foot_tau", &P::footTau, 0.1, 2.0, "单脚撑地时把车扶正的时间常数 s：越小撑得越猛，箱子挨的冲击越大"},
         {"ride.foot_box_scale", &P::footBoxScale, 0.0, 1.0, "单脚撑地期间箱子感到的水平晃动打几折：1 = 物理真实（汤基本全洒），越小洒得越少。人为减轻，不物理"},
+        // T011 碰撞（只在有障碍物的场景生效）和推车挪位
+        {"ride.crash_speed", &P::crashSpeed, 0.2, 10.0, "碰撞：撞向墙的法向速度 ≥ 它算撞车（停车、锁定），否则算蹭墙 m/s（D048）"},
+        {"ride.crash_time", &P::crashTime, 0.01, 0.5, "撞车时箱子感到的减速持续多久 s：越短冲击越猛（40 km/h、0.08 s：平均约 14 g，峰值约 22 g）"},
+        {"ride.crash_lock", &P::crashLock, 0.0, 10.0, "撞车后多久不能起步 s"},
+        {"ride.scrape_keep", &P::scrapeKeep, 0.0, 1.0, "蹭墙后车速保留的比例"},
+        {"ride.scrape_time", &P::scrapeTime, 0.01, 0.5, "蹭墙时箱子冲击的持续时间 s"},
+        {"ride.push_back_kmh", &P::pushBackKmh, 0.5, 8.0, "推车：后退的最快速度 km/h（停稳后再按 S 进入推车，W 上车）"},
+        {"ride.push_accel", &P::pushAccel, 0.2, 10.0, "推车：速度变化的快慢 m/s²"},
+        {"ride.push_turn_deg", &P::pushTurnDeg, 5.0, 180.0, "推车：A/D 原地转车头的最快角速度 °/s"},
     };
     return specs;
 }
@@ -91,6 +100,25 @@ void Vehicle::reset(const glm::dvec3& pos, double heading) {
     m_prevAngVel = glm::dvec3(0.0);
     m_prevOrient = orientation();
     m_footImpulse = 0;
+    m_inContact = false;
+    m_linSkip = 0;
+    m_pulseDv = glm::dvec3(0.0);
+    m_pulseT = m_pulseAge = 0;
+    m_crashImpulse = 0;
+}
+
+Obb2 Vehicle::bodyObb(const State& s) {
+    const glm::dvec2 fwd(-std::sin(s.heading), -std::cos(s.heading));   // 车头方向（世界 XZ）
+    const glm::dvec2 right(std::cos(s.heading), -std::sin(s.heading));  // 车身 +x
+    // 车身坐标的 z 朝后：车身 z = cz 的点在世界里位于 pos − fwd·cz
+    const double cz = 0.5 * (kBodyBackZ + kBodyFrontZ);
+    Obb2 b;
+    b.center = glm::dvec2(s.pos.x, s.pos.z) - fwd * cz;
+    b.u = fwd;
+    b.v = right;
+    b.halfU = 0.5 * (kBodyBackZ - kBodyFrontZ);
+    b.halfV = kBodyHalfWidth;
+    return b;
 }
 
 // ===== 模型 0：倾角跟随（T003 / T003c）=====
@@ -198,8 +226,35 @@ void Vehicle::stepSteerDynamic(const VehicleControls& c, const VehicleParams& p,
     }
 }
 
-void Vehicle::step(const VehicleControls& c, const VehicleParams& p, double dt) {
+void Vehicle::step(const VehicleControls& in, const VehicleParams& p, double dt, const std::vector<Aabb2>* obstacles) {
     State& s = m_s;
+    s.contactEvent = 0;
+
+    // ---- 0. T011：撞车锁定和推车模式决定这一步哪些操作有效 ----
+    // 不撞车、不推车时 c 和 in 完全相同，后面的计算和 T011 之前逐位一致
+    VehicleControls c = in;
+    const bool locked = s.crashTimer > 0;
+    s.crashTimer -= dt;
+    if (s.crashTimer < 1e-9) s.crashTimer = 0;  // 3.0 − 360·dt 在浮点下剩 1e-14 量级，不能因此多锁一步
+    if (locked) c.throttle = c.left = c.right = false;  // 锁定：不能起步、不能压车（D048）
+    // 进入推车：没锁定、车速低于双脚点地的车速、S「刚按下」。从行驶中一直按着 S 刹停不会进入（旧回放不受影响）
+    if (!s.walking && !locked && in.brakePressed && s.speed < p.walkSpeedKmh / 3.6) s.walking = true;
+    bool pushBack = false, pushLeft = false, pushRight = false;
+    if (s.walking) {
+        c.left = c.right = false;  // 推车时 A/D 是转车头，不是压车
+        c.throttle = false;
+        if (in.throttle) {
+            // 按 W 上车：先让推车速度和转头都缓到 0（不让箱子挨一下），然后才交还油门
+            if (s.pushSpeed == 0.0 && s.pushTurn == 0.0) {
+                s.walking = false;
+                c.throttle = true;
+            }
+        } else {
+            pushBack = in.brake;
+            pushLeft = in.left;
+            pushRight = in.right;
+        }
+    }
 
     // ---- 1. 操作的「力度」：键盘只有按下/松开，这里把它变成随时间渐变的 0..1 ----
     // 单脚撑地期间（只有倾角动力学模型会进入）：油门无效，自动刹车
@@ -238,11 +293,122 @@ void Vehicle::step(const VehicleControls& c, const VehicleParams& p, double dt) 
     if (p.dynamicLean()) stepSteerDynamic(c, p, dt);
     else stepSteerFollow(c, p, dt);
 
-    // ---- 5. 位置：沿车头方向前进 ----
+    // ---- 4b. 推车（T011，D046）：骑行车速刹到 0 以后，S 慢慢往后推，A/D 原地转车头 ----
+    // 两者都渐变（推车速度按 pushAccel，转头力度按 pushRise），箱子感到的加速度才是连续的
+    if (s.walking) {
+        const bool stopped = s.speed <= 0.0;
+        const double target = (stopped && pushBack) ? -p.pushBackKmh / 3.6 : 0.0;
+        s.pushSpeed = moveToward(s.pushSpeed, target, p.pushAccel * dt);
+        const double turnTarget = stopped ? (pushLeft ? 1.0 : 0.0) - (pushRight ? 1.0 : 0.0) : 0.0;
+        s.pushTurn = moveToward(s.pushTurn, turnTarget, dt / p.pushRise);
+        s.heading += s.pushTurn * p.pushTurnDeg * kDegToRad * dt;
+    }
+
+    // ---- 5. 位置：沿车头方向前进（推车速度为 0 时和以前逐位相同）----
     const glm::dvec3 forward(-std::sin(s.heading), 0.0, -std::cos(s.heading));
-    s.pos += forward * (s.speed * dt);
+    s.pos += forward * ((s.speed + s.pushSpeed) * dt);
+
+    // ---- 6. 碰撞（T011）：必须在算箱子输入之前，推出墙外的位移才不会被差分成假加速度 ----
+    if (obstacles) resolveCollisions(p, *obstacles);
 
     updateBoxInput(p, dt);
+}
+
+// ===== T011 碰撞：推出、判轻重、给箱子冲击 =====
+// 流程（每个物理步一次，在位置更新之后、箱子输入之前）：
+//   ① 用车的 OBB 和所有障碍物做分离轴测试，取穿透最深的那个，沿法线推出（多推 kSkin），最多 4 次；
+//   ② 只在「刚碰上」的那一步判轻重：撞向墙的法向速度 v_n = −v·n
+//        v_n ≥ crashSpeed → 撞车：车速清零、锁定 crashLock 秒，Δv = −v（整个速度）
+//        否则           → 蹭墙：去掉法向分量、切向乘 scrapeKeep，Δv = v_后 − v_前
+//      Δv 作为半正弦冲击脉冲传给箱子（updateBoxInput）；接下来两步不做位置差分；
+//   ③ 一直贴着墙时：轨迹是光滑的，差分照常做。车头基本正对墙（夹角 < 45°）时车速清零，
+//      不然一直按 W 车速会在原地涨上去，一转开就窜出去。
+// 「刚碰上」用一个比推出量大的余量判断（kContactMargin），推出后仍算「贴着」，避免每隔一步就判一次新碰撞。
+void Vehicle::resolveCollisions(const VehicleParams& p, const std::vector<Aabb2>& obstacles) {
+    constexpr double kSkin = 1e-3;          // 推出时多推 1 mm，下一步不会因为舍入又算穿透
+    constexpr double kContactMargin = 0.02; // 离墙 2 cm 以内都算「贴着」
+    constexpr double kHeadOn = 0.7071;      // cos 45°
+    State& s = m_s;
+
+    auto deepest = [&](const Obb2& box, Contact& out) {
+        bool any = false;
+        for (const Aabb2& o : obstacles) {
+            Contact c;
+            if (obbVsAabb(box, o, c) && (!any || c.depth > out.depth)) {
+                out = c;
+                any = true;
+            }
+        }
+        return any;
+    };
+
+    // ① 推出
+    bool touched = false;
+    glm::dvec2 normal(0.0);
+    for (int iter = 0; iter < 4; ++iter) {
+        Contact c;
+        if (!deepest(bodyObb(s), c)) break;
+        if (!touched) normal = c.normal;
+        touched = true;
+        s.pos.x += c.normal.x * (c.depth + kSkin);
+        s.pos.z += c.normal.y * (c.depth + kSkin);
+    }
+    Contact rest;
+    s.residualPen = deepest(bodyObb(s), rest) ? rest.depth : 0.0;
+
+    // 推出之后是否仍「贴着」墙（下一步用来判断是不是刚碰上）
+    Obb2 near = bodyObb(s);
+    near.halfU += kContactMargin;
+    near.halfV += kContactMargin;
+    Contact dummy;
+    const bool nearWall = deepest(near, dummy);
+
+    if (touched) {
+        // 判轻重用「墙面」的法线，不用分离轴给出的推出方向：车角顶到墙时，重叠最小的轴可能是车自己的侧面轴，
+        // 它和车速垂直，算出来的法向速度是 0，蹭墙就漏判了。障碍物都是 AABB，墙面法线只有 ±x、±z 四种，
+        // 取和推出方向最接近的那个
+        normal = std::abs(normal.x) >= std::abs(normal.y) ? glm::dvec2(normal.x > 0 ? 1.0 : -1.0, 0.0)
+                                                          : glm::dvec2(0.0, normal.y > 0 ? 1.0 : -1.0);
+        const glm::dvec2 fwd(-std::sin(s.heading), -std::cos(s.heading));
+        const double vScalar = s.speed + s.pushSpeed;  // 沿车头方向的速度（推车后退时为负）
+        const glm::dvec2 vel = fwd * vScalar;
+        const double vn = -glm::dot(vel, normal);
+        if (!m_inContact && vn > 0.0) {
+            // ② 刚碰上：判轻重
+            glm::dvec2 dv;
+            double pulseT;
+            if (vn >= p.crashSpeed && !s.walking) {
+                dv = -vel;
+                s.speed = 0;
+                s.throttle = 0;
+                s.pushSpeed = 0;
+                s.crashTimer = p.crashLock;
+                ++s.crashCount;
+                s.contactEvent = 2;
+                pulseT = p.crashTime;
+                m_crashImpulse = glm::length(dv);
+            } else {
+                const glm::dvec2 after = (vel - glm::dot(vel, normal) * normal) * p.scrapeKeep;
+                dv = after - vel;
+                s.speed *= p.scrapeKeep;
+                s.pushSpeed *= p.scrapeKeep;
+                ++s.scrapeCount;
+                s.contactEvent = 1;
+                pulseT = p.scrapeTime;
+            }
+            m_pulseDv = glm::dvec3(dv.x, 0.0, dv.y);
+            m_pulseT = pulseT;
+            m_pulseAge = 0;
+            m_linSkip = 2;
+        } else if (vScalar != 0.0 && -glm::dot(fwd * (vScalar > 0 ? 1.0 : -1.0), normal) > kHeadOn) {
+            // ③ 一直顶着墙（夹角 < 45°）：车被墙挡住，速度清零
+            s.speed = 0;
+            s.pushSpeed = 0;
+        }
+    }
+    // 迟滞：真碰上了才算「贴着」，之后只要还在 2 cm 以内就一直算贴着。
+    // 不能只看 nearWall：那样车在碰上之前的一步就被算成贴着，真正碰上的那一步反而不判轻重
+    m_inContact = touched || (m_inContact && nearWall);
 }
 
 // 箱子的运动 = 车身的刚体运动在「箱子中心」这一点的表现。
@@ -266,8 +432,21 @@ void Vehicle::updateBoxInput(const VehicleParams& p, double dt) {
     if (m_history >= 2) angAccel = (angVel - m_prevAngVel) / dt;
 
     // 线加速度（世界坐标）：二阶中心差分 a ≈ (p₀ − 2p₁ + p₂)/dt²，再转到箱子坐标系
+    // T011：碰撞那一步轨迹有折角，接下来两步的差分会跨过它（出尖峰），这两步不做差分
     glm::dvec3 accelWorld(0.0);
-    if (m_history >= 2) accelWorld = (m_boxPos[0] - 2.0 * m_boxPos[1] + m_boxPos[2]) / (dt * dt);
+    if (m_history >= 2 && m_linSkip == 0) accelWorld = (m_boxPos[0] - 2.0 * m_boxPos[1] + m_boxPos[2]) / (dt * dt);
+    if (m_linSkip > 0) --m_linSkip;
+
+    // T011 冲击脉冲：速度变化 Δv 在时间 T 内按半个正弦波施加，a(t) = (π·Δv / 2T)·sin(πt/T)。
+    // 每步取这一步内的平均值 Δv·(cos(πt₀/T) − cos(πt₁/T)) / (2·dt)，所有步加起来正好是 Δv，不随步长变。
+    // 半正弦从 0 开始、到 0 结束，箱子的加速度是连续的；T 越短，峰值 π·|Δv| / 2T 越大
+    if (m_pulseAge < m_pulseT) {
+        constexpr double kPi = 3.14159265358979323846;
+        const double t0 = m_pulseAge, t1 = std::min(m_pulseAge + dt, m_pulseT);
+        const double k = 0.5 * (std::cos(kPi * t0 / m_pulseT) - std::cos(kPi * t1 / m_pulseT));
+        accelWorld += m_pulseDv * (k / dt);
+        m_pulseAge += dt;
+    }
     glm::dvec3 accelBox = glm::inverse(q) * accelWorld;
 
     // tilt：去掉航向，只留倾斜（箱子关心的是「相对竖直方向歪了多少」，不关心朝哪个方向骑）
@@ -293,8 +472,10 @@ void Vehicle::updateBoxInput(const VehicleParams& p, double dt) {
     m_box.angVel = glm::vec3(angVel);
     m_box.angAccel = glm::vec3(angAccel);
     m_box.tilt = glm::quat(tilt);
-    m_box.impulse = static_cast<float>(m_footImpulse);  // 只在触发撑地的那一步非零
+    // 只在触发撑地或撞车的那一步非零（只进 CSV，箱子不读它；撞车的冲击走上面的加速度脉冲）
+    m_box.impulse = static_cast<float>(std::max(m_footImpulse, m_crashImpulse));
     m_footImpulse = 0;
+    m_crashImpulse = 0;
 
     m_prevAngVel = angVel;
     m_prevOrient = q;

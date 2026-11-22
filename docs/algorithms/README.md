@@ -20,4 +20,5 @@
 - [ ] liquid-shading.md —— 液体表面着色（Fresnel、折射、Beer–Lambert）
 - [ ] pbr-ibl.md —— PBR 与 IBL
 - [ ] shadows.md —— 阴影映射
+- [x] [collision.md](collision.md) —— 车的碰撞：分离轴测试、推出、判轻重、冲击脉冲、推车挪位（T011）
 - [x] [city-procedural.md](city-procedural.md) —— 程序化城市（PCG32、点线面体布局）、实例化、视锥剔除、地面的深度冲突（T010）

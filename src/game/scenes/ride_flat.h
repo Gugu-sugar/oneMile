@@ -44,6 +44,11 @@ protected:
     virtual void drawGround() { drawGroundPlane(0.0f); }
     // 车以外的世界物体（默认没有）
     virtual void drawWorld() {}
+    // T011：这一步要检查碰撞的障碍物（默认没有，旧场景不做碰撞）
+    virtual const std::vector<ride::Aabb2>* obstacles() const { return nullptr; }
+    // T011：相机避墙。from 是车上的一点，eye 是想放相机的位置；返回实际放相机的位置（默认原样）
+    virtual glm::vec3 clipCamera(const glm::vec3& /*from*/, const glm::vec3& eye) const { return eye; }
+    const ride::Vehicle& vehicle() const { return m_vehicle; }
     void drawGroundPlane(float y);
     // 给着色器设好这一帧的 uViewProj、光照和雾（会先 use()）
     void applyFrameUniforms(gfx::Shader& sh) const;

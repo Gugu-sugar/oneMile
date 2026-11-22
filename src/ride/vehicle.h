@@ -5,6 +5,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include "box/box_input.h"
+#include "ride/collision.h"
 
 namespace ride {
 
@@ -55,6 +56,17 @@ struct VehicleParams {
     double footTau = 0.6;           // 单脚撑地时把车扶正的时间常数 s（越小撑得越猛、箱子冲击越大）
     double footBoxScale = 0.3;      // 撑地期间箱子感到的水平晃动打几折（1 = 物理真实；人为减轻，D033）
 
+    // ---- 碰撞（T011，D048；只在传了障碍物的场景里生效）----
+    double crashSpeed = 2.0;        // 撞向墙的法向速度 ≥ 这个值算撞车（停车、锁定），否则算蹭墙 m/s
+    double crashTime = 0.08;        // 撞车时箱子感到的减速持续多久 s（半正弦脉冲；越短冲击越猛）
+    double crashLock = 3.0;         // 撞车后多久不能起步 s
+    double scrapeKeep = 0.7;        // 蹭墙后车速保留的比例
+    double scrapeTime = 0.04;       // 蹭墙时箱子冲击的持续时间 s
+    // ---- 推车挪位（T011，D046）----
+    double pushBackKmh = 3.0;       // 推车后退的最快速度 km/h
+    double pushAccel = 2.0;         // 推车速度变化的快慢 m/s²
+    double pushTurnDeg = 60.0;      // 推车时原地转车头的最快角速度 °/s
+
     double topSpeed() const { return topSpeedKmh / 3.6; }
     double baseSpeed() const { return baseSpeedKmh / 3.6; }
     bool dynamicLean() const { return leanModel >= 0.5; }
@@ -71,7 +83,14 @@ const std::vector<VehicleParamSpec>& vehicleParamSpecs();
 
 struct VehicleControls {
     bool throttle = false, brake = false, hardBrake = false, left = false, right = false;
+    bool brakePressed = false;  // S 在这一步刚按下（T011：停稳后再按 S 进入推车模式）
 };
+
+// 车的碰撞外形（T011）：车身坐标系里的矩形，忽略倾角。取自 ride_flat 的占位造型：
+// z 从保温箱后沿 +0.35 到前轮前沿 −1.45，宽 0.7 m。只是造型尺寸，不进 tuning
+constexpr double kBodyBackZ = 0.35;
+constexpr double kBodyFrontZ = -1.45;
+constexpr double kBodyHalfWidth = 0.35;
 
 // 电瓶车：运动学自行车模型（不算轮胎力，直接由「曲率」决定怎么转）。
 // 曲率从哪来有两种模型（VehicleParams::leanModel，D029）：
@@ -98,10 +117,22 @@ public:
         double footTimer = 0;  // > 0：正在单脚撑地，还剩多少秒（T003b）
         double brakeF = 0;     // 撑地时自动刹车的力度 0..1
         int footCount = 0;     // 复位以来撑地的次数
+        // ---- T011 碰撞与推车 ----
+        double crashTimer = 0;  // > 0：撞车锁定中，还剩多少秒（油门、A/D 无效）
+        int crashCount = 0;     // 复位以来撞车的次数
+        int scrapeCount = 0;    // 复位以来蹭墙的次数
+        int contactEvent = 0;   // 这一步发生了什么：0 无，1 蹭墙，2 撞车
+        double residualPen = 0; // 推出之后还剩的最大穿透 m（应当 ≈ 0，自测用）
+        bool walking = false;   // 推车模式
+        double pushSpeed = 0;   // 推车速度 m/s（沿车头方向，负 = 后退）。骑行车速 speed 仍然非负
+        double pushTurn = 0;    // 推车转车头的力度 -1..1（渐变，避免角速度跳变）
     };
 
     void reset(const glm::dvec3& pos = glm::dvec3(0.0), double heading = 0.0);
-    void step(const VehicleControls& c, const VehicleParams& p, double dt);
+    // obstacles：这一步要检查碰撞的障碍物（T011）。nullptr = 不检查（旧场景），行为和 T011 之前逐位相同
+    void step(const VehicleControls& c, const VehicleParams& p, double dt, const std::vector<Aabb2>* obstacles = nullptr);
+    // 车在当前位置的碰撞外形（世界 XZ）
+    static Obb2 bodyObb(const State& s);
 
     const State& state() const { return m_s; }
     // 车身姿态（世界）：R_y(heading)·R_z(lean)
@@ -128,6 +159,15 @@ private:
     glm::dquat m_prevOrient{1, 0, 0, 0};
     int m_history = 0;  // 有效历史步数（复位后从 0 数起，不足时不做差分，避免尖峰）
     double m_footImpulse = 0;  // 本步触发撑地时的冲击强度（m/s），写进 BoxInput.impulse 后清零
+
+    // ---- T011 碰撞 ----
+    void resolveCollisions(const VehicleParams& p, const std::vector<Aabb2>& obstacles);
+    bool m_inContact = false;     // 上一步是否贴着障碍物（只在「刚碰上」的那一步判撞车 / 蹭墙）
+    int m_linSkip = 0;            // 接下来几步不做线加速度的差分（轨迹在碰撞那一步有折角，差分会出尖峰）
+    glm::dvec3 m_pulseDv{0.0};    // 冲击脉冲：总速度变化（世界坐标）
+    double m_pulseT = 0;          // 脉冲总时长 s
+    double m_pulseAge = 0;        // 脉冲已经进行了多久 s（≥ m_pulseT 表示没有脉冲）
+    double m_crashImpulse = 0;    // 本步撞车的 |Δv|，写进 BoxInput.impulse 给 CSV 看
 };
 
 }  // namespace ride

@@ -108,7 +108,8 @@ design.md 把餐品分成三类，和下面各节的对应关系：
 
 - **车辆**（T003 已实现，详见 [algorithms/vehicle-bicycle.md](algorithms/vehicle-bicycle.md)）：运动学自行车模型；油门 0.6 秒内渐变到满；轻刹、急刹是两档减速度，各有建立时间；曲率上限 κ_max = 1/(R_min + v²/a_lat)（低速时转弯半径为 R_min，高速时横向加速度有上限）；倾角目标 = lean_ratio·atan(v²κ/g)，实际倾角用临界阻尼二阶跟随（T003c），保证箱子的横向加速度连续。坐标约定：Y 向上，航向 0 朝 -Z，左转为正，原点在后轮着地点。BoxInput 由箱子中心位置的二阶差分得到。T003b 起默认改用**倾角动力学**（`ride.lean_model` = 1，D029–D031）：A/D 是压车力矩，倾角是倒立摆，曲率由倾角经自稳转向带出来（约 12 km/h 以下越倒越歪，以上自己回正），倒到 35° 单脚撑地；原来的倾角跟随保留为 `ride.lean_model` = 0。
 - **悬挂**：路面高度函数 `roadHeight(x, z)`（减速带、坑洼、马路牙子）驱动一个一维弹簧阻尼，产生竖直加速度，送进 BoxInput。
-- **碰撞**：只在 XZ 平面上做，车是 OBB，楼房是 AABB，汽车是 OBB。碰撞后车速归零，产生冲击事件，锁定 3 秒。
+- **碰撞（T011，D048）**：只在 XZ 平面上做：车是 OBB（不随倾角变化），楼房、杂物是 AABB，地图四周有边界墙；以后汽车是 OBB。在 `Vehicle::step` 里、算箱子输入之前检查和推出（分离轴测试，按穿透从深到浅最多迭代 4 次），所以推出不会被差分成假加速度。分轻重：撞向墙面的法向速度（用墙面的 ±x、±z 法线算）≥ `ride.crash_speed` 为撞车（车速归零、锁定 `ride.crash_lock` 秒），否则为蹭墙（沿墙滑、车速乘 `ride.scrape_keep`）。进入接触那一步和下一步不做位置差分，改由一个半正弦冲击脉冲把速度变化 Δv 传给箱子（撞车用 `ride.crash_time`，蹭墙用 `ride.scrape_time`）。「贴着墙」带 2 cm 迟滞，只在刚碰上时判一次；一直顶着墙（夹角 < 45°）时车速清零。相机被楼挡住时拉到楼前 0.3 m。
+- **推车挪位（T011，D046）**：车速低于 `ride.walk_speed_kmh` 时再按 S 进入（必须是刚按下），骑行车速刹到 0 后 S 后退、A/D 原地转车头，W 上车（推车速度和转头先缓到 0）；推车速度另存为 `pushSpeed`，不改「车速非负」的约定；撞车锁定期间不能进入。
 - **城市生成**：6×6 街区，带随机种子；道路、路口、红绿灯、事件点都由生成器按表格放置。
   - **数据组织（T010，D043）**：城市数据按几何维度分四类：点（路口、出生点）、线（道路中线 + 宽度 + 等级）、面（路口方块、路段、人行道、街区、地块的多边形）、体（楼房 = 底面多边形 + 高度）。碰撞、导航、绘制都读同一份数据（`ride/city_gen`，纯数据、可单元测试），绘制时再由它算出实例矩阵。多边形现在都是矩形，但存成顶点列表。
   - **布局（T010，D044）**：道路为横竖各 7 条线，编号 0、3、6 为大路；各线坐标按路宽累加。路宽指车行道宽（大路 14 m、小路 8 m；小路 T010 时为 6 m，D045 加宽），人行道（3 m）在街区里面沿路缘一圈，街区边长 62 m，总边长 446 m。街区先退出人行道，再随机切成 2–3 × 2–3 个地块，每块四边各缩进 1–3 m 后放一栋楼，约 10% 空着留给杂物。街区四角的地块临街两边再多缩进 4 m（`city.corner_clear`，D045），路口四周留出拐弯空间：从小路中线到转角楼房至少 4 + 3 + 1 + 4 = 12 m。整座城平移到让出生点（中间竖向大路的右侧车道、两个路口之间）落在原点。
@@ -144,7 +145,7 @@ src/
   core/   app.cpp  window  input  time(固定步长)  replay  cli  log  tuning(热重载)  rng(PCG32)
   gfx/    shader(热重载)  mesh  texture  framebuffer  camera  frustum  renderer  shadow  ibl  instancing
   box/    box_input.h  soup  fries  stain  box_scene
-  ride/   vehicle  city_gen  clutter(占道杂物)  traffic  road_events  incidents(突发意外)  nav
+  ride/   vehicle  collision  city_gen  clutter(占道杂物)  traffic  road_events  incidents(突发意外)  nav
   game/   order  scoring  comments  session(状态机：接单/骑行/送达/结算)  scenes/(ride_flat  playtest  city …)
   ui/     hud  settlement  debug_panels
   main.cpp
