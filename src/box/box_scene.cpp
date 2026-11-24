@@ -148,6 +148,7 @@ BoxScene::BoxScene() {
     tu.def("fries.warm_start", 1.0, 0.0, 1.0, "热启动：1 = 沿用上一步的冲量（堆叠稳），0 = 每步从零解");
     tu.def("fries.sleep_time", fp.sleepTime, 0.1, 5.0, "薯条持续静止这么久就休眠 s");
     tu.def("fries.wake_geff", fp.wakeGeff, 0.05, 5.0, "等效重力变化超过它就叫醒全部薯条 m/s²");
+    tu.def("fries.variation", fp.variation, 0.0, 0.9, "每根薯条恢复系数、摩擦的随机差异 ±比例（T012 修订 1；0 = 20 根完全一样，按 R 复位后生效）");
     tu.def("fries.tray_x", fl.trayCenterX, -0.15, 0.15, "纸盒中心的 x m（碗在 x = 0，按 R 复位后生效）");
     tu.def("fries.tray_width", fl.trayWidth, 0.04, 0.15, "纸盒内宽（左右）m（按 R 复位后生效）");
     tu.def("fries.tray_length", fl.trayLength, 0.09, 0.20, "纸盒内长（前后）m，要比薯条长（按 R 复位后生效）");
@@ -221,6 +222,7 @@ FriesParams BoxScene::readFriesParams() {
     p.warmStart = tu.f("fries.warm_start") >= 0.5;
     p.sleepTime = tu.f("fries.sleep_time");
     p.wakeGeff = tu.f("fries.wake_geff");
+    p.variation = tu.f("fries.variation");
     return p;
 }
 

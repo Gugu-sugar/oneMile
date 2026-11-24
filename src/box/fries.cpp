@@ -242,6 +242,15 @@ void Fries::reset(const FriesLayout& layout, const FriesParams& p) {
         b.rot = glm::angleAxis(yaw, glm::dvec3(0, 1, 0)) * glm::angleAxis(pitch, glm::dvec3(1, 0, 0)) *
                 glm::angleAxis(kPi / 2.0, glm::dvec3(1, 0, 0));
     }
+    // T012 修订 1：每根薯条的恢复系数、摩擦各乘 1 ± variation（另一个发生器，不改撒薯条的那串随机数）。
+    // variation = 0 时两个倍数正好是 1.0，结果和以前逐位相同
+    std::mt19937 vgen(static_cast<uint32_t>(p.seed) * 2654435761u + 1u);
+    for (FriesBody& b : m_bodies) {
+        const double u1 = static_cast<double>(vgen()) / 4294967296.0;
+        const double u2 = static_cast<double>(vgen()) / 4294967296.0;
+        b.eScale = 1.0 + p.variation * (2.0 * u1 - 1.0);
+        b.muScale = 1.0 + p.variation * (2.0 * u2 - 1.0);
+    }
 
     // ---- 静止重力下预先落定，开局画面是平静的 ----
     m_contacts.clear();
@@ -468,7 +477,7 @@ void Fries::solve(const FriesParams& p, double h) {
         c.target = -std::max(c.sep, 0.0) / h;
         // 反弹：用**施加本步外力之前**的接近速度判断。否则箱子猛顶时 g_eff·dt 超过阈值，
         // 贴在盒底的薯条会被误判为撞击（见 T007 卡「颠飞机制 · 补充分析」）
-        if (-c.vnPre > p.restThreshold && c.sep + c.vnPre * h <= 0.0) c.target = -p.restitution * c.vnPre;
+        if (-c.vnPre > p.restThreshold && c.sep + c.vnPre * h <= 0.0) c.target = -p.restitution * pairScale(c, &FriesBody::eScale) * c.vnPre;
 
         // 热启动：沿用上一步同一接触的冲量。切向基每步会变，所以缓存世界系的切向冲量再投影
         const auto it = std::lower_bound(m_cache.begin(), m_cache.end(), c.key,
@@ -497,7 +506,7 @@ void Fries::solve(const FriesParams& p, double h) {
                 applyAngular(c, c.jr - old);
             }
             // 摩擦：累积冲量夹在 ±μ·法向累积冲量之间（库仑摩擦）
-            const double maxF = p.friction * c.jn;
+            const double maxF = p.friction * pairScale(c, &FriesBody::muScale) * c.jn;
             const auto solveTangent = [&](const glm::dvec3& t, double mass, double& acc) {
                 const double old = acc;
                 acc = std::clamp(old - mass * glm::dot(relVel(c), t), -maxF, maxF);
@@ -667,6 +676,23 @@ int Fries::inTrayCount() const {
 
 double Fries::fraction() const {
     return m_bodies.empty() ? 1.0 : static_cast<double>(inTrayCount()) / static_cast<double>(m_bodies.size());
+}
+
+double Fries::topAboveTrayFloor() const {
+    const double floorTop = friesTrayPieces(m_layout)[0].max.y;
+    double top = 0;
+    for (const FriesBody& b : m_bodies) top = std::max(top, b.pos.y - floorTop);
+    return top;
+}
+
+double Fries::verticalSpeedSpread() const {
+    if (m_bodies.empty()) return 0.0;
+    double mean = 0;
+    for (const FriesBody& b : m_bodies) mean += b.vel.y;
+    mean /= static_cast<double>(m_bodies.size());
+    double var = 0;
+    for (const FriesBody& b : m_bodies) var += (b.vel.y - mean) * (b.vel.y - mean);
+    return std::sqrt(var / static_cast<double>(m_bodies.size()));
 }
 
 double Fries::kineticEnergy() const {

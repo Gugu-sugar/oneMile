@@ -6,6 +6,7 @@
 
 #include "box/box_input.h"
 #include "ride/collision.h"
+#include "ride/road_surface.h"
 
 namespace ride {
 
@@ -66,6 +67,11 @@ struct VehicleParams {
     double pushBackKmh = 3.0;       // 推车后退的最快速度 km/h
     double pushAccel = 2.0;         // 推车速度变化的快慢 m/s²
     double pushTurnDeg = 60.0;      // 推车时原地转车头的最快角速度 °/s
+    // ---- 悬挂和货架弹簧（T012，D039、D050；只在传了路面的场景里生效）----
+    double suspHz = 2.0;            // 悬挂的固有频率 Hz（前后两端一样）
+    double suspZeta = 0.6;          // 悬挂的阻尼比（修订 1：0.3 → 0.6，治「Q 弹」，D052）
+    double shelfHz = 12.0;          // 货架弹簧的固有频率 Hz（箱子相对车架上下）
+    double shelfZeta = 0.15;        // 货架弹簧的阻尼比（修订 1：0.05 → 0.15，落下后不再嗡嗡抖，D052）
 
     double topSpeed() const { return topSpeedKmh / 3.6; }
     double baseSpeed() const { return baseSpeedKmh / 3.6; }
@@ -91,6 +97,10 @@ struct VehicleControls {
 constexpr double kBodyBackZ = 0.35;
 constexpr double kBodyFrontZ = -1.45;
 constexpr double kBodyHalfWidth = 0.35;
+// 悬挂的几何（T012）：前轮在车身 z = −kWheelBase，后轮在 z = 0；轮子半径。取自占位造型，不进 tuning
+constexpr double kWheelBase = 1.2;
+constexpr double kWheelRadius = 0.25;
+constexpr int kSuspSubsteps = 4;  // 悬挂和货架每个物理步切几个子步（120 Hz × 4 = 480 Hz）
 
 // 电瓶车：运动学自行车模型（不算轮胎力，直接由「曲率」决定怎么转）。
 // 曲率从哪来有两种模型（VehicleParams::leanModel，D029）：
@@ -126,11 +136,28 @@ public:
         bool walking = false;   // 推车模式
         double pushSpeed = 0;   // 推车速度 m/s（沿车头方向，负 = 后退）。骑行车速 speed 仍然非负
         double pushTurn = 0;    // 推车转车头的力度 -1..1（渐变，避免角速度跳变）
+        // ---- T012 悬挂（pos.y = 后端的高度 yR）----
+        double pitch = 0;       // 俯仰 θ（弧度，车头抬起为正）
+        double suspYF = 0, suspVF = 0;  // 车身前端的高度 m、竖直速度 m/s（静平衡时等于前轮接触高度）
+        double suspYR = 0, suspVR = 0;  // 车身后端
+        double roadF = 0, roadR = 0;    // 前后轮的接触高度 w m（轮子半径包络之后）
+        bool airF = false, airR = false;  // 这一端的轮子离地了（悬挂只能推、推不动了）
+        double shelfU = 0, shelfV = 0;  // 货架弹簧：箱子相对车架的位移 m、速度 m/s（沿箱子 y，0 = 静平衡）
+        double shelfAcc = 0;            // 这一步货架给箱子额外的竖直加速度 m/s²
+        RoadFeature feature = RoadFeature::None;  // 前后轮压着什么（前轮优先，给 CSV 看）
     };
 
     void reset(const glm::dvec3& pos = glm::dvec3(0.0), double heading = 0.0);
     // obstacles：这一步要检查碰撞的障碍物（T011）。nullptr = 不检查（旧场景），行为和 T011 之前逐位相同
-    void step(const VehicleControls& c, const VehicleParams& p, double dt, const std::vector<Aabb2>* obstacles = nullptr);
+    // road：路面高度（T012）。nullptr = 平地、不做悬挂和货架弹簧（旧场景），行为和 T012 之前逐位相同
+    void step(const VehicleControls& c, const VehicleParams& p, double dt, const std::vector<Aabb2>* obstacles = nullptr,
+              const RoadSurface* road = nullptr);
+    // 只给测试场景用（T012 road_test）：设一个定速。之后每一步的纵向计算结束后，车速直接设成 v；
+    // 传负数取消。游戏场景不调用
+    void overrideSpeed(double v) { m_speedOverride = v; }
+    // 货架弹簧推进一个物理步（T012，公式见 vehicle.cpp stepShelf）：u、v 原地更新，返回这一步的平均加速度 ü。
+    // 写成静态函数是为了单元测试能单独测它的固有频率
+    static double integrateShelf(double& u, double& v, double ePrev, double e, double hz, double zeta, double dt);
     // 车在当前位置的碰撞外形（世界 XZ）
     static Obb2 bodyObb(const State& s);
 
@@ -168,6 +195,14 @@ private:
     double m_pulseT = 0;          // 脉冲总时长 s
     double m_pulseAge = 0;        // 脉冲已经进行了多久 s（≥ m_pulseT 表示没有脉冲）
     double m_crashImpulse = 0;    // 本步撞车的 |Δv|，写进 BoxInput.impulse 给 CSV 看
+
+    // ---- T012 悬挂和货架 ----
+    void stepSuspension(const VehicleParams& p, double dt, const RoadSurface& road, const glm::dvec3& pos0, double heading0);
+    void stepShelf(const VehicleParams& p, double dt, double e);
+    bool m_roadActive = false;   // 这一步有路面（决定 updateBoxInput 里做不做货架）
+    bool m_suspInit = false;     // 悬挂已经按第一步的路面放到静平衡
+    double m_shelfEPrev = 0;     // 上一步货架的激励 e（一步之内线性插值）
+    double m_speedOverride = -1; // 测试定速（< 0 = 不用）
 };
 
 }  // namespace ride

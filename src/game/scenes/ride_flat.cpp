@@ -64,6 +64,7 @@ RideFlatScene::RideFlatScene() {
     t.def("cam.look_ahead", 3.0, 0.0, 15.0, "相机注视点在车前方多远 m");
     t.def("cam.yaw_tau", 0.35, 0.01, 2.0, "相机航向追随车头的时间常数 s（越大转弯时越能看到车的侧面）");
     t.def("cam.fov", 60.0, 30.0, 100.0, "垂直视角（度）");
+    t.def("cam.height_tau", 0.3, 0.01, 2.0, "相机高度跟随车身起伏的时间常数 s（T012：越大过减速带时画面越稳）");
     t.def("light.azimuth", 230.0, 0.0, 360.0, "太阳方位角（度，从 +X 轴逆时针，俯视）");
     t.def("light.elevation", 35.0, 5.0, 90.0, "太阳高度角（度）");
     t.defColor("light.sun", {1.0, 0.95, 0.85}, "太阳光颜色（也是强度）");
@@ -100,6 +101,7 @@ void RideFlatScene::reset() {
     m_curr = m_vehicle.state();
     m_prev = m_curr;
     m_camYaw = m_camYawPrev = m_curr.heading;
+    m_camY = m_camYPrev = m_curr.pos.y;
 }
 
 void RideFlatScene::registerMetrics(core::Metrics& m) {
@@ -152,9 +154,11 @@ void RideFlatScene::fixedUpdate(const core::InputState& in, double dt) {
     c.left = in.isDown(Key::Left);
     c.right = in.isDown(Key::Right);
     c.brakePressed = in.wasPressed(Key::Brake);  // T011：停稳后再按 S 进入推车模式
+    beforeVehicleStep(c, dt);                     // T012：测试跑道在这里自动驾驶（默认不改）
 
     m_prev = m_curr;
-    m_vehicle.step(c, readParams(), dt, obstacles());  // T011：没有障碍物的场景传 nullptr，不做碰撞
+    // T011：没有障碍物的场景传 nullptr，不做碰撞；T012：没有路面的场景传 nullptr，不做悬挂
+    m_vehicle.step(c, readParams(), dt, obstacles(), road());
     m_curr = m_vehicle.state();
     m_box.step(m_vehicle.boxInput(), dt);  // 车 → 箱子：单向耦合，箱子不反过来影响车
 
@@ -162,6 +166,10 @@ void RideFlatScene::fixedUpdate(const core::InputState& in, double dt) {
     const double tau = core::Tuning::instance().f("cam.yaw_tau");
     m_camYawPrev = m_camYaw;
     m_camYaw += (m_curr.heading - m_camYaw) * (1.0 - std::exp(-dt / tau));
+    // T012：相机高度也低通追随车身起伏（平地上车身高度恒为 0，相机和以前完全一样）
+    const double tauY = core::Tuning::instance().f("cam.height_tau");
+    m_camYPrev = m_camY;
+    m_camY += (m_curr.pos.y - m_camY) * (1.0 - std::exp(-dt / tauY));
 }
 
 void RideFlatScene::writeMetrics(core::Metrics& m) const {
@@ -259,18 +267,21 @@ void RideFlatScene::drawRide(const ui::Rect& r, double alpha) {
     s.pos = glm::mix(m_prev.pos, m_curr.pos, alpha);
     s.heading = lerp(m_prev.heading, m_curr.heading, alpha);
     s.lean = lerp(m_prev.lean, m_curr.lean, alpha);
+    s.pitch = lerp(m_prev.pitch, m_curr.pitch, alpha);  // T012
     const double camYaw = lerp(m_camYawPrev, m_camYaw, alpha);
 
     // ---- 相机：在车后上方，看向车前方一点（不跟随倾斜） ----
+    // T012：相机的高度用低通后的车身高度（camPos），不跟着每一下颠簸抖；车本身照实际位置画
     const glm::vec3 carPos(s.pos);
+    const glm::vec3 camPos(carPos.x, static_cast<float>(lerp(m_camYPrev, m_camY, alpha)), carPos.z);
     const glm::vec3 camFwd(-std::sin(camYaw), 0.0, -std::cos(camYaw));
     m_camera.fovYDeg = static_cast<float>(t.f("cam.fov"));
-    m_camera.eye = carPos - camFwd * static_cast<float>(t.f("cam.distance")) +
+    m_camera.eye = camPos - camFwd * static_cast<float>(t.f("cam.distance")) +
                    glm::vec3(0, static_cast<float>(t.f("cam.height")), 0);
-    m_camera.target = carPos + camFwd * static_cast<float>(t.f("cam.look_ahead")) +
+    m_camera.target = camPos + camFwd * static_cast<float>(t.f("cam.look_ahead")) +
                       glm::vec3(0, static_cast<float>(t.f("cam.look_height")), 0);
     // T011：车和相机之间隔着楼时把相机拉近（默认不改）。起点取车上方 look_height 处
-    m_camera.eye = clipCamera(carPos + glm::vec3(0, static_cast<float>(t.f("cam.look_height")), 0), m_camera.eye);
+    m_camera.eye = clipCamera(camPos + glm::vec3(0, static_cast<float>(t.f("cam.look_height")), 0), m_camera.eye);
     // 宽高比按左格算：用整个窗口的宽高比会把画面横向压扁
     m_frame.rideViewProj = m_camera.proj(r.aspect()) * m_camera.view();
     m_frame.viewProj = m_frame.rideViewProj;

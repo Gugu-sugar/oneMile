@@ -4,6 +4,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <string>
 
@@ -83,6 +84,9 @@ CityScene::CityScene(std::uint64_t seed) : m_seed(seed) {
     t.defColor("city.lot_empty", {0.45, 0.62, 0.35}, "空地块（草地）颜色");
     t.def("city.debug_view", 0.0, 0.0, 1.0, "1 = 俯视调试视图（同 F2；只影响画面，不进回放）");
     t.def("city.debug_height", 520.0, 50.0, 1500.0, "俯视调试相机离地高度 m（相机在地图中心正上方）");
+    // T012 路面事件（D050）。摆放用同一种子的另一条随机数流，改这些数不会改楼房
+    t.def("city.road_events", 1.0, 0.0, 1.0, "1 = 有路面高低（减速带、坑洼、井盖、马路牙子）和悬挂；0 = 全部关掉，回到 T011 的平路（回归用）");
+    game::defRoadTuning();
     regenerate(readCityParams());
 }
 
@@ -107,6 +111,36 @@ ride::CityParams CityScene::readCityParams() const {
     p.cornerClear = t.f("city.corner_clear");
     for (size_t i = 0; i < p.palette.size(); ++i) p.palette[i] = toVec3(t.color("city.color_" + std::to_string(i + 1)));
     return p;
+}
+
+ride::RoadParams CityScene::readRoadParams() const {
+    ride::RoadParams p = game::readRoadTuning();
+    p.curbTop = kCurbTop;  // 和画出来的地面一致
+    p.grassTop = kGrassTop;
+    return p;
+}
+
+void CityScene::rebuildRoad(const ride::RoadParams& p) {
+    m_roadParams = p;
+    m_road = ride::buildCityRoad(m_layout, p, m_seed);
+    m_roadFx.clear();
+    m_roadMarkers.clear();
+    game::appendRoadFxInstances(m_road, m_roadFx);
+    game::appendRoadFxMarkers(m_road, m_roadMarkers);
+    // F015：马路牙子的斜坡画出来（颜色同它所属的那块地面）。和路面事件一起画，关掉 city.road_events 时也不画
+    const auto& t = core::Tuning::instance();
+    using K = ride::CityArea::Kind;
+    for (const auto& a : m_layout.areas) {
+        if (a.kind == K::Sidewalk) game::appendCurbRamps(ride::boundsOf(a.poly), p.curbTop, p.curbBevel, toVec3(t.color("city.sidewalk")), m_roadFx);
+        else if (a.kind == K::Lot) game::appendCurbRamps(ride::boundsOf(a.poly), p.curbTop, p.curbBevel, toVec3(t.color("city.ground")), m_roadFx);
+        else if (a.kind == K::LotEmpty) game::appendCurbRamps(ride::boundsOf(a.poly), p.grassTop, p.curbBevel, toVec3(t.color("city.lot_empty")), m_roadFx);
+    }
+    std::fprintf(stderr, "[INFO] city 路面：减速带 %zu 条，坑洼和井盖 %zu 个，台阶 %zu 块\n", m_road.bumps().size(),
+                 m_road.dips().size(), m_road.steps().size());
+}
+
+const ride::RoadSurface* CityScene::road() const {
+    return core::Tuning::instance().f("city.road_events") > 0.5 ? &m_road : nullptr;
 }
 
 void CityScene::regenerate(const ride::CityParams& p) {
@@ -152,6 +186,7 @@ void CityScene::regenerate(const ride::CityParams& p) {
     }
     // T011：碰撞体和画面读同一份「体」数据（D043）
     m_colliders = ride::cityColliders(m_layout);
+    rebuildRoad(readRoadParams());  // T012：路面的台阶来自城市的「面」，城市变了路面也要重建
 }
 
 void CityScene::registerMetrics(core::Metrics& m) {
@@ -166,12 +201,15 @@ void CityScene::registerMetrics(core::Metrics& m) {
     m_cityCols.walking = m.column("ride.walking");        // 推车模式
     m_cityCols.pushSpeed = m.column("ride.push_speed");   // 推车速度 m/s（负 = 后退）
     m_cityCols.pen = m.column("city.max_pen_cm");         // 推出后剩余的穿透 cm（应为 0）
+    m_roadCols.registerCols(m);                           // T012 悬挂和路面
 }
 
 void CityScene::fixedUpdate(const core::InputState& input, double dt) {
     // 调参面板改了城市参数 → 重新生成（同一种子，所以只有改动的那部分不同）
     const ride::CityParams p = readCityParams();
     if (!(p == m_params)) regenerate(p);
+    const ride::RoadParams rp = readRoadParams();
+    if (!(rp == m_roadParams)) rebuildRoad(rp);
     RideFlatScene::fixedUpdate(input, dt);
 }
 
@@ -187,6 +225,7 @@ void CityScene::writeMetrics(core::Metrics& m) const {
     m.set(m_cityCols.walking, s.walking ? 1.0 : 0.0);
     m.set(m_cityCols.pushSpeed, s.pushSpeed);
     m.set(m_cityCols.pen, s.residualPen * 100.0);
+    m_roadCols.write(m, s, boxScene());
 }
 
 glm::vec3 CityScene::clipCamera(const glm::vec3& from, const glm::vec3& eye) const {
@@ -231,6 +270,7 @@ void CityScene::render(const core::RenderContext& ctx, double alpha) {
         m_groundMesh.create(v, i);
         m_buildingMesh.create(v, i);
         m_culledMesh.create(v, i);
+        m_roadFxMesh.create(v, i);
     }
     if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) m_debugToggle = !m_debugToggle;
     RideFlatScene::render(ctx, alpha);
@@ -283,6 +323,13 @@ void CityScene::drawWorld() {
     ++m_statFrames;
     m_statSubmitted += static_cast<long long>(m_buildings.visible.size());
 
+    // T012 路面事件：总共几百个实例，不做剔除，一次 draw call。关掉 city.road_events 时不画
+    const bool events = road() != nullptr;
+    if (events) {
+        m_roadFxMesh.setInstances(m_roadFx);
+        m_roadFxMesh.draw();
+    }
+
     // 调试视图：被剔除的楼房画成半透明红色（只混合、不写深度，不挡住后面的东西）
     if (dbg && !m_buildings.culled.empty()) {
         m_culledMesh.setInstances(m_buildings.culled);
@@ -305,6 +352,11 @@ void CityScene::drawWorld() {
         marker.color = glm::vec3(1.0f, 0.1f, 0.9f);
         m_culledMesh.setInstances({marker});
         m_culledMesh.draw();
+        // T012：路面事件的标记柱（黄 = 减速带，黑 = 坑洼，青 = 井盖）
+        if (events) {
+            m_roadFxMesh.setInstances(m_roadMarkers);
+            m_roadFxMesh.draw();
+        }
     }
 }
 

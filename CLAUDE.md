@@ -76,6 +76,7 @@ $E --record out/my.txt                                     # 人手动操作并�
 $E --frames 30 --gl-selftest                               # 确认 GL debug 回调生效
 $E --playtest                                               # 试玩模式（T009）：试玩场景 + 自动录制 + 隐藏调试界面
 $E --scene city --seed 2                                   # 城市（T010）：种子决定布局，回放时以文件头的 seed 为准；F2 俯视看剔除
+$E --scene road_test --replay tests/replays/road_test_sweep.txt --fast --hidden --log out/sweep.csv  # 测试跑道（T012）：10–40 km/h 过减速带、坑洼、马路牙子
 # 打包试玩包（产物在 out/playtest_pack/，单独的构建目录，不影响日常开发）
 "$CM" -S . -B build/playtest -G "Visual Studio 18 2026" -A x64 -DDELIVERY_PACK=ON
 "$CM" --build build/playtest --config Release --target playtest_pack

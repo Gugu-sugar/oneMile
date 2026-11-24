@@ -48,7 +48,13 @@ protected:
     virtual const std::vector<ride::Aabb2>* obstacles() const { return nullptr; }
     // T011：相机避墙。from 是车上的一点，eye 是想放相机的位置；返回实际放相机的位置（默认原样）
     virtual glm::vec3 clipCamera(const glm::vec3& /*from*/, const glm::vec3& eye) const { return eye; }
+    // T012：路面高度（默认没有：平地，不做悬挂和货架弹簧，旧场景逐位不变）
+    virtual const ride::RoadSurface* road() const { return nullptr; }
+    // T012：车辆步之前改操作（默认不改）。测试跑道用它自动驾驶
+    virtual void beforeVehicleStep(ride::VehicleControls& /*c*/, double /*dt*/) {}
     const ride::Vehicle& vehicle() const { return m_vehicle; }
+    ride::Vehicle& vehicleMut() { return m_vehicle; }
+    void resetBox() { m_box.reset(); }  // T012：测试跑道每段开始前把箱子复位
     void drawGroundPlane(float y);
     // 给着色器设好这一帧的 uViewProj、光照和雾（会先 use()）
     void applyFrameUniforms(gfx::Shader& sh) const;
@@ -66,6 +72,7 @@ private:
     box::BoxScene m_box;  // 保温箱内部（右下格）
     ride::Vehicle::State m_prev, m_curr;  // 渲染插值用
     double m_camYawPrev = 0, m_camYaw = 0;  // 相机航向（低通追随车头），也做插值
+    double m_camYPrev = 0, m_camY = 0;      // T012：相机跟随的车身高度（低通，车颠的时候画面不抖）
     int m_restarts = 0;
 
     // CSV 列号

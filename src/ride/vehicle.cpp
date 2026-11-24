@@ -67,6 +67,11 @@ const std::vector<VehicleParamSpec>& vehicleParamSpecs() {
         {"ride.push_back_kmh", &P::pushBackKmh, 0.5, 8.0, "推车：后退的最快速度 km/h（停稳后再按 S 进入推车，W 上车）"},
         {"ride.push_accel", &P::pushAccel, 0.2, 10.0, "推车：速度变化的快慢 m/s²"},
         {"ride.push_turn_deg", &P::pushTurnDeg, 5.0, 180.0, "推车：A/D 原地转车头的最快角速度 °/s"},
+        // T012 悬挂和货架弹簧（只在有路面的场景生效：city、road_test）
+        {"ride.susp_hz", &P::suspHz, 0.5, 6.0, "悬挂固有频率 Hz：越大越硬，路面的颠簸越直接传上来"},
+        {"ride.susp_zeta", &P::suspZeta, 0.0, 1.5, "悬挂阻尼比：越大颠完越快稳住，但硬冲击传得越多"},
+        {"ride.shelf_hz", &P::shelfHz, 3.0, 30.0, "货架弹簧固有频率 Hz（D039，隐形）：箱子相对车架上下弹。8–15 Hz 时过减速带薯条会被颠起"},
+        {"ride.shelf_zeta", &P::shelfZeta, 0.0, 1.0, "货架弹簧阻尼比：越小弹得越久、薯条越容易飞"},
     };
     return specs;
 }
@@ -88,7 +93,11 @@ double Vehicle::motorAccel(double speed, const VehicleParams& p) {
 }
 
 glm::dquat Vehicle::orientationOf(const State& s) {
-    return glm::angleAxis(s.heading, glm::dvec3(0, 1, 0)) * glm::angleAxis(s.lean, glm::dvec3(0, 0, 1));
+    // T012：有俯仰时姿态 = R_y(航向)·R_x(俯仰)·R_z(倾角)。俯仰为 0（旧场景）时不乘这一项，结果逐位不变
+    if (s.pitch == 0.0)
+        return glm::angleAxis(s.heading, glm::dvec3(0, 1, 0)) * glm::angleAxis(s.lean, glm::dvec3(0, 0, 1));
+    return glm::angleAxis(s.heading, glm::dvec3(0, 1, 0)) * glm::angleAxis(s.pitch, glm::dvec3(1, 0, 0)) *
+           glm::angleAxis(s.lean, glm::dvec3(0, 0, 1));
 }
 
 void Vehicle::reset(const glm::dvec3& pos, double heading) {
@@ -105,6 +114,10 @@ void Vehicle::reset(const glm::dvec3& pos, double heading) {
     m_pulseDv = glm::dvec3(0.0);
     m_pulseT = m_pulseAge = 0;
     m_crashImpulse = 0;
+    m_roadActive = false;
+    m_suspInit = false;
+    m_shelfEPrev = 0;
+    m_speedOverride = -1;
 }
 
 Obb2 Vehicle::bodyObb(const State& s) {
@@ -226,9 +239,12 @@ void Vehicle::stepSteerDynamic(const VehicleControls& c, const VehicleParams& p,
     }
 }
 
-void Vehicle::step(const VehicleControls& in, const VehicleParams& p, double dt, const std::vector<Aabb2>* obstacles) {
+void Vehicle::step(const VehicleControls& in, const VehicleParams& p, double dt, const std::vector<Aabb2>* obstacles,
+                   const RoadSurface* road) {
     State& s = m_s;
     s.contactEvent = 0;
+    const glm::dvec3 pos0 = s.pos;     // T012：悬挂按这一步内插值的位置采路面
+    const double heading0 = s.heading;
 
     // ---- 0. T011：撞车锁定和推车模式决定这一步哪些操作有效 ----
     // 不撞车、不推车时 c 和 in 完全相同，后面的计算和 T011 之前逐位一致
@@ -288,6 +304,11 @@ void Vehicle::step(const VehicleControls& in, const VehicleParams& p, double dt,
     }
     s.speed = newSpeed;
     s.longAccel = a;
+    // T012 测试定速（只有 road_test 用）：直接把车速设成定值，纵向加速度按实际的速度变化算
+    if (m_speedOverride >= 0) {
+        s.longAccel = (m_speedOverride - v) / dt;
+        s.speed = m_speedOverride;
+    }
 
     // ---- 3、4. 转向和倾角：两种模型二选一（D029）----
     if (p.dynamicLean()) stepSteerDynamic(c, p, dt);
@@ -311,7 +332,101 @@ void Vehicle::step(const VehicleControls& in, const VehicleParams& p, double dt,
     // ---- 6. 碰撞（T011）：必须在算箱子输入之前，推出墙外的位移才不会被差分成假加速度 ----
     if (obstacles) resolveCollisions(p, *obstacles);
 
+    // ---- 7. 悬挂（T012）：水平位置定下来以后，再算车身的起伏和俯仰 ----
+    m_roadActive = road != nullptr;
+    if (road) stepSuspension(p, dt, *road, pos0, heading0);
+
     updateBoxInput(p, dt);
+}
+
+// ===== T012 悬挂：动力学指数为 1 的半车 = 前后两个独立的四分之一车 =====
+// 半车有两个自由度：起伏和俯仰。车身质量 m、绕质心的转动惯量 I、质心到前后轴 a、b。
+// 当 I = m·a·b（「动力学指数」I/(m·a·b) = 1）时，前轴上的力只让前端动、不让后端动，反之亦然，
+// 方程正好拆成前后两个互不相干的单自由度弹簧阻尼。摩托车、电瓶车的动力学指数本来就接近 1。
+//
+// 每一端：车身这一端的高度 y（静平衡时等于路面接触高度 w），
+//   ÿ = max(−g, ω²(w − y) + 2ζω(ẇ − ẏ))
+// ω²(w − y) 是弹簧，2ζω(ẇ − ẏ) 是阻尼，都是「偏离静平衡」的那部分（静平衡时弹簧正好托住重量）。
+// max(−g, …)：轮子当作没有质量，悬挂只能推、不能拉，这一端的加速度最多是自由落体。
+// 路面掉下去比车身快（下台阶、过坑），这一端就悬空下落，轮子离地（air）。
+// 悬挂伸长的上限自然就是静压缩量 g/ω²（2 Hz 时约 6 cm），不用另设。
+//
+// 积分：每个物理步切 kSuspSubsteps 个子步，半隐式欧拉（先更新速度、再用新速度更新位置）。
+// 轮子的接触高度按子步插值后的水平位置采样；ẇ 用相邻子步的差分。
+void Vehicle::stepSuspension(const VehicleParams& p, double dt, const RoadSurface& road, const glm::dvec3& pos0,
+                             double heading0) {
+    constexpr double kTwoPi = 6.283185307179586;
+    State& s = m_s;
+    const double w = kTwoPi * p.suspHz, z = p.suspZeta;
+    const double h = dt / kSuspSubsteps;
+
+    auto contactAt = [&](double alpha, double& wF, double& wR) {
+        const glm::dvec2 pr(pos0.x + (s.pos.x - pos0.x) * alpha, pos0.z + (s.pos.z - pos0.z) * alpha);
+        const double hd = heading0 + (s.heading - heading0) * alpha;
+        const glm::dvec2 fwd(-std::sin(hd), -std::cos(hd));
+        wR = road.contactHeight(pr, fwd, kWheelRadius);
+        wF = road.contactHeight(pr + fwd * kWheelBase, fwd, kWheelRadius);
+    };
+    if (!m_suspInit) {  // 第一次有路面：直接放到静平衡，不让车从天上掉下来
+        double wF, wR;
+        contactAt(0.0, wF, wR);
+        s.suspYF = s.roadF = wF;
+        s.suspYR = s.roadR = wR;
+        s.suspVF = s.suspVR = 0;
+        m_suspInit = true;
+    }
+    auto corner = [&](double& y, double& v, double wNew, double wOld, bool& air) {
+        const double wDot = (wNew - wOld) / h;
+        double a = w * w * (wNew - y) + 2.0 * z * w * (wDot - v);
+        air = a < -kG;
+        a = std::max(a, -kG);
+        v += a * h;
+        y += v * h;
+    };
+    for (int k = 1; k <= kSuspSubsteps; ++k) {
+        double wF, wR;
+        contactAt(static_cast<double>(k) / kSuspSubsteps, wF, wR);
+        corner(s.suspYF, s.suspVF, wF, s.roadF, s.airF);
+        corner(s.suspYR, s.suspVR, wR, s.roadR, s.airR);
+        s.roadF = wF;
+        s.roadR = wR;
+    }
+    // 车身起伏取后端（原点在后轮着地点）；俯仰让前端正好落在 yF：sin θ = (yF − yR) / 轴距
+    s.pos.y = s.suspYR;
+    s.pitch = std::asin(std::clamp((s.suspYF - s.suspYR) / kWheelBase, -1.0, 1.0));
+
+    const glm::dvec2 fwd(-std::sin(s.heading), -std::cos(s.heading));
+    const glm::dvec2 rear(s.pos.x, s.pos.z);
+    s.feature = road.featureAt(rear + fwd * kWheelBase, kWheelRadius);
+    if (s.feature == RoadFeature::None) s.feature = road.featureAt(rear, kWheelRadius);
+}
+
+// ===== T012 货架弹簧（D039）：被车架激励的振子 =====
+// 箱子（约 5 kg）挂在有弹性的货架上，沿箱子 y 方向相对车架有一个位移 u。车架在箱子那一点的等效重力竖直分量
+// 是 g_y（= tilt⁻¹·g − a_车架 的 y 分量，静止时 −g）。对箱子列牛顿第二定律，再减去静平衡：
+//   ü + 2ζ_s·ω_s·u̇ + ω_s²·u = e，  e = g_y + g（静止、匀速直行时 e = 0）
+// 箱子感到的竖直加速度 = 车架的 + ü。
+// 直觉：车架猛地往下拉（e > 0）时，箱子因为惯性跟不上，弹簧先被拉开、再把箱子拽下去，
+// 箱子向下的加速度可以超过 g，薯条就离开了盒底（T007「颠勺」：锅被拉下去比自由落体还快）。
+// 积分：kSuspSubsteps 个子步，e 在一步之内从上一步的值线性插到这一步的值；
+// 输出这一步的平均加速度 Δu̇ / dt（和 T011 冲击脉冲取平均的做法相同，所有步加起来不丢冲量）。
+double Vehicle::integrateShelf(double& u, double& v, double ePrev, double e, double hz, double zeta, double dt) {
+    constexpr double kTwoPi = 6.283185307179586;
+    const double w = kTwoPi * hz;
+    const double h = dt / kSuspSubsteps;
+    const double v0 = v;
+    for (int k = 1; k <= kSuspSubsteps; ++k) {
+        const double ek = ePrev + (e - ePrev) * (static_cast<double>(k) - 0.5) / kSuspSubsteps;
+        const double acc = ek - 2.0 * zeta * w * v - w * w * u;
+        v += acc * h;
+        u += v * h;
+    }
+    return (v - v0) / dt;
+}
+
+void Vehicle::stepShelf(const VehicleParams& p, double dt, double e) {
+    m_s.shelfAcc = integrateShelf(m_s.shelfU, m_s.shelfV, m_shelfEPrev, e, p.shelfHz, p.shelfZeta, dt);
+    m_shelfEPrev = e;
 }
 
 // ===== T011 碰撞：推出、判轻重、给箱子冲击 =====
@@ -466,6 +581,13 @@ void Vehicle::updateBoxInput(const VehicleParams& p, double dt) {
         const glm::dvec3 gEff = gTilt - accelBox;
         accelBox.x = gTilt.x - w * gEff.x;
         accelBox.z = gTilt.z - w * gEff.z;
+    }
+
+    // T012 货架弹簧：只在有路面的场景里做（旧场景逐位不变）。激励 e = 车架等效重力的竖直分量 + g
+    if (m_roadActive) {
+        const double gy = (glm::inverse(tilt) * glm::dvec3(0.0, -kG, 0.0)).y - accelBox.y;
+        stepShelf(p, dt, gy + kG);
+        accelBox.y += m_s.shelfAcc;
     }
 
     m_box.linAccel = glm::vec3(accelBox);

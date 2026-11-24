@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "game/road_fx.h"
 #include "game/scenes/ride_flat.h"
 #include "gfx/instancing.h"
 #include "ride/city_gen.h"
@@ -36,9 +37,13 @@ protected:
     const std::vector<ride::Aabb2>* obstacles() const override { return &m_colliders; }
     glm::vec3 clipCamera(const glm::vec3& from, const glm::vec3& eye) const override;
     void drawPhoneContents() override;
+    // T012 路面：city.road_events = 0 时返回 nullptr（回归用：和 T012 之前逐位相同）
+    const ride::RoadSurface* road() const override;
 
 private:
     ride::CityParams readCityParams() const;
+    ride::RoadParams readRoadParams() const;
+    void rebuildRoad(const ride::RoadParams& p);
     void regenerate(const ride::CityParams& p);
     bool debugView() const;
 
@@ -58,12 +63,16 @@ private:
     ride::CityLayout m_layout;
     Batch m_ground, m_buildings;
     std::vector<ride::Aabb2> m_colliders;  // T011：楼房底面 + 地图边界墙（由城市数据生成）
+    ride::RoadParams m_roadParams;
+    ride::RoadSurface m_road;                  // T012：台阶 + 减速带 + 坑洼 + 井盖
+    std::vector<gfx::InstanceData> m_roadFx;   // T012：路面事件的实例（不剔除，总共几百个）
+    std::vector<gfx::InstanceData> m_roadMarkers;  // T012：俯视调试视图里的标记柱
     bool m_debugToggle = false;  // F2
 
     // GL 资源
     bool m_cityGlTried = false;
     gfx::Shader m_instShader;
-    gfx::InstancedMesh m_groundMesh, m_buildingMesh, m_culledMesh;
+    gfx::InstancedMesh m_groundMesh, m_buildingMesh, m_culledMesh, m_roadFxMesh;
 
     // 剔除统计（渲染侧，不进逐步 CSV；面板实时显示，退出时打一行日志）
     long long m_statFrames = 0, m_statSubmitted = 0;
@@ -73,6 +82,7 @@ private:
         int seed = -1, buildings = -1;
         int crash = -1, scrape = -1, crashCount = -1, lock = -1, walking = -1, pushSpeed = -1, pen = -1;  // T011
     } m_cityCols;
+    RoadMetrics m_roadCols;  // T012
 };
 
 }  // namespace game

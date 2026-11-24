@@ -107,7 +107,7 @@ design.md 把餐品分成三类，和下面各节的对应关系：
 ## 5. 骑行与城市【暂】
 
 - **车辆**（T003 已实现，详见 [algorithms/vehicle-bicycle.md](algorithms/vehicle-bicycle.md)）：运动学自行车模型；油门 0.6 秒内渐变到满；轻刹、急刹是两档减速度，各有建立时间；曲率上限 κ_max = 1/(R_min + v²/a_lat)（低速时转弯半径为 R_min，高速时横向加速度有上限）；倾角目标 = lean_ratio·atan(v²κ/g)，实际倾角用临界阻尼二阶跟随（T003c），保证箱子的横向加速度连续。坐标约定：Y 向上，航向 0 朝 -Z，左转为正，原点在后轮着地点。BoxInput 由箱子中心位置的二阶差分得到。T003b 起默认改用**倾角动力学**（`ride.lean_model` = 1，D029–D031）：A/D 是压车力矩，倾角是倒立摆，曲率由倾角经自稳转向带出来（约 12 km/h 以下越倒越歪，以上自己回正），倒到 35° 单脚撑地；原来的倾角跟随保留为 `ride.lean_model` = 0。
-- **悬挂**：路面高度函数 `roadHeight(x, z)`（减速带、坑洼、马路牙子）驱动一个一维弹簧阻尼，产生竖直加速度，送进 BoxInput。
+- **悬挂（T012，D050，详见 [algorithms/suspension.md](algorithms/suspension.md)）**：路面高度 `h(x, z)` = 台阶（人行道、街区地面、地块 0.15 m，空地 0.22 m）+ 减速带（余弦剖面）+ 坑洼和井盖（平底直边；修订 1 前坑洼是碗形，没有冲击，D052）（`ride/road_surface`）。台阶外圈有一段长 `city.curb_bevel`（1 m，人拍板，D053）的斜坡，离台阶 d 远处高 top·(1 − d/bevel)（D052），画成每块台阶四边各一块倾斜薄板（`game/road_fx`）。车轮按半径 0.25 m 做包络：接触高度 = 前后 ±r 内路面高度减去轮子弧线的最大值，分段常数部分（台阶顶面、坑、井盖）用解析解，连续变化的部分（减速带、斜坡）采样后用黄金分割细化。悬挂是动力学指数为 1 的半车，等价于前后两个独立的四分之一车：ÿ = max(−g, ω²(w − y) + 2ζω(ẇ − ẏ))，轮子无质量、只能推，路面掉得比车身快时这一端自由落体。车身起伏取后端，俯仰 = asin((y_f − y_r)/轴距)。箱子挂在竖直的货架弹簧上（D039），被车架等效重力的竖直变化 e = g_y + g 激励：ü + 2ζ_sω_s u̇ + ω_s² u = e，箱子感到的竖直加速度加上 ü。悬挂和货架每个物理步切 4 个子步（480 Hz）。只有传了路面数据的场景（city、road_test）启用，旧场景逐位不变。路面不影响车速和方向，碰撞仍只在 XZ 平面。相机高度低通追随车身起伏（`cam.height_tau`）。
 - **碰撞（T011，D048）**：只在 XZ 平面上做：车是 OBB（不随倾角变化），楼房、杂物是 AABB，地图四周有边界墙；以后汽车是 OBB。在 `Vehicle::step` 里、算箱子输入之前检查和推出（分离轴测试，按穿透从深到浅最多迭代 4 次），所以推出不会被差分成假加速度。分轻重：撞向墙面的法向速度（用墙面的 ±x、±z 法线算）≥ `ride.crash_speed` 为撞车（车速归零、锁定 `ride.crash_lock` 秒），否则为蹭墙（沿墙滑、车速乘 `ride.scrape_keep`）。进入接触那一步和下一步不做位置差分，改由一个半正弦冲击脉冲把速度变化 Δv 传给箱子（撞车用 `ride.crash_time`，蹭墙用 `ride.scrape_time`）。「贴着墙」带 2 cm 迟滞，只在刚碰上时判一次；一直顶着墙（夹角 < 45°）时车速清零。相机被楼挡住时拉到楼前 0.3 m。
 - **推车挪位（T011，D046）**：车速低于 `ride.walk_speed_kmh` 时再按 S 进入（必须是刚按下），骑行车速刹到 0 后 S 后退、A/D 原地转车头，W 上车（推车速度和转头先缓到 0）；推车速度另存为 `pushSpeed`，不改「车速非负」的约定；撞车锁定期间不能进入。
 - **城市生成**：6×6 街区，带随机种子；道路、路口、红绿灯、事件点都由生成器按表格放置。
@@ -115,6 +115,7 @@ design.md 把餐品分成三类，和下面各节的对应关系：
   - **布局（T010，D044）**：道路为横竖各 7 条线，编号 0、3、6 为大路；各线坐标按路宽累加。路宽指车行道宽（大路 14 m、小路 8 m；小路 T010 时为 6 m，D045 加宽），人行道（3 m）在街区里面沿路缘一圈，街区边长 62 m，总边长 446 m。街区先退出人行道，再随机切成 2–3 × 2–3 个地块，每块四边各缩进 1–3 m 后放一栋楼，约 10% 空着留给杂物。街区四角的地块临街两边再多缩进 4 m（`city.corner_clear`，D045），路口四周留出拐弯空间：从小路中线到转角楼房至少 4 + 3 + 1 + 4 = 12 m。整座城平移到让出生点（中间竖向大路的右侧车道、两个路口之间）落在原点。
   - **地面不重叠（T010，D044）**：路口方块、路段、人行道、地块在水平方向上互不重叠、正好铺满地图（单元测试检查），不同高度的顶面只相邻不上下叠，避免远处深度冲突。路面顶在 y = 0，人行道和地块高 0.15 m，空地块（草地）0.22 m。兜底的大平面在 y = −0.05 m，用 `glPolygonOffset` 往后推。
   - **大路和小路**：道路分两级。大路 = 双向两车道 + 人行道，路面平整、红绿灯和车流多；小路 = 单车道宽、杂物密、坑洼多、无灯。路线上大小路都可选，导航给出最短路线，绕不绕由玩家决定。
+  - **路面事件（T012）**：用同一种子的另一条 PCG32 流（stream 55）摆放，城市布局不受影响。减速带放在离路口 12–20 m 处，坑洼主要在小路，井盖在大路，彼此和离路口至少隔 3 m。参数 `city.bump_*`、`city.pothole_*`、`city.manhole_*`，`city.road_events` = 0 时全部关掉（回归用）。
   - **占道杂物**：路边摊、乱停的单车、施工围挡。生成器按道路等级给出密度，在路缘带上随机摆放（同一种子结果相同）；碰撞体是 AABB/OBB，和楼房走同一套碰撞；渲染走实例化。
 - **交通**：车道是网格上的有向线段；汽车沿车道匀速行驶，在停止线前检查红灯和前车距离；路口只走直行和固定转向，不做寻路。
 - **突发意外**（必做 3 种：逆行电动车、行人横穿、汽车抢道）：
@@ -145,8 +146,8 @@ src/
   core/   app.cpp  window  input  time(固定步长)  replay  cli  log  tuning(热重载)  rng(PCG32)
   gfx/    shader(热重载)  mesh  texture  framebuffer  camera  frustum  renderer  shadow  ibl  instancing
   box/    box_input.h  soup  fries  stain  box_scene
-  ride/   vehicle  collision  city_gen  clutter(占道杂物)  traffic  road_events  incidents(突发意外)  nav
-  game/   order  scoring  comments  session(状态机：接单/骑行/送达/结算)  scenes/(ride_flat  playtest  city …)
+  ride/   vehicle  collision  city_gen  road_surface(路面高度、轮子包络、路面事件摆放)  clutter(占道杂物)  traffic  incidents(突发意外)  nav
+  game/   order  scoring  comments  session(状态机：接单/骑行/送达/结算)  road_fx(路面事件的画法和 CSV 列)  scenes/(ride_flat  playtest  city  road_test …)
   ui/     hud  settlement  debug_panels
   main.cpp
 shaders/   *.vert *.frag *.comp（按模块分子目录）

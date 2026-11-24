@@ -5,6 +5,7 @@
 #include "game/scenes/city.h"
 #include "game/scenes/playtest.h"
 #include "game/scenes/ride_flat.h"
+#include "game/scenes/road_test.h"
 #include "game/scenes/sandbox.h"
 
 namespace core {
@@ -16,6 +17,7 @@ void registerAllScenes() {
     registerScene("box_test", [](const SceneConfig&) { return std::make_unique<game::BoxTestScene>(); });
     registerScene("playtest", [](const SceneConfig&) { return std::make_unique<game::PlaytestScene>(); });
     registerScene("city", [](const SceneConfig& c) { return std::make_unique<game::CityScene>(c.seed); });
+    registerScene("road_test", [](const SceneConfig&) { return std::make_unique<game::RoadTestScene>(); });  // T012
 }
 
 }  // namespace core

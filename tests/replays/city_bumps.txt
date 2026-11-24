@@ -1,0 +1,5 @@
+# T012：种子 4，从出生点沿中间大路往北一路全油门，40 km/h 先压过一个井盖（z ≈ −53），再压过一条减速带（z ≈ −88）。
+# 看 ride.feature、ride.pitch_deg、ride.heave_cm、ride.shelf_mm、box.ay；截图和确定性检查也用它
+{"format":"delivery-replay","version":1,"scene":"city","tuningHash":"","seed":4}
+0 W
+1500 END

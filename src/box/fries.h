@@ -34,6 +34,7 @@ struct FriesParams {
     double wakeGeff = 0.5;       // 等效重力变化超过它就全部叫醒 m/s²
     int seed = 7;                // 撒薯条的随机种子（reset 时生效）
     double settleTime = 2.0;     // 开局前预先落定的时长 s（reset 时生效）
+    double variation = 0.0;      // 每根薯条恢复系数、摩擦的随机差异 ±比例（reset 时生效；0 = 20 根完全一样）
 };
 
 // 静态碰撞体的摆放（由 BoxGeometry 和 fries.tray_* 得到）
@@ -66,6 +67,8 @@ struct FriesBody {
     glm::dvec3 angVel{0.0};
     double sleepTimer = 0.0;
     bool asleep = false;
+    // T012 修订 1（D052）：每根薯条的恢复系数、摩擦各乘一个随机倍数（1 ± fries.variation），reset 时定下来
+    double eScale = 1.0, muScale = 1.0;
 };
 
 // 两条线段的最近点：返回线段参数 s、t ∈ [0,1]（Ericson《Real-Time Collision Detection》§5.1.9）
@@ -93,6 +96,10 @@ public:
     int inTrayCount() const;
     double fraction() const;       // 完好度 = 盒内根数 / 总数
     double kineticEnergy() const;  // 总动能 J（箱子坐标系里）
+    // 所有薯条里质心最高的那根，离纸盒盒底上表面多高 m（T012 只读统计：薯条被颠起多高。静止时最上层约 2 cm）
+    double topAboveTrayFloor() const;
+    // 各根薯条竖直速度的标准差 m/s（T012 只读统计：整盘一起跳时接近 0，散开时变大）
+    double verticalSpeedSpread() const;
     int awakeCount() const;
     double maxPenetration() const { return m_maxPenetration; }  // 最近一个子步的最大穿透 m
     int contactCount() const { return static_cast<int>(m_contacts.size()); }
@@ -111,6 +118,11 @@ private:
         glm::dvec3 jr{0.0};                   // 累积的滚动阻力冲量矩
         glm::dmat3 rollMass{1.0};
     };
+    // 一个接触的材料倍数：碰静态物体时取这根薯条的，两根薯条之间取平均
+    double pairScale(const Contact& c, double FriesBody::*m) const {
+        const double s = m_bodies[static_cast<size_t>(c.a)].*m;
+        return c.b >= 0 ? 0.5 * (s + m_bodies[static_cast<size_t>(c.b)].*m) : s;
+    }
     struct CachedImpulse {
         uint64_t key = 0;
         double jn = 0.0;

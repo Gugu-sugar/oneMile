@@ -1,0 +1,5 @@
+# T012 测试跑道：自动驾驶跑完 10/20/30/40 km/h 四段（每段：减速带、井盖、坑洼、上人行道、下人行道），不按任何键。
+# A1–A3 的数字都从这一条来：按 road.stage 分段，看 ride.feature 的窗口里 fries.in_count、fries.top_mm、soup.fraction、box.ay
+{"format":"delivery-replay","version":1,"scene":"road_test","tuningHash":""}
+0 -
+15000 END
