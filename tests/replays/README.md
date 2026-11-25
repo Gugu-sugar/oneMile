@@ -18,6 +18,7 @@ $E --scene <场景> --replay tests/replays/<回放>.txt --fast --hidden --log ou
 | `$E --playtest` | T009 起：试玩模式（`playtest` 场景，隐藏调试面板，禁用 F1，自动录制到 `out/playtest_<时间>.txt`） |
 | `$E --scene city [--seed N]` | T010 起：6 × 6 街区城市（种子默认 1），F2 切俯视调试视图（红色 = 被剔除的楼；T012 起黄 / 黑 / 青柱子 = 减速带 / 坑洼 / 井盖）。T011 起有碰撞，T012 起有路面高低和悬挂 |
 | `$E --scene road_test` | T012 起：测试跑道。默认自动驾驶 10/20/30/40 km/h 四段（减速带、井盖、坑洼、上下人行道），每段复位箱子；tuning `road_test.auto` = 0 时自己骑 |
+| `$E --scene delivery [--seed N]` | T013 起：一单闭环。接单卡片 3 秒 → 跟手机面板的箭头骑 → 进绿色光圈停稳 → 结算（R 重来这一单，Enter 下一单）。骑行画面左下角有车速和汤的余量条（所有骑行场景都有）；F2 俯视图里黄色长条是路线、绿色方块是目的地 |
 
 ## 回放
 
@@ -38,7 +39,10 @@ $E --scene <场景> --replay tests/replays/<回放>.txt --fast --hidden --log ou
 | 碰撞（T011 起） | `city` | `city_crash_40`、`city_crash_20`（沿中间大路往北正面撞北墙）、`city_push_walk`（撞楼 → 锁定 → 推车后退、转头 → 骑走） | `ride.crash`、`ride.scrape`、`ride.lock_s`、`ride.walking`、`ride.push_speed`、`city.max_pen_cm`（应为 0）、`box.az`（冲击脉冲）、`soup.fraction`、`fries.in_count` |
 | 路面（T012 起） | `road_test` | `road_test_sweep`（自动驾驶跑完四段，约 15000 步；Release 约 9 秒） | 按 `road.stage` 和 `ride.z` 分段：`ride.feature`、`fries.in_count`、`fries.top_mm`、`soup.fraction`、`box.ay`、`ride.susp_*_cm`、`ride.air_*`。汇总表：`awk -f tests/replays/road_test_sweep.awk out/sweep.csv` |
 | 路面（T012 起） | `city` | `city_bumps`（种子 4，往北全油门，压过一个井盖旁边和一条减速带） | `ride.feature`、`ride.pitch_deg`、`ride.heave_cm`、`ride.shelf_mm`、`box.ay`；确定性：30 FPS 和快进相同 |
+| 减速带缺口（T014 起） | `city` | `city_bump_gap`（种子 7，往北直骑约 30 km/h，从 z = -56.6 那条减速带的缺口穿过）、`city_bump_hit`（种子 5，同样骑法正面压上两条：34 km/h 掉 15 根、29 km/h 掉光剩下的 5 根） | `ride.feature`（缺口里应全程为 0）、`fries.in_count`、`soup.fraction`；确定性：30 FPS 和快进相同 |
+| 一单闭环（T013 起） | `delivery` | `delivery_full`（种子 1，送完第一单停在结算画面，约第 15306 步送达，用时 124.6 s）、`delivery_next`（送完后 Enter 接第二单，再 R 重开）、`delivery_restart`（卡片期间按 R、骑行中按 R）、`delivery_detour`（不听导航、一直往东骑） | `order.phase`（0 卡片 / 1 骑行 / 2 结算）、`order.time_s`、`order.limit_s`、`order.remain_m`、`order.in_ring`、`order.hold_s`、`order.integrity`、`nav.turn`（0 直行 / 1 左 / 2 右 / 3 掉头 / 4 目的地在这段路上）、`nav.turn_m`、`order.index`、`ride.restarts`；确定性：30 FPS 和快进相同 |
 
+> T014 起城市的减速带留了缺口、高 5.5 cm：`city_bumps`、`city_push_walk` 和 `delivery_full / next / detour` 的数字和 T013 不同（第一处不同都出现在压上减速带的那一刻），坑洼、井盖的位置不变。`delivery_full` 仍在第 15306 步送达，完好度 37% → 51%（汤 87%、薯条 15%）。
 > T012 起 `city` 场景有路面：旧的四条城市回放（`city_ride`、`city_crash_*`、`city_push_walk`）在 `city.road_events` = 0 时旧列和 T011 逐字节相同；= 1（默认）时 `city_push_walk` 会骑上人行道，汤和薯条的数字和 T011 不同。
 
 ## 倾角模型（T003b 起）

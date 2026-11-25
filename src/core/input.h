@@ -18,6 +18,7 @@ enum class Key : uint8_t {
     LookBox,       // Tab 回头看箱子
     Restart,       // R 重开本单
     Pause,         // Esc
+    NextOrder,     // Enter 下一单（T013，追加在末尾，旧回放不受影响）
     Count
 };
 
@@ -51,7 +52,7 @@ private:
 // 读取当前键盘状态。ImGui 正在占用键盘（比如在输入框里打字）时返回 0。
 KeyBits pollKeyboard(GLFWwindow* window);
 
-// 按键名（用于回放文件）：W S SPACE A D TAB R ESC
+// 按键名（用于回放文件）：W S SPACE A D TAB R ESC ENTER
 const char* keyName(Key k);
 bool keyFromName(std::string_view name, Key& out);
 // "W SPACE" 这样的字符串；没有按键时为 "-"

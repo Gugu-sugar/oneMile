@@ -17,6 +17,7 @@ constexpr KeyInfo kKeys[] = {
     {Key::HardBrake, GLFW_KEY_SPACE, "SPACE"}, {Key::Left, GLFW_KEY_A, "A"},
     {Key::Right, GLFW_KEY_D, "D"},          {Key::LookBox, GLFW_KEY_TAB, "TAB"},
     {Key::Restart, GLFW_KEY_R, "R"},        {Key::Pause, GLFW_KEY_ESCAPE, "ESC"},
+    {Key::NextOrder, GLFW_KEY_ENTER, "ENTER"},  // T013
 };
 static_assert(sizeof(kKeys) / sizeof(kKeys[0]) == static_cast<size_t>(Key::Count));
 

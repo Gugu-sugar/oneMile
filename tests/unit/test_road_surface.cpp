@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 
 #include "ride/city_gen.h"
@@ -166,4 +167,149 @@ TEST_CASE("城市路面：同种子相同、布局不变、都在路段内、离
     // 不同种子：路面事件不同
     const RoadSurface c = buildCityRoad(L, P, 2);
     CHECK((c.dips().size() != a.dips().size() || c.dips()[0].center != a.dips()[0].center));
+}
+
+// ---------------------------------------------------------------- T014 缺口
+
+namespace {
+// 一条减速带线（同一段路、同一个沿路位置）上所有截的横向区间
+struct BumpLine {
+    Rect2 seg;
+    bool vertical = false;
+    double along = 0;
+    std::vector<std::pair<double, double>> pieces;  // 横向 [l0, l1]
+};
+std::vector<BumpLine> bumpLines(const CityLayout& L, const RoadSurface& s) {
+    std::vector<BumpLine> lines;
+    for (const auto& b : s.bumps()) {
+        const glm::dvec2 mid = (b.a + b.b) * 0.5;
+        for (const auto& ar : L.areas) {
+            if (ar.kind != CityArea::Kind::RoadSegment) continue;
+            const Rect2 r = boundsOf(ar.poly);
+            if (mid.x < r.min.x || mid.x > r.max.x || mid.y < r.min.y || mid.y > r.max.y) continue;
+            const bool vertical = r.size().y > r.size().x;
+            const double along = vertical ? b.a.y : b.a.x;
+            const double l0 = vertical ? std::min(b.a.x, b.b.x) : std::min(b.a.y, b.b.y);
+            const double l1 = vertical ? std::max(b.a.x, b.b.x) : std::max(b.a.y, b.b.y);
+            BumpLine* line = nullptr;
+            for (auto& q : lines)
+                if (q.seg.min == r.min && q.seg.max == r.max && std::abs(q.along - along) < 1e-9) line = &q;
+            if (!line) {
+                lines.push_back({r, vertical, along, {}});
+                line = &lines.back();
+            }
+            line->pieces.emplace_back(l0, l1);
+            break;
+        }
+    }
+    return lines;
+}
+// [s0, s1] 里没被减速带盖住的最长一段（只算平的部分：靠路缘的一侧扣掉马路牙子斜坡）
+double widestGap(const BumpLine& line, double s0, double s1, double in0, double in1) {
+    std::vector<std::pair<double, double>> p;
+    for (const auto& q : line.pieces)
+        if (q.second > s0 && q.first < s1) p.emplace_back(std::max(q.first, s0), std::min(q.second, s1));
+    std::sort(p.begin(), p.end());
+    double best = 0, cur = s0 + in0;
+    for (const auto& q : p) {
+        best = std::max(best, q.first - cur);
+        cur = std::max(cur, q.second);
+    }
+    return std::max(best, s1 - in1 - cur);
+}
+}  // namespace
+
+TEST_CASE("减速带缺口：种子 1–10 每条都有 ≥ 1.2 m 的平缺口，大路两个方向各一个（T014 A1）") {
+    const RoadParams P;
+    int lines = 0, majors = 0;
+    for (std::uint64_t seed = 1; seed <= 10; ++seed) {
+        const CityLayout L = generateCity(CityParams{}, seed);
+        const RoadSurface s = buildCityRoad(L, P, seed);
+        for (const BumpLine& line : bumpLines(L, s)) {
+            ++lines;
+            const double lo = line.vertical ? line.seg.min.x : line.seg.min.y;
+            const double hi = line.vertical ? line.seg.max.x : line.seg.max.y;
+            const bool major = hi - lo > 10.0;  // 大路 14 m、小路 8 m
+            if (major) {
+                ++majors;
+                const double mid = 0.5 * (lo + hi);
+                CHECK(widestGap(line, lo, mid, P.curbBevel, 0.0) >= P.bumpGapMin - 1e-9);
+                CHECK(widestGap(line, mid, hi, 0.0, P.curbBevel) >= P.bumpGapMin - 1e-9);
+            } else {
+                CHECK(widestGap(line, lo, hi, P.curbBevel, P.curbBevel) >= P.bumpGapMin - 1e-9);
+            }
+            // 还是一条「减速带」：盖住的总宽度至少一半
+            double covered = 0;
+            for (const auto& q : line.pieces) covered += q.second - q.first;
+            CHECK(covered >= 0.5 * (hi - lo));
+        }
+    }
+    MESSAGE("种子 1–10：减速带 " << lines << " 条，其中大路 " << majors << " 条");
+    CHECK(lines > 100);
+    CHECK(majors > 10);
+}
+
+TEST_CASE("减速带缺口：沿缺口中线骑过去，路面是平的（T014 A2）") {
+    const RoadParams P;
+    const CityLayout L = generateCity(CityParams{}, 1);
+    const RoadSurface s = buildCityRoad(L, P, 1);
+    int checked = 0;
+    for (const BumpLine& line : bumpLines(L, s)) {
+        // 找缝：把各截排序，取相邻两截之间或者截和路缘之间最宽的那段的中点
+        const double lo = line.vertical ? line.seg.min.x : line.seg.min.y;
+        const double hi = line.vertical ? line.seg.max.x : line.seg.max.y;
+        auto p = line.pieces;
+        std::sort(p.begin(), p.end());
+        double bestW = 0, bestC = 0, cur = lo + P.curbBevel;
+        for (const auto& q : p) {
+            if (q.first - cur > bestW) bestW = q.first - cur, bestC = 0.5 * (q.first + cur);
+            cur = std::max(cur, q.second);
+        }
+        if (hi - P.curbBevel - cur > bestW) bestW = hi - P.curbBevel - cur, bestC = 0.5 * (hi - P.curbBevel + cur);
+        REQUIRE(bestW >= P.bumpGapMin - 1e-9);
+        for (double d = -1.0; d <= 1.0; d += 0.01) {
+            const glm::dvec2 pt = line.vertical ? glm::dvec2(bestC, line.along + d) : glm::dvec2(line.along + d, bestC);
+            CHECK(s.height(pt) == 0.0);
+        }
+        ++checked;
+    }
+    CHECK(checked > 10);
+}
+
+TEST_CASE("减速带端头斜坡：横着蹭过端头，高度连续、端点为 0（T014 A2）") {
+    RoadSurface s;
+    RoadBump b;
+    b.a = {-2.0, 0.0};
+    b.b = {2.0, 0.0};
+    b.height = 0.055;
+    b.width = 0.35;
+    b.taper = 0.3;
+    s.addBump(b);
+    s.finalize();
+    CHECK(s.height({-2.0, 0.0}) == doctest::Approx(0.0));
+    CHECK(s.height({-1.7, 0.0}) == doctest::Approx(0.055));
+    CHECK(s.height({-1.85, 0.0}) == doctest::Approx(0.0275));
+    CHECK(s.height({0.0, 0.0}) == doctest::Approx(0.055));
+    // 沿减速带方向 1 cm 一步：最陡处斜率 = H·π/(2·taper) = 0.055 × π / 0.6 ≈ 0.29，即每 1 cm 约 2.9 mm（直上直下时一步跳 55 mm）
+    double prev = s.height({-2.5, 0.0}), maxStep = 0;
+    for (double x = -2.49; x <= 2.5; x += 0.01) {
+        const double h = s.height({x, 0.0});
+        maxStep = std::max(maxStep, std::abs(h - prev));
+        prev = h;
+    }
+    CHECK(maxStep < 0.0031);
+    CHECK(maxStep > 0.0025);  // 也确认斜坡确实在：太平说明 taper 没生效
+}
+
+TEST_CASE("减速带缺口：坑洼、井盖和减速带沿路的位置都和缺口参数无关（独立随机数流，T014 A6）") {
+    const CityLayout L = generateCity(CityParams{}, 3);
+    RoadParams a, b;
+    b.bumpGapMin = 2.5;
+    b.bumpGapMax = 3.5;
+    const RoadSurface sa = buildCityRoad(L, a, 3), sb = buildCityRoad(L, b, 3);
+    REQUIRE(sa.dips().size() == sb.dips().size());
+    for (size_t i = 0; i < sa.dips().size(); ++i) CHECK(sa.dips()[i].center == sb.dips()[i].center);
+    const auto la = bumpLines(L, sa), lb = bumpLines(L, sb);
+    REQUIRE(la.size() == lb.size());
+    for (size_t i = 0; i < la.size(); ++i) CHECK(la[i].along == lb[i].along);
 }

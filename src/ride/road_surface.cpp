@@ -141,7 +141,14 @@ double RoadSurface::bumpPart(const glm::dvec2& p, const std::vector<int>& bumpId
         if (along < 0 || along > L) continue;
         const double s = glm::dot(rel, n);
         if (std::abs(s) > 0.5 * b.width) continue;
-        h += b.height * 0.5 * (1.0 + std::cos(2.0 * kPi * s / b.width));
+        // T014 端头斜坡：离两端 e = min(along, L − along) 不到 taper 时再乘 ½(1 − cos(π·e/taper))。
+        // 端头处为 0、斜坡结束处为 1，两头的斜率都是 0，车轮从缺口边上蹭过时高度连续
+        double endFactor = 1.0;
+        if (b.taper > 0) {
+            const double e = std::min(along, L - along);
+            if (e < b.taper) endFactor = 0.5 * (1.0 - std::cos(kPi * e / b.taper));
+        }
+        h += endFactor * b.height * 0.5 * (1.0 + std::cos(2.0 * kPi * s / b.width));
     }
     return h;
 }
@@ -342,6 +349,7 @@ RoadSurface buildCityRoad(const CityLayout& L, const RoadParams& P, std::uint64_
     // 减速带、坑洼、井盖：另起一条随机数流（城市布局用的是默认流 54），楼房和道路不变。
     // 每次取随机数单独一句（求值顺序不确定，tech-spec §5「随机数与确定性」）
     core::Pcg32 rng(seed, 55);
+    core::Pcg32 gapRng(seed, 56);  // T014：减速带的缺口（只在放了减速带时取数，不影响 rng 这条流）
     for (const auto& a : L.areas) {
         if (a.kind != K::RoadSegment) continue;
         const Rect2 r = boundsOf(a.poly);
@@ -360,12 +368,44 @@ RoadSurface buildCityRoad(const CityLayout& L, const RoadParams& P, std::uint64_
             const double dist = rng.range(P.bumpDistMin, P.bumpDistMax);
             const double c = fromHi ? hi - dist : lo + dist;
             if (c - 0.5 * P.bumpW >= lo + P.gap && c + 0.5 * P.bumpW <= hi - P.gap) {
-                RoadBump b;
-                b.a = world(c, latLo);
-                b.b = world(c, latHi);
-                b.width = P.bumpW;
-                b.height = P.bumpH;
-                s.addBump(b);
+                // T014（D057）：减速带不铺满，留出能安全通过的缺口。车行道分成一段（小路）或两段（大路，每个方向一段），
+                // 每段用 gapRng 选缺口靠 s0 边、靠 s1 边，还是在中间（减速带分成两截）；缺口宽 bumpGapMin–bumpGapMax。
+                // gapRng 是独立的随机数流，所以减速带沿路的位置、后面的坑洼和井盖都和 T012 一样
+                auto addPiece = [&](double l0, double l1) {
+                    if (l1 - l0 < 2.0 * P.bumpTaper + 0.2) return;  // 太短的一截不放（放了也只剩两个斜坡）
+                    RoadBump b;
+                    b.a = world(c, l0);
+                    b.b = world(c, l1);
+                    b.width = P.bumpW;
+                    b.height = P.bumpH;
+                    b.taper = P.bumpTaper;
+                    s.addBump(b);
+                };
+                // 靠路缘的缺口要从马路牙子的斜坡（curbBevel，D053）外面算起，不然缺口里有一截是斜坡，平的部分不够宽。
+                // curb0 / curb1：这一段的 s0 / s1 边是不是路缘（大路中间那条分界线不是）
+                auto span = [&](double s0, double s1, bool curb0, bool curb1) {
+                    const double in0 = curb0 ? P.curbBevel : 0.0, in1 = curb1 ? P.curbBevel : 0.0;
+                    const double gapW = std::min(gapRng.range(P.bumpGapMin, std::max(P.bumpGapMin, P.bumpGapMax)), 0.5 * (s1 - s0));
+                    const std::uint32_t where = gapRng.below(3);
+                    if (where == 0) {
+                        addPiece(s0 + in0 + gapW, s1);
+                    } else if (where == 1) {
+                        addPiece(s0, s1 - in1 - gapW);
+                    } else {
+                        constexpr double kMargin = 1.0;  // 中间的缺口离两边至少这么多，两截都不会太短
+                        const double cLo = s0 + in0 + kMargin + 0.5 * gapW, cHi = s1 - in1 - kMargin - 0.5 * gapW;
+                        const double gc = cHi > cLo ? gapRng.range(cLo, cHi) : 0.5 * (s0 + s1);
+                        addPiece(s0, gc - 0.5 * gapW);
+                        addPiece(gc + 0.5 * gapW, s1);
+                    }
+                };
+                if (major) {
+                    const double mid = 0.5 * (latLo + latHi);
+                    span(latLo, mid, true, false);
+                    span(mid, latHi, false, true);
+                } else {
+                    span(latLo, latHi, true, true);
+                }
                 hasBump = true;
                 bumpAlong = c;
             }

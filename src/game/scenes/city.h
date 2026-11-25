@@ -39,6 +39,8 @@ protected:
     void drawPhoneContents() override;
     // T012 路面：city.road_events = 0 时返回 nullptr（回归用：和 T012 之前逐位相同）
     const ride::RoadSurface* road() const override;
+    // T013：delivery 场景在俯视调试视图里画路线
+    bool debugViewOn() const { return debugView(); }
 
 private:
     ride::CityParams readCityParams() const;

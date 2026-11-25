@@ -55,6 +55,13 @@ protected:
     const ride::Vehicle& vehicle() const { return m_vehicle; }
     ride::Vehicle& vehicleMut() { return m_vehicle; }
     void resetBox() { m_box.reset(); }  // T012：测试跑道每段开始前把箱子复位
+    // T013：本单起点。R（reset）把车放回这里；旧场景从不设置，默认原点、航向 0，行为不变
+    void setStartPose(const glm::dvec3& pos, double heading) { m_startPos = pos; m_startHeading = heading; }
+    void restartRide() { reset(); }  // 车回起点、箱子复原（和按 R 一样，但不计入 ride.restarts）
+    // T013（D047）：骑行画面上的车速、汤余量条和四周泛红。只是画面，不进模拟
+    virtual void drawRideHud(const ui::Rect& r, int windowHeight, double alpha);
+    // 把帧缓冲像素的矩形换成 ImGui 坐标（左上原点、逻辑像素）
+    static void rectToImGui(const ui::Rect& r, int windowHeight, float& x0, float& y0, float& x1, float& y1);
     void drawGroundPlane(float y);
     // 给着色器设好这一帧的 uViewProj、光照和雾（会先 use()）
     void applyFrameUniforms(gfx::Shader& sh) const;
@@ -74,6 +81,9 @@ private:
     double m_camYawPrev = 0, m_camYaw = 0;  // 相机航向（低通追随车头），也做插值
     double m_camYPrev = 0, m_camY = 0;      // T012：相机跟随的车身高度（低通，车颠的时候画面不抖）
     int m_restarts = 0;
+    glm::dvec3 m_startPos{0.0};  // T013 本单起点
+    double m_startHeading = 0.0;
+    double m_restGap = -1.0;     // T013：复位后第一步记下的静止余量 m（余量条的满格）
 
     // CSV 列号
     struct Cols {

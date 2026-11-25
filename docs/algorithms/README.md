@@ -22,3 +22,4 @@
 - [ ] shadows.md —— 阴影映射
 - [x] [collision.md](collision.md) —— 车的碰撞：分离轴测试、推出、判轻重、冲击脉冲、推车挪位（T011）
 - [x] [city-procedural.md](city-procedural.md) —— 程序化城市（PCG32、点线面体布局）、实例化、视锥剔除、地面的深度冲突（T010）
+- [x] [navigation.md](navigation.md) —— 导航：路网上的距离场（反向 Dijkstra）、掉头惩罚、转向分类、抽起点和目的地（T013）

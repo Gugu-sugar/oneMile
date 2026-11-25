@@ -102,10 +102,13 @@ void defRoadTuning() {
     auto& t = core::Tuning::instance();
     const ride::RoadParams r;
     t.def("city.bump_prob", r.bumpProb, 0.0, 1.0, "每段路放一条减速带的概率");
-    t.def("city.bump_h", r.bumpH, 0.01, 0.15, "减速带高 m");
+    t.def("city.bump_h", r.bumpH, 0.01, 0.15, "减速带高 m（T014：6 → 5.5 cm，人定，D057）");
     t.def("city.bump_w", r.bumpW, 0.1, 2.0, "减速带宽（沿行车方向）m");
     t.def("city.bump_dist_min", r.bumpDistMin, 3.0, 30.0, "减速带离路口最近 m（逼玩家在路口前减速）");
     t.def("city.bump_dist_max", r.bumpDistMax, 3.0, 30.0, "减速带离路口最远 m");
+    t.def("city.bump_gap_min", r.bumpGapMin, 0.5, 5.0, "减速带缺口宽度下限 m（T014：每条至少一个缺口，大路每个方向一个；车宽约 0.3 m）");
+    t.def("city.bump_gap_max", r.bumpGapMax, 0.5, 5.0, "减速带缺口宽度上限 m");
+    t.def("city.bump_taper", r.bumpTaper, 0.0, 1.0, "减速带两端的横向斜坡长 m（T014：从缺口边上蹭过时不会突然一颠）");
     t.def("city.pothole_minor_max", r.potholeMinorMax, 0.0, 6.0, "每段小路最多几个坑洼");
     t.def("city.pothole_major_max", r.potholeMajorMax, 0.0, 6.0, "每段大路最多几个坑洼");
     t.def("city.pothole_r_min", r.potholeRMin, 0.1, 1.0, "坑洼半径下限 m");
@@ -127,6 +130,9 @@ ride::RoadParams readRoadTuning() {
     p.bumpW = t.f("city.bump_w");
     p.bumpDistMin = t.f("city.bump_dist_min");
     p.bumpDistMax = std::max(p.bumpDistMin, t.f("city.bump_dist_max"));
+    p.bumpGapMin = t.f("city.bump_gap_min");
+    p.bumpGapMax = std::max(p.bumpGapMin, t.f("city.bump_gap_max"));
+    p.bumpTaper = t.f("city.bump_taper");
     p.potholeMinorMax = static_cast<int>(std::lround(t.f("city.pothole_minor_max")));
     p.potholeMajorMax = static_cast<int>(std::lround(t.f("city.pothole_major_max")));
     p.potholeRMin = t.f("city.pothole_r_min");

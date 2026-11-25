@@ -21,6 +21,7 @@ struct RoadBump {
     glm::dvec2 a{0.0}, b{0.0};  // 中线两端（横跨车行道）
     double width = 0.35;        // 沿行车方向的宽 W m
     double height = 0.05;       // 高 H m
+    double taper = 0.0;         // 两端横向斜坡长 m（T014）：端头 u 处高度再乘 ½(1 − cos(π·u/taper))；0 = 直上直下（测试跑道）
 };
 
 struct RoadDip {
@@ -42,10 +43,13 @@ enum class RoadFeature : int { None = 0, Bump = 1, Pothole = 2, Manhole = 3, Ste
 // 城市里摆放路面事件的参数（都进 tuning：city.*）
 struct RoadParams {
     double bumpProb = 0.35;       // 每段路放一条减速带的概率
-    double bumpH = 0.06;          // 减速带高 m（修订 1：5 → 6 cm，D052）
+    double bumpH = 0.055;         // 减速带高 m（修订 1：5 → 6 cm，D052；T014：6 → 5.5 cm，人定，D057）
     double bumpW = 0.35;          // 减速带宽（沿行车方向）m
     double bumpDistMin = 12.0;    // 减速带离路口的距离范围 m
     double bumpDistMax = 20.0;
+    double bumpGapMin = 1.2;      // T014：缺口宽度范围 m（每条减速带至少一个，大路每个方向一个，D057）
+    double bumpGapMax = 2.0;
+    double bumpTaper = 0.3;       // T014：减速带两端的横向斜坡长 m
     int potholeMinorMax = 2;      // 每段小路最多几个坑洼
     int potholeMajorMax = 1;      // 每段大路最多几个坑洼
     double potholeRMin = 0.25;    // 坑洼半径范围 m
@@ -108,7 +112,8 @@ private:
 };
 
 // 城市的路面（T012）：台阶来自城市的「面」；减速带、坑洼、井盖用同一种子的另一条 PCG32 流（stream 55）
-// 摆放，所以楼房和道路的布局不受影响。只放在路段里，离路口和彼此至少 gap。
+// 摆放（T014 起减速带的缺口另用一条流 stream 56，减速带沿路的位置、坑洼、井盖都不受影响），
+// 所以楼房和道路的布局不受影响。只放在路段里，离路口和彼此至少 gap。
 RoadSurface buildCityRoad(const CityLayout& layout, const RoadParams& params, std::uint64_t seed);
 
 }  // namespace ride

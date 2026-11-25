@@ -50,6 +50,12 @@ TEST_CASE("按键名与格式化") {
     CHECK(keyFromName("TAB", k));
     CHECK(k == Key::LookBox);
     CHECK_FALSE(keyFromName("Q", k));
+    // T013：Enter 追加在末尾，旧键的位号不变
+    CHECK(keyFromName("ENTER", k));
+    CHECK(k == Key::NextOrder);
+    CHECK(static_cast<int>(Key::NextOrder) == 8);
+    CHECK(keyBit(Key::Restart) == (1u << 6));
+    CHECK(formatKeys(keyBit(Key::NextOrder) | keyBit(Key::Restart)) == "R ENTER");
 }
 
 TEST_CASE("命令行解析") {

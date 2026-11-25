@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cfloat>
 #include <cmath>
+#include <cstdio>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -96,12 +98,13 @@ ride::VehicleParams RideFlatScene::readParams() const {
 }
 
 void RideFlatScene::reset() {
-    m_vehicle.reset();
+    m_vehicle.reset(m_startPos, m_startHeading);  // T013：回到本单起点（旧场景是原点、航向 0，和以前一样）
     m_box.reset();
     m_curr = m_vehicle.state();
     m_prev = m_curr;
     m_camYaw = m_camYawPrev = m_curr.heading;
     m_camY = m_camYPrev = m_curr.pos.y;
+    m_restGap = -1.0;
 }
 
 void RideFlatScene::registerMetrics(core::Metrics& m) {
@@ -161,6 +164,7 @@ void RideFlatScene::fixedUpdate(const core::InputState& in, double dt) {
     m_vehicle.step(c, readParams(), dt, obstacles(), road());
     m_curr = m_vehicle.state();
     m_box.step(m_vehicle.boxInput(), dt);  // 车 → 箱子：单向耦合，箱子不反过来影响车
+    if (m_restGap < 0) m_restGap = m_box.warningGap();  // T013：余量条的满格（只给画面用）
 
     // 相机航向一阶低通追随车头：转弯时相机慢半拍，能看到车身的侧面和倾斜
     const double tau = core::Tuning::instance().f("cam.yaw_tau");
@@ -253,6 +257,7 @@ void RideFlatScene::render(const core::RenderContext& ctx, double alpha) {
     m_box.renderTo(L.box.x, L.box.y, L.box.w, L.box.h, alpha);
     glViewport(0, 0, ctx.width, ctx.height);  // 交还整个窗口（ImGui 会画满全屏）
     if (!L.phone.empty()) drawPhonePanel(L.phone, ctx.height);
+    if (!L.ride.empty()) drawRideHud(L.ride, ctx.height, alpha);  // T013（D047）
 }
 
 void RideFlatScene::drawRide(const ui::Rect& r, double alpha) {
@@ -400,6 +405,75 @@ void RideFlatScene::debugUI() {
     const glm::vec3 g = b.effectiveGravity();
     ImGui::Text("等效重力   (%+.2f, %+.2f, %+.2f) m/s²", g.x, g.y, g.z);
     ImGui::Text("复位次数 %d", m_restarts);
+}
+
+void RideFlatScene::rectToImGui(const ui::Rect& r, int windowHeight, float& x0, float& y0, float& x1, float& y1) {
+    const ImGuiIO& io = ImGui::GetIO();
+    const float sx = io.DisplayFramebufferScale.x > 0 ? io.DisplayFramebufferScale.x : 1.0f;
+    const float sy = io.DisplayFramebufferScale.y > 0 ? io.DisplayFramebufferScale.y : 1.0f;
+    x0 = static_cast<float>(r.x) / sx;
+    y0 = static_cast<float>(r.toTopLeftY(windowHeight)) / sy;
+    x1 = x0 + static_cast<float>(r.w) / sx;
+    y1 = y0 + static_cast<float>(r.h) / sy;
+}
+
+void RideFlatScene::drawRideHud(const ui::Rect& r, int windowHeight, double alpha) {
+    // 画在 ImGui 的背景绘制层上：在 3D 画面之上、所有 ImGui 窗口（手机面板、F1 调参）之下。
+    // 这一层不参与模拟，回放的 CSV 不受影响
+    float x0, y0, x1, y1;
+    rectToImGui(r, windowHeight, x0, y0, x1, y1);
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    dl->PushClipRect(ImVec2(x0, y0), ImVec2(x1, y1), true);
+
+    // ---- ① 四周泛红（D047）：和保温箱红框同一个预警开关、同样的渐入渐出 ----
+    const auto& w = m_box.spillWarning();
+    const double level = std::clamp(lerp(w.levelPrev(), w.level(), alpha), 0.0, 1.0);
+    if (level > 0.003) {
+        const float band = 0.10f * std::min(x1 - x0, y1 - y0);
+        const ImU32 red = IM_COL32(235, 35, 25, static_cast<int>(170.0 * level));
+        const ImU32 clear = IM_COL32(235, 35, 25, 0);
+        // AddRectFilledMultiColor 的四个角：左上、右上、右下、左下。边上是红，往里渐变到透明
+        dl->AddRectFilledMultiColor(ImVec2(x0, y0), ImVec2(x1, y0 + band), red, red, clear, clear);  // 上
+        dl->AddRectFilledMultiColor(ImVec2(x0, y1 - band), ImVec2(x1, y1), clear, clear, red, red);  // 下
+        dl->AddRectFilledMultiColor(ImVec2(x0, y0), ImVec2(x0 + band, y1), red, clear, clear, red);  // 左
+        dl->AddRectFilledMultiColor(ImVec2(x1 - band, y0), ImVec2(x1, y1), clear, red, red, clear);  // 右
+    }
+
+    // ---- ② 左下角：车速 + 汤离碗沿的余量条 ----
+    const float pad = 16.0f;
+    ImFont* font = ImGui::GetFont();
+    const float big = ImGui::GetFontSize() * 2.6f, small = ImGui::GetFontSize();
+    char speed[16];
+    std::snprintf(speed, sizeof(speed), "%.0f", std::abs(m_curr.speed) * 3.6);
+    const ImVec2 sz = font->CalcTextSizeA(big, FLT_MAX, 0.0f, speed);
+    const float barW = 14.0f, barH = big + small + 6.0f;
+    const float boxW = std::max(sz.x, small * 3.2f) + small * 1.3f + barW + 3.0f * pad * 0.75f, boxH = barH + pad;
+    const ImVec2 b0(x0 + pad, y1 - pad - boxH), b1(b0.x + boxW, b0.y + boxH);
+    dl->AddRectFilled(b0, b1, IM_COL32(15, 18, 24, 150), 8.0f);
+    const ImVec2 tp(b0.x + pad * 0.75f, b0.y + pad * 0.5f);
+    dl->AddText(font, big, tp, IM_COL32(255, 255, 255, 235), speed);
+    dl->AddText(font, small, ImVec2(tp.x, tp.y + big + 2.0f), IM_COL32(200, 205, 215, 220), "km/h");
+
+    // 余量条：满格 = 本单开始时静止的余量；液面越接近碗沿越短。阈值处画一道刻度
+    const double gapOn = box::BoxScene::readWarningParams().gapOn;
+    const double full = m_restGap > 1e-6 ? m_restGap : std::max(gapOn * 2.0, 1e-3);
+    const double frac = std::clamp(m_box.warningGap() / full, 0.0, 1.0);
+    const double onFrac = std::clamp(gapOn / full, 0.0, 1.0);
+    const float bx0 = b1.x - pad * 0.75f - barW, bx1 = bx0 + barW;
+    const float by0 = b0.y + pad * 0.5f, by1 = by0 + barH;
+    dl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx1, by1), IM_COL32(60, 64, 72, 200), 3.0f);
+    ImU32 col = IM_COL32(80, 205, 110, 235);                                   // 绿：还早
+    if (frac < onFrac * 1.6) col = IM_COL32(240, 200, 60, 240);                // 黄：快到阈值了
+    if (w.active() || frac <= onFrac) col = IM_COL32(240, 55, 40, 250);        // 红：预警亮着
+    const float fillTop = by1 - static_cast<float>(frac) * barH;
+    if (frac > 0.0) dl->AddRectFilled(ImVec2(bx0, fillTop), ImVec2(bx1, by1), col, 3.0f);
+    const float tick = by1 - static_cast<float>(onFrac) * barH;
+    dl->AddLine(ImVec2(bx0 - 4.0f, tick), ImVec2(bx1 + 4.0f, tick), IM_COL32(255, 255, 255, 200), 2.0f);
+    const char* label = "汤";
+    const ImVec2 lsz = font->CalcTextSizeA(small, FLT_MAX, 0.0f, label);
+    dl->AddText(font, small, ImVec2(bx0 - lsz.x - 4.0f, by0), IM_COL32(220, 225, 235, 220), label);
+
+    dl->PopClipRect();
 }
 
 }  // namespace game
