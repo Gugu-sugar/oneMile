@@ -87,7 +87,22 @@ CityScene::CityScene(std::uint64_t seed) : m_seed(seed) {
     // T012 路面事件（D050）。摆放用同一种子的另一条随机数流，改这些数不会改楼房
     t.def("city.road_events", 1.0, 0.0, 1.0, "1 = 有路面高低（减速带、坑洼、井盖、马路牙子）和悬挂；0 = 全部关掉，回到 T011 的平路（回归用）");
     game::defRoadTuning();
+    game::defTrafficTuning();  // T015 红绿灯（D058）
     regenerate(readCityParams());
+}
+
+void CityScene::rebuildTraffic(const ride::TrafficParams& p) {
+    m_trafficParams = p;
+    // 灯用同一种子的独立随机数流（stream 57），楼房、路面事件都不受影响
+    m_lights = ride::TrafficLights::build(m_layout, p, m_seed);
+    m_trafficStatic.clear();
+    game::appendTrafficStatic(m_lights, m_trafficStatic);
+    // 碰撞体 = 楼房 + 边界墙（T011）+ 灯杆。关掉红绿灯时没有灯杆，和 T014 之前逐位相同
+    m_colliders = ride::cityColliders(m_layout);
+    const auto poles = m_lights.poleColliders();
+    m_colliders.insert(m_colliders.end(), poles.begin(), poles.end());
+    std::fprintf(stderr, "[INFO] city 红绿灯：%zu 个路口有灯，%zu 根灯杆\n", m_lights.lights().size(),
+                 m_lights.approaches().size());
 }
 
 CityScene::~CityScene() {
@@ -185,7 +200,7 @@ void CityScene::regenerate(const ride::CityParams& p) {
                         {static_cast<float>(s.x), h, static_cast<float>(s.y)}, v.color);
     }
     // T011：碰撞体和画面读同一份「体」数据（D043）
-    m_colliders = ride::cityColliders(m_layout);
+    rebuildTraffic(readTrafficTuning());  // 碰撞体（楼房 + 边界墙 + 灯杆）在这里一起建
     rebuildRoad(readRoadParams());  // T012：路面的台阶来自城市的「面」，城市变了路面也要重建
 }
 
@@ -202,6 +217,7 @@ void CityScene::registerMetrics(core::Metrics& m) {
     m_cityCols.pushSpeed = m.column("ride.push_speed");   // 推车速度 m/s（负 = 后退）
     m_cityCols.pen = m.column("city.max_pen_cm");         // 推出后剩余的穿透 cm（应为 0）
     m_roadCols.registerCols(m);                           // T012 悬挂和路面
+    m_trafficCols.registerCols(m);                        // T015 红绿灯
 }
 
 void CityScene::fixedUpdate(const core::InputState& input, double dt) {
@@ -210,7 +226,15 @@ void CityScene::fixedUpdate(const core::InputState& input, double dt) {
     if (!(p == m_params)) regenerate(p);
     const ride::RoadParams rp = readRoadParams();
     if (!(rp == m_roadParams)) rebuildRoad(rp);
+    const ride::TrafficParams tp = readTrafficTuning();
+    if (!(tp == m_trafficParams)) rebuildTraffic(tp);
+    const glm::dvec3 p0 = vehicle().state().pos;
     RideFlatScene::fixedUpdate(input, dt);
+    // T015：灯的时钟 = 物理步数 × dt（整数计步，不累加浮点）。闯红灯按这一步走完以后的时刻判
+    ++m_steps;
+    m_simTime = static_cast<double>(m_steps) * dt;
+    const glm::dvec3 p1 = vehicle().state().pos;
+    m_redRun.step(m_lights, {p0.x, p0.z}, {p1.x, p1.z}, m_simTime);
 }
 
 void CityScene::writeMetrics(core::Metrics& m) const {
@@ -226,6 +250,7 @@ void CityScene::writeMetrics(core::Metrics& m) const {
     m.set(m_cityCols.pushSpeed, s.pushSpeed);
     m.set(m_cityCols.pen, s.residualPen * 100.0);
     m_roadCols.write(m, s, boxScene());
+    m_trafficCols.write(m, m_lights, m_redRun, m_simTime, s);
 }
 
 glm::vec3 CityScene::clipCamera(const glm::vec3& from, const glm::vec3& eye) const {
@@ -271,6 +296,8 @@ void CityScene::render(const core::RenderContext& ctx, double alpha) {
         m_buildingMesh.create(v, i);
         m_culledMesh.create(v, i);
         m_roadFxMesh.create(v, i);
+        m_trafficMesh.create(v, i);
+        m_lampMesh.create(v, i);
     }
     if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) m_debugToggle = !m_debugToggle;
     RideFlatScene::render(ctx, alpha);
@@ -330,6 +357,20 @@ void CityScene::drawWorld() {
         m_roadFxMesh.draw();
     }
 
+    // T015 红绿灯：灯杆、灯箱、停止线（每根灯杆 7 个盒子，几百个实例，和路面事件一样不剔除，一次 draw call）；
+    // 亮着的灯格每帧按灯色重建，用 uUnlit 画（不算光照、不加雾，远处也看得清灯色）
+    if (!m_lights.empty()) {
+        m_trafficMesh.setInstances(m_trafficStatic);
+        m_trafficMesh.draw();
+        m_trafficLamps.clear();
+        game::appendTrafficLamps(m_lights, m_simTime, m_trafficLamps);
+        if (dbg) game::appendTrafficMarkers(m_lights, m_simTime, m_trafficLamps);  // 俯视图里的路口柱子
+        m_lampMesh.setInstances(m_trafficLamps);
+        m_instShader.set("uUnlit", 1.0f);
+        m_lampMesh.draw();
+        m_instShader.set("uUnlit", 0.0f);
+    }
+
     // 调试视图：被剔除的楼房画成半透明红色（只混合、不写深度，不挡住后面的东西）
     if (dbg && !m_buildings.culled.empty()) {
         m_culledMesh.setInstances(m_buildings.culled);
@@ -372,6 +413,17 @@ void CityScene::debugUI() {
     const auto& vs = vehicle().state();
     ImGui::Text("碰撞：撞车 %d 次  蹭墙 %d 次  锁定 %.1f s%s", vs.crashCount, vs.scrapeCount, vs.crashTimer,
                 vs.walking ? "  推车中" : "");
+    // T015
+    static const char* kColorName[3] = {"绿", "黄", "红"};
+    ImGui::Text("红绿灯：%zu 个路口  %zu 根灯杆  闯红灯 %d 次  时钟 %.1f s", m_lights.lights().size(),
+                m_lights.approaches().size(), m_redRun.count(), m_simTime);
+    const auto h = m_lights.ahead({vs.pos.x, vs.pos.z}, {-std::sin(vs.heading), -std::cos(vs.heading)}, 120.0);
+    if (h.approach >= 0) {
+        const auto ph = m_lights.phase(h.approach, m_simTime);
+        ImGui::Text("前方 %.0f m：%s灯，还剩 %.1f s", h.dist, kColorName[static_cast<int>(ph.color)], ph.remain);
+    } else {
+        ImGui::Text("前方 120 m 内没有红绿灯");
+    }
 }
 
 }  // namespace game

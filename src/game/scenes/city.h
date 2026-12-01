@@ -3,10 +3,12 @@
 #include <vector>
 
 #include "game/road_fx.h"
+#include "game/traffic_fx.h"
 #include "game/scenes/ride_flat.h"
 #include "gfx/instancing.h"
 #include "ride/city_gen.h"
 #include "ride/collision.h"
+#include "ride/traffic.h"
 
 namespace game {
 
@@ -41,12 +43,17 @@ protected:
     const ride::RoadSurface* road() const override;
     // T013：delivery 场景在俯视调试视图里画路线
     bool debugViewOn() const { return debugView(); }
+    // T015 红绿灯：灯和灯色读这里（以后的车流、骑手群、交警路口也读它）
+    const ride::TrafficLights& trafficLights() const { return m_lights; }
+    double simTime() const { return m_simTime; }  // 场景的物理时间 s（步数 × dt；R、Enter 不重置）
+    const ride::RedRunDetector& redRuns() const { return m_redRun; }
 
 private:
     ride::CityParams readCityParams() const;
     ride::RoadParams readRoadParams() const;
     void rebuildRoad(const ride::RoadParams& p);
     void regenerate(const ride::CityParams& p);
+    void rebuildTraffic(const ride::TrafficParams& p);  // T015：摆灯、重建灯的实例和碰撞体
     bool debugView() const;
 
     // 一批要画的实例和它们的包围球（世界坐标），生成城市时算好，每帧只做剔除
@@ -69,12 +76,19 @@ private:
     ride::RoadSurface m_road;                  // T012：台阶 + 减速带 + 坑洼 + 井盖
     std::vector<gfx::InstanceData> m_roadFx;   // T012：路面事件的实例（不剔除，总共几百个）
     std::vector<gfx::InstanceData> m_roadMarkers;  // T012：俯视调试视图里的标记柱
+    // T015 红绿灯
+    ride::TrafficParams m_trafficParams;
+    ride::TrafficLights m_lights;
+    ride::RedRunDetector m_redRun;
+    long long m_steps = 0;    // 物理步数（灯的时钟；不累加浮点）
+    double m_simTime = 0.0;   // = m_steps × dt
+    std::vector<gfx::InstanceData> m_trafficStatic, m_trafficLamps;
     bool m_debugToggle = false;  // F2
 
     // GL 资源
     bool m_cityGlTried = false;
     gfx::Shader m_instShader;
-    gfx::InstancedMesh m_groundMesh, m_buildingMesh, m_culledMesh, m_roadFxMesh;
+    gfx::InstancedMesh m_groundMesh, m_buildingMesh, m_culledMesh, m_roadFxMesh, m_trafficMesh, m_lampMesh;
 
     // 剔除统计（渲染侧，不进逐步 CSV；面板实时显示，退出时打一行日志）
     long long m_statFrames = 0, m_statSubmitted = 0;
@@ -85,6 +99,7 @@ private:
         int crash = -1, scrape = -1, crashCount = -1, lock = -1, walking = -1, pushSpeed = -1, pen = -1;  // T011
     } m_cityCols;
     RoadMetrics m_roadCols;  // T012
+    TrafficMetrics m_trafficCols;  // T015
 };
 
 }  // namespace game

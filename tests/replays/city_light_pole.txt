@@ -1,0 +1,12 @@
+# T015 撞灯杆：种子 1 出生点。先按 S 进入推车、按 D 把车头往右转约 5°，再按 W 上车，
+# 斜着骑向前方路口远侧右手转角的灯杆（约 (4.1, −44.1)），约 20 km/h 撞上。
+# 期望：ride.crash = 1 的那一步车停在灯杆前（和撞楼一样按 D048 判撞车），ride.max_pen_cm ≈ 0
+{"format":"delivery-replay","version":1,"scene":"city","tuningHash":"","seed":1}
+0 -
+5 S
+10 -
+20 D
+38 -
+80 W
+260 -
+1300 END

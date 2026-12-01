@@ -1,0 +1,11 @@
+# T015 等红灯：种子 1 出生点前方 28 m 是红灯（还剩约 12 s）。慢慢骑过去，轻刹停在停止线前，
+# 等变绿再起步穿过路口。期望：车速在停止线前归零，停下时 traffic.color = 2（红），变 0（绿）以后才起步，
+# traffic.red_runs 始终为 0
+{"format":"delivery-replay","version":1,"scene":"city","tuningHash":"","seed":1}
+0 W
+110 -
+740 S
+1100 -
+1560 W
+1800 -
+2400 END

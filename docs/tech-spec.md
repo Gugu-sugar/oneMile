@@ -118,6 +118,7 @@ design.md 把餐品分成三类，和下面各节的对应关系：
   - **路面事件（T012）**：用同一种子的另一条 PCG32 流（stream 55）摆放，城市布局不受影响。减速带放在离路口 12–20 m 处（T014，D057：不铺满路宽，小路留一个、大路每个方向各留一个 1.2–2.0 m 的缺口，靠左、靠右或居中随机，靠路缘的缺口从马路牙子斜坡外面算起；缺口用独立的流 stream 56，不影响其他事件；两端各有 0.3 m 的横向斜坡；高 5.5 cm），坑洼主要在小路，井盖在大路，彼此和离路口至少隔 3 m。参数 `city.bump_*`、`city.pothole_*`、`city.manhole_*`，`city.road_events` = 0 时全部关掉（回归用）。
   - **占道杂物**：路边摊、乱停的单车、施工围挡。生成器按道路等级给出密度，在路缘带上随机摆放（同一种子结果相同）；碰撞体是 AABB/OBB，和楼房走同一套碰撞；渲染走实例化。
 - **交通**：车道是网格上的有向线段；汽车沿车道匀速行驶，在停止线前检查红灯和前车距离；路口只走直行和固定转向，不做寻路。
+- **红绿灯（T015，D058）**：`ride/traffic`（纯逻辑）+ `game/traffic_fx`（画法、调参、CSV 列）。哪些路口有灯：大路 × 大路一定有（地图四角的 L 形弯除外），大路 × 小路按 `traffic.light_prob`（0.4）随机，小路 × 小路没有；用同一种子的独立流 stream 57，每个路口总是取两个数（有没有灯、相位偏移），改概率不打乱相位。相位：周期 C = 2(G + Y)，路口相位偏移 φ ∈ [0, 1)，τ = (t + φC) mod C；沿 x 走的车 τ < G 绿、< G + Y 黄、其余红，沿 z 走的车整体晚 G + Y，所以两个方向互斥、红灯 = 横向的绿 + 黄（23 s）。t = 物理步数 × dt（整数计步，不累加浮点），R、Enter 不重置。每个有灯路口的每个来车方向一条停止线（路口方块边往外 `traffic.stop_line_m`，画在右半边车道）和一根灯杆：远侧右手的人行道转角，那个角不在地图上（外圈大路边的丁字路口）时依次退到远侧左手、近侧右手、近侧左手；横臂伸到来车车道中间上方。灯杆 0.3 m 见方，AABB 加进碰撞（和楼房同一套）。闯红灯：后轮着地点这一步从停止线外侧跨到内侧、横向在整条车行道以内（逆行闯进去也算，从人行道绕过不算），这一步结束时本方向是红灯，记一次；一步移动超过 1 m（重开、下一单）不判。亮着的灯格用 `instanced.frag` 的 `uUnlit`（不算光照、不加雾）单独画一次；灯箱两侧和底下有遮光板，从侧面和下面看不到横向那组灯。灯的实例（每根灯杆 10 个盒子）不剔除，和路面事件一样一次 draw call。`city.traffic_lights` = 0 时没有灯也没有灯杆（回归用）
 - **突发意外**（必做 3 种：逆行电动车、行人横穿、汽车抢道）：
   - 由一个「意外导演」统一调度：沿玩家前方的路线按距离和冷却时间决定是否触发、触发哪种，订单越靠后越密（design.md 订单表）。
   - 触发点放在玩家前方「车速 × 约 1 秒 + 制动距离」处，保证 design 要求的约 1 秒反应时间（参数进 tuning.json）。
@@ -147,8 +148,8 @@ src/
   core/   app.cpp  window  input  time(固定步长)  replay  cli  log  tuning(热重载)  rng(PCG32)
   gfx/    shader(热重载)  mesh  texture  framebuffer  camera  frustum  renderer  shadow  ibl  instancing
   box/    box_input.h  soup  fries  stain  box_scene
-  ride/   vehicle  collision  city_gen  road_surface(路面高度、轮子包络、路面事件摆放)  clutter(占道杂物)  traffic  incidents(突发意外)（导航实际放在 game/order，T013）
-  game/   order(路网、导航距离场、抽起点和目的地)  scoring  comments  session(一单的状态机：接单卡片/骑行/结算)  road_fx(路面事件的画法和 CSV 列)  scenes/(ride_flat  playtest  city  road_test  delivery …)
+  ride/   vehicle  collision  city_gen  road_surface(路面高度、轮子包络、路面事件摆放)  clutter(占道杂物)  traffic(红绿灯：摆放、相位、停止线、闯红灯判定，T015；车流 T016)  incidents(突发意外)（导航实际放在 game/order，T013）
+  game/   order(路网、导航距离场、抽起点和目的地)  scoring  comments  session(一单的状态机：接单卡片/骑行/结算)  road_fx(路面事件的画法和 CSV 列)  traffic_fx(红绿灯的画法、调参和 CSV 列，T015)  scenes/(ride_flat  playtest  city  road_test  delivery …)
   ui/     hud  settlement  debug_panels
   main.cpp
 shaders/   *.vert *.frag *.comp（按模块分子目录）
