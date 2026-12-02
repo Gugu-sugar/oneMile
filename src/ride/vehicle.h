@@ -63,6 +63,11 @@ struct VehicleParams {
     double crashLock = 3.0;         // 撞车后多久不能起步 s
     double scrapeKeep = 0.7;        // 蹭墙后车速保留的比例
     double scrapeTime = 0.04;       // 蹭墙时箱子冲击的持续时间 s
+    // ---- 和汽车相撞（T016，D059；只在传了会动的障碍物的场景里生效）----
+    double mass = 120.0;            // 玩家（人 + 电瓶车 + 箱子）的质量 kg
+    double restitution = 0.2;       // 和汽车相撞的恢复系数 e（0 = 完全不弹，1 = 完全弹性）
+    double slideDecel = 6.0;        // 被撞后滑行的减速度 m/s²（≈ 摩擦系数 0.6 × g）
+    double carFriction = 0.5;       // 和汽车接触面的摩擦系数（切向冲量 ≤ 它 × 法向冲量）
     // ---- 推车挪位（T011，D046）----
     double pushBackKmh = 3.0;       // 推车后退的最快速度 km/h
     double pushAccel = 2.0;         // 推车速度变化的快慢 m/s²
@@ -145,13 +150,23 @@ public:
         double shelfU = 0, shelfV = 0;  // 货架弹簧：箱子相对车架的位移 m、速度 m/s（沿箱子 y，0 = 静平衡）
         double shelfAcc = 0;            // 这一步货架给箱子额外的竖直加速度 m/s²
         RoadFeature feature = RoadFeature::None;  // 前后轮压着什么（前轮优先，给 CSV 看）
+        // ---- T016 和汽车相撞（D059）----
+        glm::dvec2 slideVel{0.0};  // 被撞后的滑行速度（世界 XZ）m/s：每步按 slideDecel 匀减到 0，车头方向不变
+        int hitMover = -1;         // 这一步刚撞上的汽车 MovingObb::id（−1 = 没有）
+        int carHitEvent = 0;       // 这一步和汽车：0 无，1 轻碰，2 撞车
+        int carHitCount = 0;       // 复位以来和汽车相撞（交换了动量）的次数
     };
 
     void reset(const glm::dvec3& pos = glm::dvec3(0.0), double heading = 0.0);
     // obstacles：这一步要检查碰撞的障碍物（T011）。nullptr = 不检查（旧场景），行为和 T011 之前逐位相同
     // road：路面高度（T012）。nullptr = 平地、不做悬挂和货架弹簧（旧场景），行为和 T012 之前逐位相同
+    // movers：会动、有质量的障碍物（T016：汽车，D059）。nullptr = 没有，行为和 T016 之前逐位相同
     void step(const VehicleControls& c, const VehicleParams& p, double dt, const std::vector<Aabb2>* obstacles = nullptr,
-              const RoadSurface* road = nullptr);
+              const RoadSurface* road = nullptr, const std::vector<MovingObb>* movers = nullptr);
+    // 冲量法（T016，D059）：质量 m、速度 u 的玩家和质量 M、速度 V 的汽车沿法线 n（从车指向玩家）相撞，mu 是切向摩擦系数，
+    // 返回玩家碰后的速度 u'。两边不在靠近（(u − V)·n ≥ 0）时原样返回。纯函数，单元测试手算用
+    static glm::dvec2 impulseResponse(const glm::dvec2& u, double m, const glm::dvec2& V, double M, const glm::dvec2& n,
+                                      double e, double mu = 0.0);
     // 只给测试场景用（T012 road_test）：设一个定速。之后每一步的纵向计算结束后，车速直接设成 v；
     // 传负数取消。游戏场景不调用
     void overrideSpeed(double v) { m_speedOverride = v; }
@@ -190,6 +205,10 @@ private:
     // ---- T011 碰撞 ----
     void resolveCollisions(const VehicleParams& p, const std::vector<Aabb2>& obstacles);
     bool m_inContact = false;     // 上一步是否贴着障碍物（只在「刚碰上」的那一步判撞车 / 蹭墙）
+    // ---- T016 汽车 ----
+    void resolveMovers(const VehicleParams& p, const std::vector<MovingObb>& movers);
+    void startPulse(const glm::dvec2& dv, double pulseT);
+    std::vector<int> m_moverTouching;  // 上一步贴着的汽车 id（只在刚碰上那一步交换动量，D061）
     int m_linSkip = 0;            // 接下来几步不做线加速度的差分（轨迹在碰撞那一步有折角，差分会出尖峰）
     glm::dvec3 m_pulseDv{0.0};    // 冲击脉冲：总速度变化（世界坐标）
     double m_pulseT = 0;          // 脉冲总时长 s

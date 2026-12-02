@@ -34,6 +34,17 @@ struct Contact {
 // 4 根轴上都重叠 → 相交。重叠量最小的那根轴就是「最省力的推出方向」，重叠量就是穿透深度。
 // 只碰到边（重叠量 = 0）不算相交。
 bool obbVsAabb(const Obb2& a, const Aabb2& b, Contact& out);
+// OBB 对 OBB（T016：车对汽车，两个都会转）：测两个盒子各自的两根边法线，共 4 根轴。
+// 约定和 obbVsAabb 相同：法线从 b 指向 a，a 沿法线移动 depth 刚好分开；只碰到边不算相交
+bool obbVsObb(const Obb2& a, const Obb2& b, Contact& out);
+
+// 会动、有质量的障碍物（T016：汽车）。碰撞时按冲量法和玩家交换动量（D059）
+struct MovingObb {
+    Obb2 box;
+    glm::dvec2 vel{0.0};  // 世界 XZ 的速度 m/s
+    double mass = 1200.0; // kg
+    int id = -1;          // 由提供者自己定（车流里是车的编号）
+};
 
 // 城市的碰撞体：每栋楼底面一个 AABB，再加地图四周 4 堵边界墙（厚 thickness，贴在地图外沿外侧）
 std::vector<Aabb2> cityColliders(const CityLayout& city, double wallThickness = 5.0);

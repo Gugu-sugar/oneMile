@@ -1,0 +1,6 @@
+# T016 闯红灯被车撞：种子 1 出生点一路加速往北，第 633 步约 40 km/h 闯红灯进路口，被横向开来的车撞上。
+# 期望：ride.car_hit = 2（撞车）、锁 3 秒、ride.slide_speed ≈ 11.3 m/s 滑出去后停住；被撞的车（cars.hit_id）停 3 秒；city.max_pen_cm ≈ 0
+{"format":"delivery-replay","version":1,"scene":"city","tuningHash":"","seed":1}
+0 W
+700 -
+1200 END

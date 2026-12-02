@@ -1,0 +1,6 @@
+# T016 车流排队：种子 1 出生点（中间大路右侧车道，正好在车道带上）停着不动 40 秒。
+# 期望：后面开来的车在玩家身后约 2.7 m（保险杠到车身）停下排队、不撞上来（cars.nearest_m 降到约 3.6 后不再变小，cars.hits = 0）；
+# 全城的车在红灯前停、绿灯走（cars.stopped 随灯变化）
+{"format":"delivery-replay","version":1,"scene":"city","tuningHash":"","seed":1}
+0 -
+4800 END

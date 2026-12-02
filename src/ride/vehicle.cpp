@@ -64,6 +64,11 @@ const std::vector<VehicleParamSpec>& vehicleParamSpecs() {
         {"ride.crash_lock", &P::crashLock, 0.0, 10.0, "撞车后多久不能起步 s"},
         {"ride.scrape_keep", &P::scrapeKeep, 0.0, 1.0, "蹭墙后车速保留的比例"},
         {"ride.scrape_time", &P::scrapeTime, 0.01, 0.5, "蹭墙时箱子冲击的持续时间 s"},
+        // T016 和汽车相撞（D059：按冲量法交换动量）
+        {"ride.mass", &P::mass, 30.0, 400.0, "玩家（人 + 电瓶车 + 箱子）的质量 kg：越轻被车撞得越远"},
+        {"ride.restitution", &P::restitution, 0.0, 1.0, "和汽车相撞的恢复系数 e：碰后分开的速度 = e × 碰前接近的速度"},
+        {"ride.slide_decel", &P::slideDecel, 0.5, 15.0, "被车撞后滑行的减速度 m/s²（≈ 摩擦系数 × g）：越大滑得越短"},
+        {"ride.car_friction", &P::carFriction, 0.0, 1.5, "和汽车接触面的摩擦系数：斜着撞上车身时，沿车身方向的速度被摩擦掉多少（0 = 不摩擦）"},
         {"ride.push_back_kmh", &P::pushBackKmh, 0.5, 8.0, "推车：后退的最快速度 km/h（停稳后再按 S 进入推车，W 上车）"},
         {"ride.push_accel", &P::pushAccel, 0.2, 10.0, "推车：速度变化的快慢 m/s²"},
         {"ride.push_turn_deg", &P::pushTurnDeg, 5.0, 180.0, "推车：A/D 原地转车头的最快角速度 °/s"},
@@ -118,6 +123,7 @@ void Vehicle::reset(const glm::dvec3& pos, double heading) {
     m_suspInit = false;
     m_shelfEPrev = 0;
     m_speedOverride = -1;
+    m_moverTouching.clear();
 }
 
 Obb2 Vehicle::bodyObb(const State& s) {
@@ -240,9 +246,11 @@ void Vehicle::stepSteerDynamic(const VehicleControls& c, const VehicleParams& p,
 }
 
 void Vehicle::step(const VehicleControls& in, const VehicleParams& p, double dt, const std::vector<Aabb2>* obstacles,
-                   const RoadSurface* road) {
+                   const RoadSurface* road, const std::vector<MovingObb>* movers) {
     State& s = m_s;
     s.contactEvent = 0;
+    s.hitMover = -1;
+    s.carHitEvent = 0;
     const glm::dvec3 pos0 = s.pos;     // T012：悬挂按这一步内插值的位置采路面
     const double heading0 = s.heading;
 
@@ -329,7 +337,23 @@ void Vehicle::step(const VehicleControls& in, const VehicleParams& p, double dt,
     const glm::dvec3 forward(-std::sin(s.heading), 0.0, -std::cos(s.heading));
     s.pos += forward * ((s.speed + s.pushSpeed) * dt);
 
-    // ---- 6. 碰撞（T011）：必须在算箱子输入之前，推出墙外的位移才不会被差分成假加速度 ----
+    // ---- 5b. 被车撞后的滑行（T016，D059）：沿 slideVel 平移，大小按 slideDecel 匀减到 0，车头方向不变。
+    // 不滑行时整段跳过，和 T016 之前逐位相同。用这一步的平均速度（梯形）积分，停下那一步不会冲过头
+    if (s.slideVel.x != 0.0 || s.slideVel.y != 0.0) {
+        const double v0 = glm::length(s.slideVel);
+        const double v1 = std::max(0.0, v0 - p.slideDecel * dt);
+        const double tStop = std::min(dt, v0 / p.slideDecel);  // 这一步里滑了多久（中途停下时 < dt）
+        const double dist = 0.5 * (v0 + v1) * tStop;
+        const glm::dvec2 dir = s.slideVel / v0;
+        s.pos.x += dir.x * dist;
+        s.pos.z += dir.y * dist;
+        s.slideVel = dir * v1;
+    }
+
+    // ---- 6. 碰撞：必须在算箱子输入之前，推出墙外的位移才不会被差分成假加速度 ----
+    // T016：先处理汽车（会动、有质量，按动量交换），再处理楼和墙（T011）。被车撞出去以后紧接着撞墙，也是这个顺序
+    if (movers && !movers->empty()) resolveMovers(p, *movers);
+    else m_moverTouching.clear();
     if (obstacles) resolveCollisions(p, *obstacles);
 
     // ---- 7. 悬挂（T012）：水平位置定下来以后，再算车身的起伏和俯仰 ----
@@ -486,8 +510,18 @@ void Vehicle::resolveCollisions(const VehicleParams& p, const std::vector<Aabb2>
                                                           : glm::dvec2(0.0, normal.y > 0 ? 1.0 : -1.0);
         const glm::dvec2 fwd(-std::sin(s.heading), -std::cos(s.heading));
         const double vScalar = s.speed + s.pushSpeed;  // 沿车头方向的速度（推车后退时为负）
-        const glm::dvec2 vel = fwd * vScalar;
+        // T016：被车撞出去、还在滑行时，判轻重的速度要算上滑行速度。不滑行时不加（逐位不变）
+        const bool sliding = s.slideVel.x != 0.0 || s.slideVel.y != 0.0;
+        glm::dvec2 vel = fwd * vScalar;
+        if (sliding) vel += s.slideVel;
         const double vn = -glm::dot(vel, normal);
+        if (sliding) {
+            // 滑行撞墙：撞车 → 滑行停住；蹭墙 → 去掉朝墙的分量，再打折。一直顶着墙时也去掉朝墙的分量
+            const double sn = glm::dot(s.slideVel, normal);
+            const bool crash = !m_inContact && vn > 0.0 && vn >= p.crashSpeed && !s.walking;
+            if (crash) s.slideVel = glm::dvec2(0.0);
+            else if (sn < 0.0) s.slideVel = (s.slideVel - sn * normal) * (m_inContact ? 1.0 : p.scrapeKeep);
+        }
         if (!m_inContact && vn > 0.0) {
             // ② 刚碰上：判轻重
             glm::dvec2 dv;
@@ -524,6 +558,138 @@ void Vehicle::resolveCollisions(const VehicleParams& p, const std::vector<Aabb2>
     // 迟滞：真碰上了才算「贴着」，之后只要还在 2 cm 以内就一直算贴着。
     // 不能只看 nearWall：那样车在碰上之前的一步就被算成贴着，真正碰上的那一步反而不判轻重
     m_inContact = touched || (m_inContact && nearWall);
+}
+
+// ===== T016 和汽车相撞：冲量法交换动量（D059，算法见 docs/algorithms/collision.md「和汽车相撞」）=====
+//
+// 两个物体沿碰撞法线 n（单位向量，从车指向玩家）相撞，只在 n 方向上有相互作用力（不算摩擦）。
+// 设玩家质量 m、碰前速度 u，汽车质量 M、速度 V，接近速度 v_rel = (u − V)·n < 0。
+// 碰撞给玩家一个冲量 j·n、给汽车 −j·n（牛顿第三定律，所以总动量 m·u + M·V 守恒），
+// 再要求碰后的分离速度 = −e × 碰前的接近速度（恢复系数 e 的定义）：
+//     (u' − V')·n = −e·v_rel，u' = u + (j/m)·n，V' = V − (j/M)·n
+//  ⇒ j = −(1 + e)·v_rel / (1/m + 1/M)
+// M ≫ m 时 1/M → 0，j ≈ −(1 + e)·m·v_rel：玩家像撞上一堵会动的墙。
+//
+// 切向摩擦（库仑，mu）：接触面上还有一个沿切线、阻碍两边相对滑动的冲量，大小不超过 mu·j。
+// 没有它时，玩家斜着撞上车身侧面，会保留沿车身方向的全部速度滑出去十几米（T016 实测，见卡片实施记录）。
+// 让相对切向速度 v_t 完全消失需要的冲量是 |v_t| / (1/m + 1/M)，取它和 mu·j 里小的那个。
+glm::dvec2 Vehicle::impulseResponse(const glm::dvec2& u, double m, const glm::dvec2& V, double M, const glm::dvec2& n,
+                                    double e, double mu) {
+    const glm::dvec2 rel = u - V;
+    const double vRel = glm::dot(rel, n);
+    if (vRel >= 0.0) return u;  // 已经在分开（或者相对静止），不加冲量
+    const double invMass = 1.0 / m + 1.0 / M;
+    const double j = -(1.0 + e) * vRel / invMass;
+    glm::dvec2 out = u + n * (j / m);
+    const glm::dvec2 vt = rel - n * vRel;  // 相对速度的切向部分
+    const double vtLen = glm::length(vt);
+    if (mu > 0.0 && vtLen > 1e-9) {
+        const double jt = std::min(mu * j, vtLen / invMass);
+        out -= vt / vtLen * (jt / m);
+    }
+    return out;
+}
+
+void Vehicle::startPulse(const glm::dvec2& dv, double pulseT) {
+    // 和 T011 一样：速度变化 Δv 不靠位置差分传给箱子，而是一个半正弦冲击脉冲，接下来两步不做差分
+    m_pulseDv = glm::dvec3(dv.x, 0.0, dv.y);
+    m_pulseT = pulseT;
+    m_pulseAge = 0;
+    m_linSkip = 2;
+}
+
+void Vehicle::resolveMovers(const VehicleParams& p, const std::vector<MovingObb>& movers) {
+    constexpr double kSkin = 1e-3;
+    constexpr double kContactMargin = 0.02;
+    State& s = m_s;
+
+    // ① 推出：汽车由车流控制，不被玩家推动，所以位置修正全部给玩家。最多 4 次，每次推出最深的那辆
+    struct Hit { int idx; glm::dvec2 normal; };
+    std::vector<Hit> hits;
+    for (int iter = 0; iter < 4; ++iter) {
+        const Obb2 body = bodyObb(s);
+        int best = -1;
+        Contact bc;
+        for (size_t i = 0; i < movers.size(); ++i) {
+            Contact c;
+            if (obbVsObb(body, movers[i].box, c) && (best < 0 || c.depth > bc.depth)) {
+                best = static_cast<int>(i);
+                bc = c;
+            }
+        }
+        if (best < 0) break;
+        s.pos.x += bc.normal.x * (bc.depth + kSkin);
+        s.pos.z += bc.normal.y * (bc.depth + kSkin);
+        bool seen = false;
+        for (const Hit& h : hits) seen = seen || h.idx == best;
+        if (!seen) hits.push_back({best, bc.normal});  // 每辆车记第一次的法线
+    }
+
+    // ② 动量交换：只在「刚碰上」的那一步做（上一步没贴着这辆车）。之后一直贴着时只推出，并去掉朝车里的速度，
+    // 不然玩家贴着一辆车会每一步都挨一次冲量（D061）
+    const glm::dvec2 fwd(-std::sin(s.heading), -std::cos(s.heading));
+    for (const Hit& h : hits) {
+        const MovingObb& mo = movers[static_cast<size_t>(h.idx)];
+        const glm::dvec2 n = h.normal;
+        const glm::dvec2 u = fwd * (s.speed + s.pushSpeed) + s.slideVel;
+        bool touching = false;
+        for (int id : m_moverTouching) touching = touching || id == mo.id;
+        const double vRel = glm::dot(u - mo.vel, n);
+        if (!touching && vRel < 0.0) {
+            const glm::dvec2 u2 = impulseResponse(u, p.mass, mo.vel, mo.mass, n, p.restitution, p.carFriction);
+            const bool crash = -vRel >= p.crashSpeed && !s.walking;
+            if (crash) {
+                // 撞车：锁定，骑行车速归零，碰后的整个速度都交给滑行（被撞出去）
+                s.speed = 0;
+                s.throttle = 0;
+                s.pushSpeed = 0;
+                s.slideVel = u2;
+                s.crashTimer = p.crashLock;
+                ++s.crashCount;
+                s.contactEvent = 2;
+                s.carHitEvent = 2;
+                startPulse(u2 - u, p.crashTime);
+                m_crashImpulse = glm::length(u2 - u);
+            } else {
+                // 轻碰：不锁定。碰后速度沿车头的部分还给车速（不能倒车），其余交给滑行
+                const double along = s.walking ? 0.0 : std::max(0.0, glm::dot(u2, fwd));
+                s.speed = along;
+                s.pushSpeed = 0;
+                s.slideVel = u2 - fwd * along;
+                if (s.contactEvent == 0) s.contactEvent = 1;
+                s.carHitEvent = std::max(s.carHitEvent, 1);
+                ++s.scrapeCount;
+                startPulse(u2 - u, p.scrapeTime);
+            }
+            s.hitMover = mo.id;
+            ++s.carHitCount;
+        } else if (vRel < 0.0) {
+            // 一直贴着、还在往车里挤：去掉朝车里的那部分速度（相对车）
+            const double sn = glm::dot(s.slideVel - mo.vel, n);
+            if (sn < 0.0) s.slideVel -= n * sn;
+            if (glm::dot(fwd, n) < -0.7071) {  // 车头顶着车（夹角 < 45°）：骑行车速清零，和顶墙一样
+                s.speed = 0;
+                s.pushSpeed = 0;
+            }
+        }
+    }
+
+    // ③ 记下这一步贴着哪些车，下一步不再对它们交换动量。和 T011 贴墙的迟滞一样：
+    // 这一步真碰上了 → 贴着；上一步就贴着、推出后还在 2 cm 以内 → 继续贴着。
+    // 不能只看「2 cm 以内」：那样车在碰上之前的一步就被算成贴着，真正碰上的那一步反而不交换动量
+    Obb2 nearBox = bodyObb(s);
+    nearBox.halfU += kContactMargin;
+    nearBox.halfV += kContactMargin;
+    std::vector<int> next;
+    for (const Hit& h : hits) next.push_back(movers[static_cast<size_t>(h.idx)].id);
+    for (int id : m_moverTouching) {
+        for (const MovingObb& mo : movers) {
+            Contact c;
+            if (mo.id == id && std::find(next.begin(), next.end(), id) == next.end() && obbVsObb(nearBox, mo.box, c))
+                next.push_back(id);
+        }
+    }
+    m_moverTouching = std::move(next);
 }
 
 // 箱子的运动 = 车身的刚体运动在「箱子中心」这一点的表现。

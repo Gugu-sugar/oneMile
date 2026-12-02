@@ -2,12 +2,14 @@
 #include <cstdint>
 #include <vector>
 
+#include "game/cars_fx.h"
 #include "game/road_fx.h"
 #include "game/traffic_fx.h"
 #include "game/scenes/ride_flat.h"
 #include "gfx/instancing.h"
 #include "ride/city_gen.h"
 #include "ride/collision.h"
+#include "ride/cars.h"
 #include "ride/traffic.h"
 
 namespace game {
@@ -37,6 +39,8 @@ protected:
     void drawWorld() override;
     // T011 碰撞
     const std::vector<ride::Aabb2>* obstacles() const override { return &m_colliders; }
+    // T016 汽车：没有车时返回 nullptr（回归用：和 T016 之前逐位相同）
+    const std::vector<ride::MovingObb>* movers() const override { return m_movers.empty() ? nullptr : &m_movers; }
     glm::vec3 clipCamera(const glm::vec3& from, const glm::vec3& eye) const override;
     void drawPhoneContents() override;
     // T012 路面：city.road_events = 0 时返回 nullptr（回归用：和 T012 之前逐位相同）
@@ -47,6 +51,8 @@ protected:
     const ride::TrafficLights& trafficLights() const { return m_lights; }
     double simTime() const { return m_simTime; }  // 场景的物理时间 s（步数 × dt；R、Enter 不重置）
     const ride::RedRunDetector& redRuns() const { return m_redRun; }
+    // T016 车流（以后的骑手群、交警路口也读它）
+    const ride::CarTraffic& carTraffic() const { return m_cars; }
 
 private:
     ride::CityParams readCityParams() const;
@@ -54,6 +60,7 @@ private:
     void rebuildRoad(const ride::RoadParams& p);
     void regenerate(const ride::CityParams& p);
     void rebuildTraffic(const ride::TrafficParams& p);  // T015：摆灯、重建灯的实例和碰撞体
+    void rebuildCars(const ride::CarParams& p);         // T016：建车道图、撒车（灯或城市变了也要重建）
     bool debugView() const;
 
     // 一批要画的实例和它们的包围球（世界坐标），生成城市时算好，每帧只做剔除
@@ -83,6 +90,13 @@ private:
     long long m_steps = 0;    // 物理步数（灯的时钟；不累加浮点）
     double m_simTime = 0.0;   // = m_steps × dt
     std::vector<gfx::InstanceData> m_trafficStatic, m_trafficLamps;
+    // T016 车流
+    ride::CarParams m_carParams;
+    ride::CarTraffic m_cars;
+    std::vector<ride::MovingObb> m_movers;  // 这一步给 Vehicle::step 的会动障碍（车流先走以后的位置）
+    std::vector<CarPose> m_carPrev;          // 上一步每辆车的位置（渲染插值）
+    CarRenderer m_carRenderer;
+    double m_alpha = 1.0;                    // 这一帧的渲染插值系数
     bool m_debugToggle = false;  // F2
 
     // GL 资源
@@ -100,6 +114,7 @@ private:
     } m_cityCols;
     RoadMetrics m_roadCols;  // T012
     TrafficMetrics m_trafficCols;  // T015
+    CarMetrics m_carCols;          // T016
 };
 
 }  // namespace game

@@ -31,6 +31,28 @@ bool obbVsAabb(const Obb2& a, const Aabb2& b, Contact& out) {
     return true;
 }
 
+bool obbVsObb(const Obb2& a, const Obb2& b, Contact& out) {
+    // 和 obbVsAabb 同一个分离轴测试，只是 b 的两根轴不再是世界的 x、z，而是 b.u、b.v
+    const glm::dvec2 d = a.center - b.center;  // 从 b 的中心指向 a 的中心
+    const glm::dvec2 axes[4] = {b.u, b.v, a.u, a.v};
+    double best = std::numeric_limits<double>::max();
+    glm::dvec2 bestAxis(0.0);
+    for (const glm::dvec2& ax : axes) {
+        const double ra = a.halfU * std::abs(glm::dot(a.u, ax)) + a.halfV * std::abs(glm::dot(a.v, ax));
+        const double rb = b.halfU * std::abs(glm::dot(b.u, ax)) + b.halfV * std::abs(glm::dot(b.v, ax));
+        const double dist = glm::dot(d, ax);
+        const double overlap = ra + rb - std::abs(dist);
+        if (overlap <= 0.0) return false;
+        if (overlap < best) {
+            best = overlap;
+            bestAxis = dist < 0.0 ? -ax : ax;
+        }
+    }
+    out.normal = bestAxis;
+    out.depth = best;
+    return true;
+}
+
 std::vector<Aabb2> cityColliders(const CityLayout& city, double t) {
     std::vector<Aabb2> out;
     out.reserve(city.volumes.size() + 4);

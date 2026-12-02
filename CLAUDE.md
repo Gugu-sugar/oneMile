@@ -79,6 +79,7 @@ $E --scene city --seed 2                                   # 城市（T010）：
 $E --scene road_test --replay tests/replays/road_test_sweep.txt --fast --hidden --log out/sweep.csv  # 测试跑道（T012）：10–40 km/h 过减速带、坑洼、马路牙子
 $E --scene delivery --replay tests/replays/delivery_full.txt --fast --hidden --log out/full.csv  # 一单闭环（T013）：接单卡片 → 导航 → 光圈停稳 → 结算；不带回放就是自己玩（R 重来这一单，Enter 下一单）
 $E --scene city --replay tests/replays/city_light_wait.txt --fast --hidden --log out/wait.csv  # 红绿灯（T015）：等红灯；CSV 看 traffic.*，city 和 delivery 都有灯，F1 面板显示前方灯色和闯红灯次数
+$E --scene city --replay tests/replays/city_car_hit.txt --fast --hidden --log out/hit.csv  # 车流（T016）：闯红灯被车撞；CSV 看 cars.* 和 ride.car_hit / ride.slide_speed；tuning cars.enabled = 0 关掉车流
 # 注意：回放文件头里的 scene 只用来对照报 WARN，不会自动切场景，回放别的场景时一定要带 --scene
 # 打包试玩包（产物在 out/playtest_pack/，单独的构建目录，不影响日常开发）
 "$CM" -S . -B build/playtest -G "Visual Studio 18 2026" -A x64 -DDELIVERY_PACK=ON

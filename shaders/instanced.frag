@@ -20,6 +20,9 @@ uniform float uOverrideAlpha;
 // T015：= 1 时是「自己发光」的东西（亮着的红绿灯格）：不算光照、不加雾，颜色原样输出。
 // 默认 0（没设过的 uniform 是 0），其他物体的画法不变
 uniform float uUnlit;
+// T016：= 1 时双面光照（dream car 的曲面片法线有的朝里，原作业用 GL_LIGHT_MODEL_TWO_SIDE）：
+// 法线背对相机时翻过来。默认 0，其他物体不变
+uniform float uTwoSided;
 
 void main() {
     if (uUnlit > 0.5) {
@@ -27,6 +30,7 @@ void main() {
         return;
     }
     vec3 n = normalize(vNormal);
+    if (uTwoSided > 0.5 && dot(n, uCamPos - vWorldPos) < 0.0) n = -n;
     float diffuse = max(dot(n, uLightDir), 0.0);
     vec3 ambient = mix(uAmbientGround, uAmbientSky, n.y * 0.5 + 0.5);
     vec3 albedo = uOverrideAlpha > 0.0 ? uOverrideColor : vColor;
