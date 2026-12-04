@@ -1,5 +1,7 @@
 #pragma once
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "core/rng.h"
 
@@ -22,6 +24,9 @@ struct CliArgs {
     bool playtest = false;          // 试玩模式（T009）：进试玩场景、自动录制、隐藏调试界面
     unsigned long long seed = kDefaultSeed;  // 场景 PRNG 的种子（T010，城市布局）；回放时以文件头为准
     bool seedGiven = false;         // 命令行里显式给了 --seed
+    // --set 组.名=值（可多次）：本次运行临时覆盖 tuning，不写回文件（Q40、D063）。
+    // 用途：回归旧回放时关掉后来加的东西，比如 --set cars.enabled=0
+    std::vector<std::pair<std::string, double>> sets;
     bool help = false;
 };
 

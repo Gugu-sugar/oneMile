@@ -41,6 +41,11 @@ public:
     double f(const std::string& key) const;
     std::array<double, 3> color(const std::string& key) const;
 
+    // 命令行 --set（Q40、D063）：本次运行临时覆盖。f() 和 def() 优先返回覆盖值；
+    // 覆盖值不进 entries，所以 save() 不会把它写回文件，热重载也不会冲掉它。
+    void setOverride(const std::string& key, double value) { m_overrides[key] = value; }
+    const std::map<std::string, double>& overrides() const { return m_overrides; }
+
     // 面板用：直接改值并标记为「面板改过」
     std::map<std::string, Entry>& entries() { return m_entries; }
     void markEdited(const std::string& key);
@@ -65,6 +70,7 @@ private:
     void applyJson(const void* json);  // nlohmann::json*，避免在头文件里引入 json
 
     std::map<std::string, Entry> m_entries;  // 键为 "组.名"；std::map 保证遍历和保存时顺序稳定
+    std::map<std::string, double> m_overrides;  // --set 的临时覆盖
     std::string m_path;
     std::filesystem::file_time_type m_mtime{};
     bool m_dirty = false;

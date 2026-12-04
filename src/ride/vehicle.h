@@ -6,6 +6,7 @@
 
 #include "box/box_input.h"
 #include "ride/collision.h"
+#include "ride/rigid2d.h"
 #include "ride/road_surface.h"
 
 namespace ride {
@@ -155,14 +156,22 @@ public:
         int hitMover = -1;         // 这一步刚撞上的汽车 MovingObb::id（−1 = 没有）
         int carHitEvent = 0;       // 这一步和汽车：0 无，1 轻碰，2 撞车
         int carHitCount = 0;       // 复位以来和汽车相撞（交换了动量）的次数
+        // ---- T017 和占道杂物相撞（双向：杂物被撞开、打转，D065）----
+        int hitBody = -1;          // 这一步刚撞上的杂物编号（DynBodies::bodies 的下标，−1 = 没有）
+        int clutterHitEvent = 0;   // 这一步和杂物：0 无，1 轻碰，2 撞车（按玩家自己的 |Δv| 判，默认假设 6）
+        int clutterHitCount = 0;   // 复位以来「刚碰上」杂物的次数
+        double clutterDv = 0;      // 最近一次刚碰上杂物时玩家的 |Δv| m/s（给 CSV 和自测看）
     };
 
     void reset(const glm::dvec3& pos = glm::dvec3(0.0), double heading = 0.0);
     // obstacles：这一步要检查碰撞的障碍物（T011）。nullptr = 不检查（旧场景），行为和 T011 之前逐位相同
     // road：路面高度（T012）。nullptr = 平地、不做悬挂和货架弹簧（旧场景），行为和 T012 之前逐位相同
     // movers：会动、有质量的障碍物（T016：汽车，D059）。nullptr = 没有，行为和 T016 之前逐位相同
+    // bodies：会被撞开的刚体（T017：占道杂物）。可写：玩家撞上时直接改它们的速度和位置（双向）。
+    //         nullptr = 没有，行为和 T017 之前逐位相同
     void step(const VehicleControls& c, const VehicleParams& p, double dt, const std::vector<Aabb2>* obstacles = nullptr,
-              const RoadSurface* road = nullptr, const std::vector<MovingObb>* movers = nullptr);
+              const RoadSurface* road = nullptr, const std::vector<MovingObb>* movers = nullptr,
+              DynBodies* bodies = nullptr);
     // 冲量法（T016，D059）：质量 m、速度 u 的玩家和质量 M、速度 V 的汽车沿法线 n（从车指向玩家）相撞，mu 是切向摩擦系数，
     // 返回玩家碰后的速度 u'。两边不在靠近（(u − V)·n ≥ 0）时原样返回。纯函数，单元测试手算用
     static glm::dvec2 impulseResponse(const glm::dvec2& u, double m, const glm::dvec2& V, double M, const glm::dvec2& n,
@@ -209,6 +218,9 @@ private:
     void resolveMovers(const VehicleParams& p, const std::vector<MovingObb>& movers);
     void startPulse(const glm::dvec2& dv, double pulseT);
     std::vector<int> m_moverTouching;  // 上一步贴着的汽车 id（只在刚碰上那一步交换动量，D061）
+    // ---- T017 杂物 ----
+    void resolveBodies(const VehicleParams& p, DynBodies& db);
+    std::vector<int> m_bodyTouching;   // 上一步贴着的杂物编号（刚碰上才给冲击脉冲，一直贴着只推着走）
     int m_linSkip = 0;            // 接下来几步不做线加速度的差分（轨迹在碰撞那一步有折角，差分会出尖峰）
     glm::dvec3 m_pulseDv{0.0};    // 冲击脉冲：总速度变化（世界坐标）
     double m_pulseT = 0;          // 脉冲总时长 s

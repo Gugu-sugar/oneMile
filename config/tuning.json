@@ -587,6 +587,267 @@
       "desc": "1 = 有红绿灯（T015）；0 = 一盏都没有，灯杆的碰撞也没有（回归用）"
     }
   },
+  "clutter": {
+    "bike_max": {
+      "value": 6.0,
+      "min": 1.0,
+      "max": 12.0,
+      "desc": "一排单车最多几辆"
+    },
+    "bike_min": {
+      "value": 2.0,
+      "min": 1.0,
+      "max": 12.0,
+      "desc": "一排单车最少几辆"
+    },
+    "bin_max": {
+      "value": 4.0,
+      "min": 1.0,
+      "max": 6.0,
+      "desc": "垃圾点最多几个桶"
+    },
+    "bin_min": {
+      "value": 2.0,
+      "min": 1.0,
+      "max": 6.0,
+      "desc": "垃圾点最少几个桶"
+    },
+    "carton_max": {
+      "value": 6.0,
+      "min": 1.0,
+      "max": 12.0,
+      "desc": "纸箱堆最多几个"
+    },
+    "carton_min": {
+      "value": 2.0,
+      "min": 1.0,
+      "max": 12.0,
+      "desc": "纸箱堆最少几个"
+    },
+    "decel_bag": {
+      "value": 8.0,
+      "min": 0.5,
+      "max": 20.0,
+      "desc": "垃圾袋被撞开后的滑行减速度 m/s²（地面摩擦；滑出距离 = v² / 2a）"
+    },
+    "decel_barrier": {
+      "value": 5.0,
+      "min": 0.5,
+      "max": 20.0,
+      "desc": "围挡被撞开后的滑行减速度 m/s²（地面摩擦；滑出距离 = v² / 2a）"
+    },
+    "decel_bike": {
+      "value": 4.0,
+      "min": 0.5,
+      "max": 20.0,
+      "desc": "单车被撞开后的滑行减速度 m/s²（地面摩擦；滑出距离 = v² / 2a）"
+    },
+    "decel_bin": {
+      "value": 3.0,
+      "min": 0.5,
+      "max": 20.0,
+      "desc": "垃圾桶被撞开后的滑行减速度 m/s²（地面摩擦；滑出距离 = v² / 2a）"
+    },
+    "decel_carton": {
+      "value": 5.0,
+      "min": 0.5,
+      "max": 20.0,
+      "desc": "纸箱被撞开后的滑行减速度 m/s²（地面摩擦；滑出距离 = v² / 2a）"
+    },
+    "decel_cone": {
+      "value": 5.0,
+      "min": 0.5,
+      "max": 20.0,
+      "desc": "雪糕筒被撞开后的滑行减速度 m/s²（地面摩擦；滑出距离 = v² / 2a）"
+    },
+    "decel_stool": {
+      "value": 5.0,
+      "min": 0.5,
+      "max": 20.0,
+      "desc": "塑料凳被撞开后的滑行减速度 m/s²（地面摩擦；滑出距离 = v² / 2a）"
+    },
+    "draw_dist": {
+      "value": 150.0,
+      "min": 20.0,
+      "max": 600.0,
+      "desc": "离玩家多远以外的杂物不画 m（只影响画面）"
+    },
+    "enabled": {
+      "value": 1.0,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "1 = 有占道杂物（T017）；0 = 一件都没有（回归用）"
+    },
+    "event_clear_m": {
+      "value": 3.0,
+      "min": 0.0,
+      "max": 10.0,
+      "desc": "杂物离减速带、坑洼、井盖至少多远 m"
+    },
+    "friction": {
+      "value": 0.5,
+      "min": 0.0,
+      "max": 2.0,
+      "desc": "碰撞时接触面的库仑摩擦系数（擦边撞时决定杂物转多快）"
+    },
+    "group_gap_m": {
+      "value": 2.0,
+      "min": 0.0,
+      "max": 20.0,
+      "desc": "同一侧相邻两组杂物至少隔多远 m"
+    },
+    "junction_clear_m": {
+      "value": 6.0,
+      "min": 0.0,
+      "max": 30.0,
+      "desc": "杂物离路口方块边至少多远 m（停止线、灯杆都在这里面）"
+    },
+    "lane_band_m": {
+      "value": 3.4,
+      "min": 0.0,
+      "max": 10.0,
+      "desc": "大路上离中线这么近的是车道带，杂物不伸进来 m"
+    },
+    "major_groups": {
+      "value": 0.4,
+      "min": 0.0,
+      "max": 5.0,
+      "desc": "大路每段路平均几组杂物"
+    },
+    "mass_bag": {
+      "value": 3.0,
+      "min": 0.2,
+      "max": 200.0,
+      "desc": "垃圾袋的质量 kg（D059：越重越难撞开，玩家自己的 |Δv| ≥ ride.crash_speed 算撞车）"
+    },
+    "mass_barrier": {
+      "value": 40.0,
+      "min": 0.2,
+      "max": 200.0,
+      "desc": "围挡的质量 kg（D059：越重越难撞开，玩家自己的 |Δv| ≥ ride.crash_speed 算撞车）"
+    },
+    "mass_bike": {
+      "value": 15.0,
+      "min": 0.2,
+      "max": 200.0,
+      "desc": "单车的质量 kg（D059：越重越难撞开，玩家自己的 |Δv| ≥ ride.crash_speed 算撞车）"
+    },
+    "mass_bin": {
+      "value": 20.0,
+      "min": 0.2,
+      "max": 200.0,
+      "desc": "垃圾桶的质量 kg（D059：越重越难撞开，玩家自己的 |Δv| ≥ ride.crash_speed 算撞车）"
+    },
+    "mass_carton": {
+      "value": 3.0,
+      "min": 0.2,
+      "max": 200.0,
+      "desc": "纸箱（最大的）的质量 kg（D059：越重越难撞开，玩家自己的 |Δv| ≥ ride.crash_speed 算撞车）"
+    },
+    "mass_carton_min": {
+      "value": 1.0,
+      "min": 0.2,
+      "max": 50.0,
+      "desc": "最小的纸箱的质量 kg（纸箱按体积在它和 mass_carton 之间）"
+    },
+    "mass_cone": {
+      "value": 3.0,
+      "min": 0.2,
+      "max": 200.0,
+      "desc": "雪糕筒的质量 kg（D059：越重越难撞开，玩家自己的 |Δv| ≥ ride.crash_speed 算撞车）"
+    },
+    "mass_stool": {
+      "value": 1.0,
+      "min": 0.2,
+      "max": 200.0,
+      "desc": "塑料凳的质量 kg（D059：越重越难撞开，玩家自己的 |Δv| ≥ ride.crash_speed 算撞车）"
+    },
+    "mid_free_m": {
+      "value": 2.5,
+      "min": 1.0,
+      "max": 4.0,
+      "desc": "摆在小路中间的组，两侧各至少留多宽的通路 m（小路宽 8 m）"
+    },
+    "mid_jitter_m": {
+      "value": 1.0,
+      "min": 0.0,
+      "max": 3.0,
+      "desc": "摆在小路中间的组，中心随机偏离中线最多多少 m"
+    },
+    "min_free_m": {
+      "value": 3.0,
+      "min": 1.0,
+      "max": 10.0,
+      "desc": "每个横截面至少留多宽的通路 m（两侧杂物之间）"
+    },
+    "minor_groups": {
+      "value": 2.0,
+      "min": 0.0,
+      "max": 5.0,
+      "desc": "小路每段路平均几组杂物（两侧合计；design：小路又窄又乱；1.2 → 2.0，人定，D069）",
+      "_owner": "human"
+    },
+    "minor_middle": {
+      "value": 1.0,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "1 = 小路上的单车排、施工区、纸箱堆摆在路中间附近（D068）；0 = 都贴路缘（T017 原样）"
+    },
+    "restitution": {
+      "value": 0.2,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "碰撞恢复系数 e（玩家、汽车、杂物之间和杂物撞墙）"
+    },
+    "spawn_clear_m": {
+      "value": 20.0,
+      "min": 0.0,
+      "max": 100.0,
+      "desc": "杂物离出生点至少多远 m"
+    },
+    "spin_decel": {
+      "value": 8.0,
+      "min": 0.0,
+      "max": 50.0,
+      "desc": "杂物打转的角减速度 rad/s²"
+    },
+    "spot_clear_m": {
+      "value": 6.0,
+      "min": 0.0,
+      "max": 30.0,
+      "desc": "杂物离当前这一单的起点和目的地至少多远 m（delivery，每单开始时重新摆，D067）"
+    },
+    "w_bikes": {
+      "value": 0.3,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "抽到「一排单车」的相对权重"
+    },
+    "w_bins": {
+      "value": 0.2,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "抽到「垃圾点（垃圾桶 + 垃圾袋）」的相对权重"
+    },
+    "w_cartons": {
+      "value": 0.2,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "抽到「纸箱堆」的相对权重"
+    },
+    "w_stall": {
+      "value": 0.15,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "抽到「路边摊（+ 凳子、纸箱）」的相对权重"
+    },
+    "w_works": {
+      "value": 0.15,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "抽到「施工区（围挡 + 雪糕筒）」的相对权重"
+    }
+  },
   "fog": {
     "density": {
       "value": 0.006,

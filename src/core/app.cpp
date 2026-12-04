@@ -69,6 +69,10 @@ int runApp(const CliArgs& args) {
     // 先加载参数表，再创建场景：场景构造时用 def() 登记参数，值以文件为准
     Tuning& tuning = Tuning::instance();
     tuning.open(projectPath("config/tuning.json"));
+    for (const auto& [key, value] : args.sets) {  // --set：在场景构造之前生效，构造函数里读到的就是覆盖值
+        tuning.setOverride(key, value);
+        std::fprintf(stderr, "[INFO] --set %s = %g（只在本次运行生效，不写回文件）\n", key.c_str(), value);
+    }
 
     // ---- 回放文件先读：场景构造时就要用文件头里的种子（T010） ----
     ReplayReader replay;
@@ -96,6 +100,10 @@ int runApp(const CliArgs& args) {
         return 1;
     }
     tuning.saveIfNewEntries();  // 文件里还没有的新参数补写进去，让 json 总是列全
+    for (const auto& [key, value] : args.sets)
+        if (!tuning.entries().count(key))
+            std::fprintf(stderr, "[WARN] --set %s：这个场景没有登记这个参数（拼错了？），覆盖不起作用\n",
+                         key.c_str());
     const std::string tuningHash = tuning.hash();
     std::fprintf(stderr, "[INFO] tuning 哈希 %s   种子 %llu\n", tuningHash.c_str(),
                  static_cast<unsigned long long>(sceneCfg.seed));

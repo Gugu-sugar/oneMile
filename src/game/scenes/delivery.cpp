@@ -112,6 +112,7 @@ void DeliveryScene::rebuildNetwork() {
     });
     std::fprintf(stderr, "[INFO] delivery：路网 %zu 个路口、%zu 段路，候选点 %zu 个\n", m_graph.nodes.size(),
                  m_graph.segs.size(), m_spots.size());
+    // 杂物不在这里摆：每一单开始时只避开这一单的起点和目的地（beginOrder，D067）
 }
 
 void DeliveryScene::beginOrder(const OrderPlan& plan) {
@@ -119,6 +120,11 @@ void DeliveryScene::beginOrder(const OrderPlan& plan) {
     m_field = DistanceField(m_graph, plan.dest.pos);
     setStartPose(glm::dvec3(plan.start.world.x, m_startY, plan.start.world.y), plan.start.heading);
     restartRide();
+    // T017（D067，Q43 选 C）：每一单开始时重新摆一遍杂物，只避开这一单的起点（也就是接单时车停的位置）
+    // 和目的地，各 clutter.spot_clear_m。避开全部 433 个候选点会让 delivery 几乎没有杂物（D066 → Q43）。
+    // 先抽后查：随机数照抽，只是这两处附近的组被跳过，所以别处的杂物和 city 同一种子一位不差；
+    // 重新摆也就顺带把上一单撞乱的杂物放回原位（默认假设 8）
+    setClutterSpots({plan.start.world, plan.dest.world});
     m_session.restart(plan.limitS);
     ++m_orderIndex;
     updateNav();

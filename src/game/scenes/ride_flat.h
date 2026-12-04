@@ -48,6 +48,8 @@ protected:
     virtual const std::vector<ride::Aabb2>* obstacles() const { return nullptr; }
     // T016：这一步会动、有质量的障碍物（汽车）。默认没有，旧场景逐位不变（D061 批准的范围外改动）
     virtual const std::vector<ride::MovingObb>* movers() const { return nullptr; }
+    // T017：会被玩家撞开的刚体（占道杂物），可写。默认没有，旧场景逐位不变（D066 批准的范围外改动）
+    virtual ride::DynBodies* dynBodies() { return nullptr; }
     // T011：相机避墙。from 是车上的一点，eye 是想放相机的位置；返回实际放相机的位置（默认原样）
     virtual glm::vec3 clipCamera(const glm::vec3& /*from*/, const glm::vec3& eye) const { return eye; }
     // T012：路面高度（默认没有：平地，不做悬挂和货架弹簧，旧场景逐位不变）

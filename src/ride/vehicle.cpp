@@ -124,6 +124,7 @@ void Vehicle::reset(const glm::dvec3& pos, double heading) {
     m_shelfEPrev = 0;
     m_speedOverride = -1;
     m_moverTouching.clear();
+    m_bodyTouching.clear();
 }
 
 Obb2 Vehicle::bodyObb(const State& s) {
@@ -246,11 +247,13 @@ void Vehicle::stepSteerDynamic(const VehicleControls& c, const VehicleParams& p,
 }
 
 void Vehicle::step(const VehicleControls& in, const VehicleParams& p, double dt, const std::vector<Aabb2>* obstacles,
-                   const RoadSurface* road, const std::vector<MovingObb>* movers) {
+                   const RoadSurface* road, const std::vector<MovingObb>* movers, DynBodies* bodies) {
     State& s = m_s;
     s.contactEvent = 0;
     s.hitMover = -1;
     s.carHitEvent = 0;
+    s.hitBody = -1;
+    s.clutterHitEvent = 0;
     const glm::dvec3 pos0 = s.pos;     // T012：悬挂按这一步内插值的位置采路面
     const double heading0 = s.heading;
 
@@ -354,6 +357,9 @@ void Vehicle::step(const VehicleControls& in, const VehicleParams& p, double dt,
     // T016：先处理汽车（会动、有质量，按动量交换），再处理楼和墙（T011）。被车撞出去以后紧接着撞墙，也是这个顺序
     if (movers && !movers->empty()) resolveMovers(p, *movers);
     else m_moverTouching.clear();
+    // T017：再处理杂物（双向：杂物被推开、被撞转）。没有杂物时整段跳过，和 T017 之前逐位相同
+    if (bodies && !bodies->bodies.empty()) resolveBodies(p, *bodies);
+    else m_bodyTouching.clear();
     if (obstacles) resolveCollisions(p, *obstacles);
 
     // ---- 7. 悬挂（T012）：水平位置定下来以后，再算车身的起伏和俯仰 ----
@@ -690,6 +696,139 @@ void Vehicle::resolveMovers(const VehicleParams& p, const std::vector<MovingObb>
         }
     }
     m_moverTouching = std::move(next);
+}
+
+// ===== T017 玩家 ↔ 占道杂物（D065、D066）=====
+// 和 resolveMovers 同一个结构，区别是杂物会被推开（双向）、会转：
+//   ① 推出：沿法线按两边的 1/m 分摊（玩家 120 kg、单车 15 kg：单车让开 89%，玩家退 11%）
+//   ② 刚碰上的那一步：带转动的冲量（rigid2d::applyImpulse），玩家这边不转（车头方向不变，D059）。
+//      撞车还是轻碰看玩家自己的 |Δv|（默认假设 6）：3 kg 的雪糕筒按相对速度判会让 7 km/h 也锁 3 秒，太冤
+//   ③ 一直贴着（低速推着走）：只推出 + 用 e = 0 的冲量去掉「往里挤」的相对速度，不给冲击脉冲，
+//      被推的杂物得到和你一样的法向速度，跟着走，不会一推一停地抖
+void Vehicle::resolveBodies(const VehicleParams& p, DynBodies& db) {
+    constexpr double kContactMargin = 0.02;
+    State& s = m_s;
+    auto& B = db.bodies;
+    const double invM = 1.0 / p.mass;
+    auto radius = [](const Body2& b) { return std::sqrt(b.halfLen * b.halfLen + b.halfWid * b.halfWid); };
+
+    // 粗筛：只看包围圆够得着的（多留 0.5 m，推出时玩家只挪几厘米）
+    const Obb2 body0 = bodyObb(s);
+    const double rp = std::sqrt(body0.halfU * body0.halfU + body0.halfV * body0.halfV);
+    std::vector<int> cand;
+    for (size_t i = 0; i < B.size(); ++i)
+        if (glm::length(B[i].pos - body0.center) <= rp + radius(B[i]) + 0.5) cand.push_back(static_cast<int>(i));
+    if (cand.empty()) {
+        m_bodyTouching.clear();
+        return;
+    }
+
+    // ① 推出：最多 4 次，每次推出最深的那件
+    struct Hit { int idx; glm::dvec2 normal; glm::dvec2 point; };
+    std::vector<Hit> hits;
+    for (int iter = 0; iter < 4; ++iter) {
+        const Obb2 body = bodyObb(s);
+        int best = -1;
+        Contact bc;
+        for (int i : cand) {
+            Contact c;
+            if (obbVsObb(body, B[static_cast<size_t>(i)].obb(), c) && (best < 0 || c.depth > bc.depth)) {
+                best = i;
+                bc = c;
+            }
+        }
+        if (best < 0) break;
+        Body2& b = B[static_cast<size_t>(best)];
+        const glm::dvec2 cp = contactPoint(body, b.obb(), bc);
+        Body2 me;
+        me.pos = body.center;
+        me.invMass = invM;
+        separate(me, b, bc.normal, bc.depth);
+        s.pos.x += me.pos.x - body.center.x;
+        s.pos.z += me.pos.y - body.center.y;
+        b.awake = true;  // 被推动过：这一步的杂物世界要检查它有没有被推进墙里
+        bool seen = false;
+        for (const Hit& h : hits) seen = seen || h.idx == best;
+        if (!seen) hits.push_back({best, bc.normal, cp});
+    }
+
+    // ② ③ 交换动量
+    const glm::dvec2 fwd(-std::sin(s.heading), -std::cos(s.heading));
+    // 碰后速度 u2 怎么分回车上：
+    //   · 撞车锁定中（刚撞完还在往前滑、又追上了被撞开的杂物）：全部留在滑行里，骑行车速保持 0
+    //   · 推车：沿车头的部分给推车速度
+    //   · 骑行：沿车头的部分还给车速（不能倒车），其余交给滑行
+    auto giveBack = [&](const glm::dvec2& u2) {
+        const double along = glm::dot(u2, fwd);
+        if (s.crashTimer > 0.0) {
+            s.speed = 0;
+            s.pushSpeed = 0;
+            s.slideVel = u2;
+        } else if (s.walking) {
+            s.pushSpeed = along - s.speed;
+            s.slideVel = u2 - fwd * along;
+        } else {
+            s.speed = std::max(0.0, along);
+            s.pushSpeed = 0;
+            s.slideVel = u2 - fwd * s.speed;
+        }
+    };
+    for (const Hit& h : hits) {
+        Body2& b = B[static_cast<size_t>(h.idx)];
+        const glm::dvec2 u = fwd * (s.speed + s.pushSpeed) + s.slideVel;
+        Body2 me;
+        me.pos = bodyObb(s).center;
+        me.vel = u;
+        me.invMass = invM;
+        const bool touching = std::find(m_bodyTouching.begin(), m_bodyTouching.end(), h.idx) != m_bodyTouching.end();
+        const double vRel = glm::dot(me.pointVel(h.point) - b.pointVel(h.point), h.normal);
+        if (vRel >= 0.0) continue;  // 已经在分开
+        if (!touching) {
+            applyImpulse(me, b, h.point, h.normal, db.restitution, db.friction);
+            const glm::dvec2 u2 = me.vel;
+            const double dv = glm::length(u2 - u);
+            if (dv >= p.crashSpeed && !s.walking) {
+                // 撞车：锁定，骑行车速归零，碰后的整个速度交给滑行（和撞汽车一样）
+                s.speed = 0;
+                s.throttle = 0;
+                s.pushSpeed = 0;
+                s.slideVel = u2;
+                s.crashTimer = p.crashLock;
+                ++s.crashCount;
+                s.contactEvent = 2;
+                s.clutterHitEvent = 2;
+                startPulse(u2 - u, p.crashTime);
+                m_crashImpulse = dv;
+            } else {
+                // 轻碰：不锁定。碰后速度沿车头的部分还给车速（推车时给推车速度），其余交给滑行
+                giveBack(u2);
+                if (s.contactEvent == 0) s.contactEvent = 1;
+                s.clutterHitEvent = std::max(s.clutterHitEvent, 1);
+                startPulse(u2 - u, p.scrapeTime);
+            }
+            s.hitBody = h.idx;
+            s.clutterDv = dv;
+            ++s.clutterHitCount;
+        } else {
+            // 一直贴着、还在往里挤：e = 0，只去掉往里挤的相对速度（推着走）
+            applyImpulse(me, b, h.point, h.normal, 0.0, db.friction);
+            giveBack(me.vel);
+        }
+    }
+
+    // ④ 贴着的迟滞（和 T016 一样）：这一步真碰上了 → 贴着；上一步就贴着、推出后还在 2 cm 以内 → 继续贴着
+    Obb2 nearBox = bodyObb(s);
+    nearBox.halfU += kContactMargin;
+    nearBox.halfV += kContactMargin;
+    std::vector<int> next;
+    for (const Hit& h : hits) next.push_back(h.idx);
+    for (int id : m_bodyTouching) {
+        if (std::find(next.begin(), next.end(), id) != next.end()) continue;
+        if (id < 0 || static_cast<size_t>(id) >= B.size()) continue;
+        Contact c;
+        if (obbVsObb(nearBox, B[static_cast<size_t>(id)].obb(), c)) next.push_back(id);
+    }
+    m_bodyTouching = std::move(next);
 }
 
 // 箱子的运动 = 车身的刚体运动在「箱子中心」这一点的表现。

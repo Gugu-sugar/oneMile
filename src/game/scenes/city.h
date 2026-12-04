@@ -3,11 +3,13 @@
 #include <vector>
 
 #include "game/cars_fx.h"
+#include "game/clutter_fx.h"
 #include "game/road_fx.h"
 #include "game/traffic_fx.h"
 #include "game/scenes/ride_flat.h"
 #include "gfx/instancing.h"
 #include "ride/city_gen.h"
+#include "ride/clutter.h"
 #include "ride/collision.h"
 #include "ride/cars.h"
 #include "ride/traffic.h"
@@ -53,6 +55,12 @@ protected:
     const ride::RedRunDetector& redRuns() const { return m_redRun; }
     // T016 车流（以后的骑手群、交警路口也读它）
     const ride::CarTraffic& carTraffic() const { return m_cars; }
+    // T017 占道杂物：会被撞开的杂物交给 Vehicle（可写）；关掉杂物时返回 nullptr（回归用：和 T016 逐位相同）
+    ride::DynBodies* dynBodies() override { return m_clutter.dyn(); }
+    const ride::ClutterWorld& clutter() const { return m_clutter; }
+    // delivery 把订单候选点交进来，杂物重新摆一遍、避开它们（D066）
+    void setClutterSpots(std::vector<glm::dvec2> spots);
+    void resetClutter() { m_clutter.reset(); m_watchBody = -1; }  // 所有杂物回原位（R 重来、Enter 下一单）
 
 private:
     ride::CityParams readCityParams() const;
@@ -61,6 +69,8 @@ private:
     void regenerate(const ride::CityParams& p);
     void rebuildTraffic(const ride::TrafficParams& p);  // T015：摆灯、重建灯的实例和碰撞体
     void rebuildCars(const ride::CarParams& p);         // T016：建车道图、撒车（灯或城市变了也要重建）
+    void rebuildClutter(const ride::ClutterParams& p);  // T017：摆杂物（城市、路面、候选点变了也要重建）
+    void updateColliders();                             // m_colliders = 楼房 + 边界墙 + 灯杆 + 路边摊
     bool debugView() const;
 
     // 一批要画的实例和它们的包围球（世界坐标），生成城市时算好，每帧只做剔除
@@ -78,7 +88,8 @@ private:
     ride::CityParams m_params;
     ride::CityLayout m_layout;
     Batch m_ground, m_buildings;
-    std::vector<ride::Aabb2> m_colliders;  // T011：楼房底面 + 地图边界墙（由城市数据生成）
+    std::vector<ride::Aabb2> m_colliders;      // T011：楼房底面 + 地图边界墙（由城市数据生成）+ 灯杆 + 路边摊
+    std::vector<ride::Aabb2> m_baseColliders;  // 不含路边摊的那部分（T017：杂物重摆时只换路边摊）
     ride::RoadParams m_roadParams;
     ride::RoadSurface m_road;                  // T012：台阶 + 减速带 + 坑洼 + 井盖
     std::vector<gfx::InstanceData> m_roadFx;   // T012：路面事件的实例（不剔除，总共几百个）
@@ -96,6 +107,15 @@ private:
     std::vector<ride::MovingObb> m_movers;  // 这一步给 Vehicle::step 的会动障碍（车流先走以后的位置）
     std::vector<CarPose> m_carPrev;          // 上一步每辆车的位置（渲染插值）
     CarRenderer m_carRenderer;
+    // T017 占道杂物
+    ride::ClutterParams m_clutterParams;
+    ride::ClutterWorld m_clutter;
+    std::vector<glm::dvec2> m_clutterSpots;  // 要避开的点（delivery 里是当前这一单的起点和目的地，D067；city 里为空）
+    // 最近一次被玩家撞到的那件：停下（睡着）时打一行日志，滑了多远、转了多少（和手算的 v² / 2a 对照）
+    int m_watchBody = -1;
+    glm::dvec2 m_watchPos{0.0};
+    double m_watchYaw = 0.0, m_watchV = 0.0;
+    ClutterRenderer m_clutterRenderer;
     double m_alpha = 1.0;                    // 这一帧的渲染插值系数
     bool m_debugToggle = false;  // F2
 
@@ -115,6 +135,7 @@ private:
     RoadMetrics m_roadCols;  // T012
     TrafficMetrics m_trafficCols;  // T015
     CarMetrics m_carCols;          // T016
+    ClutterMetrics m_clutterCols;  // T017
 };
 
 }  // namespace game

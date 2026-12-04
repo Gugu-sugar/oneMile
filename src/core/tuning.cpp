@@ -34,6 +34,7 @@ Tuning& Tuning::instance() {
 
 void Tuning::clear() {
     m_entries.clear();
+    m_overrides.clear();
     m_path.clear();
     m_mtime = {};
     m_dirty = m_hasNewEntries = false;
@@ -158,6 +159,7 @@ double Tuning::def(const std::string& key, double defaultValue, double min, doub
     e->min = min;
     e->max = max;
     e->desc = desc;
+    if (auto o = m_overrides.find(key); o != m_overrides.end()) return o->second;
     return e->value[0];
 }
 
@@ -179,6 +181,8 @@ std::array<double, 3> Tuning::defColor(const std::string& key, std::array<double
 }
 
 double Tuning::f(const std::string& key) const {
+    if (!m_overrides.empty())
+        if (auto o = m_overrides.find(key); o != m_overrides.end()) return o->second;
     auto it = m_entries.find(key);
     if (it == m_entries.end()) {
         std::fprintf(stderr, "[WARN] tuning 缺少参数 %s（忘了 def？）\n", key.c_str());
@@ -242,6 +246,12 @@ std::string Tuning::hash() const {
     for (const auto& [k, e] : m_entries) {
         std::snprintf(buf, sizeof(buf), "=%.17g,%.17g,%.17g;", e.value[0], e.value[1], e.value[2]);
         feed(k);
+        feed(buf);
+    }
+    // 有 --set 覆盖时再喂进去：实际生效的参数变了，哈希也要变；没有覆盖时哈希和以前完全一样
+    for (const auto& [k, v] : m_overrides) {
+        std::snprintf(buf, sizeof(buf), "=%.17g;", v);
+        feed("!set:" + k);
         feed(buf);
     }
     std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(h));

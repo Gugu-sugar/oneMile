@@ -40,6 +40,20 @@ bool parseCli(int argc, const char* const* argv, CliArgs& a, std::string& err) {
             if (!value(v) || !parseNumber(v, a.seed)) { err = "--seed 需要非负整数"; return false; }
             a.seedGiven = true;
         }
+        else if (opt == "--set") {
+            if (!value(v)) return false;
+            const std::string kv = v;
+            const auto eq = kv.find('=');
+            const auto dot = kv.find('.');
+            double num = 0;
+            // 键必须是「组.名」：点在等号前，且点的两边都不空
+            if (eq == std::string::npos || dot == std::string::npos || dot == 0 || dot + 1 >= eq ||
+                !parseNumber(kv.c_str() + eq + 1, num)) {
+                err = "--set 需要 组.名=数值，比如 --set cars.enabled=0（收到：" + kv + "）";
+                return false;
+            }
+            a.sets.emplace_back(kv.substr(0, eq), num);
+        }
         else if (opt == "--screenshot") { if (!value(v)) return false; a.screenshot = v; }
         else if (opt == "--log") { if (!value(v)) return false; a.log = v; }
         else if (opt == "--record") { if (!value(v)) return false; a.record = v; }
@@ -73,6 +87,7 @@ const char* cliUsage() {
            "  --screenshot <png>  退出前截图（只给它时默认 60 帧）\n"
            "  --log <csv>         每个物理步写一行 CSV\n"
            "  --seed N            随机种子（默认 1；城市布局由它决定，回放时以文件头为准）\n"
+           "  --set 组.名=值      临时覆盖一个 tuning 参数（可多次，不写回文件），如 --set cars.enabled=0\n"
            "  --record <txt>      录制输入\n"
            "  --replay <txt>      回放输入（回放到 END 后自动退出）\n"
            "  --hidden            不显示窗口\n"

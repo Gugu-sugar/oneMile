@@ -89,6 +89,7 @@ CityScene::CityScene(std::uint64_t seed) : m_seed(seed) {
     game::defRoadTuning();
     game::defTrafficTuning();  // T015 红绿灯（D058）
     game::defCarTuning();      // T016 车流（D060）
+    game::defClutterTuning();  // T017 占道杂物（D064–D066）
     regenerate(readCityParams());
 }
 
@@ -99,11 +100,53 @@ void CityScene::rebuildTraffic(const ride::TrafficParams& p) {
     m_trafficStatic.clear();
     game::appendTrafficStatic(m_lights, m_trafficStatic);
     // 碰撞体 = 楼房 + 边界墙（T011）+ 灯杆。关掉红绿灯时没有灯杆，和 T014 之前逐位相同
-    m_colliders = ride::cityColliders(m_layout);
+    m_baseColliders = ride::cityColliders(m_layout);
     const auto poles = m_lights.poleColliders();
-    m_colliders.insert(m_colliders.end(), poles.begin(), poles.end());
+    m_baseColliders.insert(m_baseColliders.end(), poles.begin(), poles.end());
+    updateColliders();
     std::fprintf(stderr, "[INFO] city 红绿灯：%zu 个路口有灯，%zu 根灯杆\n", m_lights.lights().size(),
                  m_lights.approaches().size());
+}
+
+void CityScene::updateColliders() {
+    // T017：路边摊不动，和楼一样是静态碰撞体，排在最后。关掉杂物时没有路边摊，和 T016 逐位相同
+    m_colliders = m_baseColliders;
+    const auto stalls = m_clutter.stallColliders();
+    m_colliders.insert(m_colliders.end(), stalls.begin(), stalls.end());
+}
+
+void CityScene::rebuildClutter(const ride::ClutterParams& p) {
+    m_clutterParams = p;
+    m_watchBody = -1;
+    // 杂物用同一种子的独立随机数流（stream 59），城市、路面事件、灯、车都不受影响。
+    // 路面事件的位置总是传进去（不管 city.road_events 开没开），所以开关路面事件不会改杂物的位置
+    ride::ClutterLayout l = ride::generateClutter(m_layout, &m_road, p, m_seed, m_clutterSpots, m_layout.spawn);
+    const auto& gc = l.groupCount;
+    std::fprintf(stderr,
+                 "[INFO] city 杂物：%zu 件会动 + %zu 个路边摊；放下 %d / 抽出 %d 组（单车排 %d、施工区 %d、路边摊 %d、垃圾点 %d、纸箱堆 %d）；避开 %zu 个点\n",
+                 l.bodies.size(), l.stalls.size(), gc[0] + gc[1] + gc[2] + gc[3] + gc[4], l.groupsTried, gc[0], gc[1],
+                 gc[2], gc[3], gc[4], m_clutterSpots.size());
+    {
+        // 按种类数件数（路边摊算在 stalls 里，不在 items 里）
+        std::array<int, ride::kClutterKinds> kc{};
+        for (const auto& it : l.items) ++kc[static_cast<int>(it.kind)];
+        kc[static_cast<int>(ride::ClutterKind::Stall)] = static_cast<int>(l.stalls.size());
+        std::string s;
+        for (int k = 0; k < ride::kClutterKinds; ++k) {
+            if (k) s += "、";
+            s += ride::clutterKindName(static_cast<ride::ClutterKind>(k));
+            s += " " + std::to_string(kc[k]);
+        }
+        std::fprintf(stderr, "[INFO] city 杂物按种类：%s\n", s.c_str());
+    }
+    m_clutter.build(std::move(l), p, m_layout.mapMin, m_layout.mapMax);
+    m_clutterRenderer.setLayout(m_clutter.layout(), m_road);
+    updateColliders();
+}
+
+void CityScene::setClutterSpots(std::vector<glm::dvec2> spots) {
+    m_clutterSpots = std::move(spots);
+    rebuildClutter(m_clutterParams);
 }
 
 void CityScene::rebuildCars(const ride::CarParams& p) {
@@ -164,6 +207,8 @@ void CityScene::rebuildRoad(const ride::RoadParams& p) {
     }
     std::fprintf(stderr, "[INFO] city 路面：减速带 %zu 条，坑洼和井盖 %zu 个，台阶 %zu 块\n", m_road.bumps().size(),
                  m_road.dips().size(), m_road.steps().size());
+    // T017：杂物要避开减速带、坑洼、井盖，画的时候还要读路面高度，所以路面变了杂物跟着重摆
+    rebuildClutter(readClutterTuning());
 }
 
 const ride::RoadSurface* CityScene::road() const {
@@ -232,6 +277,7 @@ void CityScene::registerMetrics(core::Metrics& m) {
     m_roadCols.registerCols(m);                           // T012 悬挂和路面
     m_trafficCols.registerCols(m);                        // T015 红绿灯
     m_carCols.registerCols(m);                            // T016 车流
+    m_clutterCols.registerCols(m);                        // T017 占道杂物
 }
 
 void CityScene::fixedUpdate(const core::InputState& input, double dt) {
@@ -247,6 +293,10 @@ void CityScene::fixedUpdate(const core::InputState& input, double dt) {
     }
     const ride::CarParams cp = readCarTuning();
     if (!(cp == m_carParams)) rebuildCars(cp);
+    const ride::ClutterParams clp = readClutterTuning();
+    if (!(clp == m_clutterParams)) rebuildClutter(clp);
+    // T017：R 重来时杂物也回原位（默认假设 8；基类在 RideFlatScene::fixedUpdate 里把车放回起点）
+    if (input.wasPressed(core::Key::Restart)) resetClutter();
     const glm::dvec3 p0 = vehicle().state().pos;
 
     // T016（D061）：每个物理步「车先走、玩家后走」。
@@ -264,8 +314,31 @@ void CityScene::fixedUpdate(const core::InputState& input, double dt) {
         m_cars.step(dt, static_cast<double>(m_steps + 1) * dt, m_lights, pv);
         m_cars.movers(m_movers);
     }
+    // T017（计划 §2）：车流之后、玩家之前，杂物走一步——摩擦滑行、被车推、互相撞、撞楼和摊子。
+    // 玩家撞杂物在 Vehicle::step 里算（dynBodies()），推出和 Δv 都在箱子读 BoxInput 之前
+    if (!m_clutter.bodies().empty()) m_clutter.step(dt, m_colliders, m_movers.empty() ? nullptr : &m_movers);
     RideFlatScene::fixedUpdate(input, dt);
     if (vehicle().state().hitMover >= 0) m_cars.onHit(vehicle().state().hitMover);
+    // T017：刚撞上杂物时打一行日志（被撞那件的速度、角速度；自测和写回放时对照用）
+    if (const int id = vehicle().state().hitBody; id >= 0 && static_cast<size_t>(id) < m_clutter.bodies().size()) {
+        const auto& vs = vehicle().state();
+        const ride::Body2& b = m_clutter.bodies()[static_cast<size_t>(id)];
+        std::fprintf(stderr, "[INFO] 第 %lld 步%s杂物 #%d（%s %.1f kg）：玩家 |Δv| %.2f m/s；它被撞出 %.2f m/s、角速度 %+.2f rad/s\n",
+                     m_steps + 1, vs.clutterHitEvent == 2 ? "撞上" : "碰到", id,
+                     ride::clutterKindName(m_clutter.layout().items[static_cast<size_t>(id)].kind), 1.0 / b.invMass,
+                     vs.clutterDv, glm::length(b.vel), b.omega);
+        m_watchBody = id;
+        m_watchPos = b.pos;
+        m_watchYaw = b.yaw;
+        m_watchV = glm::length(b.vel);
+    } else if (m_watchBody >= 0 && static_cast<size_t>(m_watchBody) < m_clutter.bodies().size() &&
+               !m_clutter.bodies()[static_cast<size_t>(m_watchBody)].awake) {
+        const ride::Body2& b = m_clutter.bodies()[static_cast<size_t>(m_watchBody)];
+        std::fprintf(stderr, "[INFO] 第 %lld 步杂物 #%d 停下：从被撞的地方滑了 %.2f m（只按摩擦算 v²/2a = %.2f m），转了 %+.0f°\n",
+                     m_steps + 1, m_watchBody, glm::length(b.pos - m_watchPos), m_watchV * m_watchV / (2.0 * b.slideDecel),
+                     (b.yaw - m_watchYaw) * 57.29577951308232);
+        m_watchBody = -1;
+    }
     // T015：灯的时钟 = 物理步数 × dt（整数计步，不累加浮点）。闯红灯按这一步走完以后的时刻判
     ++m_steps;
     m_simTime = static_cast<double>(m_steps) * dt;
@@ -288,6 +361,7 @@ void CityScene::writeMetrics(core::Metrics& m) const {
     m_roadCols.write(m, s, boxScene());
     m_trafficCols.write(m, m_lights, m_redRun, m_simTime, s);
     m_carCols.write(m, m_cars, s);
+    m_clutterCols.write(m, m_clutter, s);
 }
 
 glm::vec3 CityScene::clipCamera(const glm::vec3& from, const glm::vec3& eye) const {
@@ -414,6 +488,14 @@ void CityScene::drawWorld() {
         m_carRenderer.draw(m_instShader, m_cars, m_carPrev, m_alpha, viewFrame().rideViewProj);
     }
 
+    // T017 占道杂物：部件只有立方体、圆柱、圆锥台三种形状，每种一次实例化 draw call；
+    // 150 m 距离剔除 + 包围球视锥剔除（按骑行相机）。俯视图里不剔除，每组再画一块彩色标记
+    if (!m_clutter.bodies().empty() || !m_clutter.layout().stalls.empty()) {
+        const auto& rs = rideState();
+        m_clutterRenderer.draw(m_instShader, m_clutter, m_road, m_alpha, viewFrame().rideViewProj, {rs.pos.x, rs.pos.z},
+                               core::Tuning::instance().f("clutter.draw_dist"), dbg);
+    }
+
     // 调试视图：被剔除的楼房画成半透明红色（只混合、不写深度，不挡住后面的东西）
     if (dbg && !m_buildings.culled.empty()) {
         m_culledMesh.setInstances(m_buildings.culled);
@@ -472,6 +554,17 @@ void CityScene::debugUI() {
     for (const ride::Car& c : m_cars.cars()) stopped += c.v < 0.1 ? 1 : 0;
     ImGui::Text("车流：%zu 辆（停着 %d），画了 %d 辆，每辆 %zu 个三角形；和车相撞 %d 次  滑行 %.1f m/s", m_cars.cars().size(),
                 stopped, m_carRenderer.lastVisible(), m_carRenderer.trianglesPerCar(), vs.carHitCount, glm::length(vs.slideVel));
+    // T017
+    const auto& cl = m_clutter.layout();
+    const auto& gc = cl.groupCount;
+    ImGui::Text("杂物：%zu 件 + 路边摊 %zu 个（单车排 %d  施工区 %d  路边摊 %d  垃圾点 %d  纸箱堆 %d）", m_clutter.bodies().size(),
+                cl.stalls.size(), gc[0], gc[1], gc[2], gc[3], gc[4]);
+    ImGui::Text("  在动 %d 件  离开原位 %d 件  穿墙 %.1f cm；画了 %d 件 / %d 个部件实例，%d 次 draw call", m_clutter.awakeCount(),
+                m_clutter.movedCount(), m_clutter.maxPen() * 100.0, m_clutterRenderer.lastVisible(),
+                m_clutterRenderer.lastInstances(), m_clutterRenderer.drawCallsPerFrame());
+    static const char* kHit[3] = {"", "轻碰", "撞车"};
+    ImGui::Text("  撞杂物 %d 次，最近一次 |Δv| %.2f m/s%s%s", vs.clutterHitCount, vs.clutterDv, vs.clutterHitEvent ? "  这一步：" : "",
+                kHit[std::clamp(vs.clutterHitEvent, 0, 2)]);
 }
 
 }  // namespace game

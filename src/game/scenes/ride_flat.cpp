@@ -161,7 +161,7 @@ void RideFlatScene::fixedUpdate(const core::InputState& in, double dt) {
 
     m_prev = m_curr;
     // T011：没有障碍物的场景传 nullptr，不做碰撞；T012：没有路面的场景传 nullptr，不做悬挂
-    m_vehicle.step(c, readParams(), dt, obstacles(), road(), movers());
+    m_vehicle.step(c, readParams(), dt, obstacles(), road(), movers(), dynBodies());
     m_curr = m_vehicle.state();
     m_box.step(m_vehicle.boxInput(), dt);  // 车 → 箱子：单向耦合，箱子不反过来影响车
     if (m_restGap < 0) m_restGap = m_box.warningGap();  // T013：余量条的满格（只给画面用）

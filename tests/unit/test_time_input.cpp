@@ -78,3 +78,20 @@ TEST_CASE("命令行解析") {
     const char* unknown[] = {"delivery", "--foo"};
     CHECK_FALSE(parseCli(2, unknown, c, err));
 }
+
+TEST_CASE("命令行 --set：组.名=数值，可多次；格式不对就报错（Q40）") {
+    std::string err;
+    CliArgs a;
+    const char* ok[] = {"delivery", "--set", "cars.enabled=0", "--set", "ride.crash_time=-2.5"};
+    REQUIRE(parseCli(5, ok, a, err));
+    REQUIRE(a.sets.size() == 2);
+    CHECK(a.sets[0].first == "cars.enabled");
+    CHECK(a.sets[0].second == 0.0);
+    CHECK(a.sets[1].first == "ride.crash_time");
+    CHECK(a.sets[1].second == -2.5);
+    for (const char* bad : {"cars.enabled", "carsenabled=1", ".x=1", "cars.=1", "cars.enabled=abc", "a=1.5"}) {
+        CliArgs b;
+        const char* argv[] = {"delivery", "--set", bad};
+        CHECK_MESSAGE(!parseCli(3, argv, b, err), bad);
+    }
+}
