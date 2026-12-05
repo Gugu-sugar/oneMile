@@ -1,0 +1,12 @@
+# T018 骑手群·闯红灯被横穿的骑手撞上（D074）：种子 3，从出生点沿竖向大路往北（-Z）全油门。
+# 第 893 步离第二个路口 45 m 时掷骰：这个路口有灯、玩家这边红灯 → 骑手按他们的绿灯横穿（2 人 1 列，横路是小路，从左边来）。
+# 玩家第 900 步急刹 0.5 s 后松开滑行，不停车、闯红灯进路口，第 1461 步撞上横穿的骑手（撞车：锁定 3 s，
+# 滑行 v² / 2a = 7.48² / 12 = 4.666 m，a = ride.slide_decel 6）；骑手按动量守恒减速后停 2 s，不再顶着玩家走。
+# 必须带 --set swarm.prob=1 --set swarm.cooldown_s=0 --set cars.enabled=0。
+# 期望：swarm.events = 1，ride.rider_hit 在第 1461 步 = 2，ride.crash_count = 1，city.max_pen_cm = 0
+{"format":"delivery-replay","version":1,"scene":"city","tuningHash":"","seed":3}
+0 W
+893 -
+900 S
+960 -
+1700 END

@@ -30,7 +30,9 @@ struct DreamCarModel {
     size_t triangles = 0;
 };
 
-// steps：曲面片的细分（原作业默认 24；城市里用 8）
-DreamCarModel buildDreamCar(int steps, float scale);
+// steps：曲面片的细分（原作业默认 24；城市里用 8）。每块曲面片每边切 max(minN, steps / 2) 段，
+// 原作业 minN 写死 6，所以 steps ≤ 12 时都一样。
+// T018 LOD 远档：coarse = true 时 minN 用 1，轮胎扫掠体降到 10 段 × 6 边、排气管 4 段 × 4 边
+DreamCarModel buildDreamCar(int steps, float scale, bool coarse = false);
 
 }  // namespace gfx

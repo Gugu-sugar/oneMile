@@ -5,6 +5,7 @@
 #include "game/cars_fx.h"
 #include "game/clutter_fx.h"
 #include "game/road_fx.h"
+#include "game/swarm_fx.h"
 #include "game/traffic_fx.h"
 #include "game/scenes/ride_flat.h"
 #include "gfx/instancing.h"
@@ -12,6 +13,7 @@
 #include "ride/clutter.h"
 #include "ride/collision.h"
 #include "ride/cars.h"
+#include "ride/swarm.h"
 #include "ride/traffic.h"
 
 namespace game {
@@ -61,6 +63,9 @@ protected:
     // delivery 把订单候选点交进来，杂物重新摆一遍、避开它们（D066）
     void setClutterSpots(std::vector<glm::dvec2> spots);
     void resetClutter() { m_clutter.reset(); m_watchBody = -1; }  // 所有杂物回原位（R 重来、Enter 下一单）
+    // T018 骑手群（以后的交警路口也可能读它）；R 重来、Enter 下一单时清空（骑手群是事件，不属于城市）
+    const ride::RiderSwarm& riderSwarm() const { return m_swarm; }
+    void clearSwarm() { m_swarm.clear(); m_riderPrev.clear(); }
 
 private:
     ride::CityParams readCityParams() const;
@@ -70,6 +75,7 @@ private:
     void rebuildTraffic(const ride::TrafficParams& p);  // T015：摆灯、重建灯的实例和碰撞体
     void rebuildCars(const ride::CarParams& p);         // T016：建车道图、撒车（灯或城市变了也要重建）
     void rebuildClutter(const ride::ClutterParams& p);  // T017：摆杂物（城市、路面、候选点变了也要重建）
+    void rebuildSwarm(const ride::SwarmParams& p);     // T018：骑手群（城市、灯、参数变了都重来）
     void updateColliders();                             // m_colliders = 楼房 + 边界墙 + 灯杆 + 路边摊
     bool debugView() const;
 
@@ -116,6 +122,13 @@ private:
     glm::dvec2 m_watchPos{0.0};
     double m_watchYaw = 0.0, m_watchV = 0.0;
     ClutterRenderer m_clutterRenderer;
+    // T018 骑手群
+    ride::SwarmParams m_swarmParams;
+    ride::RiderSwarm m_swarm;
+    std::vector<RiderPrev> m_riderPrev;  // 上一步每个骑手的沿路坐标（渲染插值）
+    SwarmRenderer m_swarmRenderer;
+    int m_riderHits = 0;      // 玩家撞上骑手的累计次数
+    int m_riderHitEvent = 0;  // 这一步和骑手：0 无，1 轻碰，2 撞车
     double m_alpha = 1.0;                    // 这一帧的渲染插值系数
     bool m_debugToggle = false;  // F2
 
@@ -126,6 +139,10 @@ private:
 
     // 剔除统计（渲染侧，不进逐步 CSV；面板实时显示，退出时打一行日志）
     long long m_statFrames = 0, m_statSubmitted = 0;
+    // T018 LOD 统计（退出时打一行）：有骑手 / 有车画出来的帧数、每档累计个数、实际三角形和「全用近档」时的三角形
+    long long m_lodRiderFrames = 0, m_lodRider[3] = {0, 0, 0}, m_lodRiderTris = 0, m_lodRiderTrisNear = 0;
+    long long m_lodRiderSwitches = 0, m_lodCarSwitches = 0;  // 换档累计次数
+    long long m_lodCarFrames = 0, m_lodCar[2] = {0, 0}, m_lodCarTris = 0, m_lodCarTrisNear = 0;
     long long m_buildingDrawsLastFrame = 0;
 
     struct Cols {
@@ -136,6 +153,7 @@ private:
     TrafficMetrics m_trafficCols;  // T015
     CarMetrics m_carCols;          // T016
     ClutterMetrics m_clutterCols;  // T017
+    SwarmMetrics m_swarmCols;      // T018
 };
 
 }  // namespace game

@@ -10,6 +10,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include "core/fixed_step.h"
 #include "core/metrics.h"
 #include "core/tuning.h"
 #include "gfx/frustum.h"
@@ -90,7 +91,15 @@ CityScene::CityScene(std::uint64_t seed) : m_seed(seed) {
     game::defTrafficTuning();  // T015 红绿灯（D058）
     game::defCarTuning();      // T016 车流（D060）
     game::defClutterTuning();  // T017 占道杂物（D064–D066）
+    game::defSwarmTuning();    // T018 骑手群（D070–D072）
     regenerate(readCityParams());
+}
+
+void CityScene::rebuildSwarm(const ride::SwarmParams& p) {
+    m_swarmParams = p;
+    // 主流 Pcg32(seed, 61)：城市、灯、车、杂物都不受影响
+    m_swarm.build(m_layout, p, m_seed);
+    m_riderPrev.clear();
 }
 
 void CityScene::rebuildTraffic(const ride::TrafficParams& p) {
@@ -158,12 +167,32 @@ void CityScene::rebuildCars(const ride::CarParams& p) {
     m_movers.clear();
     m_carPrev.clear();
     std::fprintf(stderr, "[INFO] city 车流：%zu 辆车，%zu 段车道和路口连接\n", m_cars.cars().size(), m_cars.pieces().size());
+    // T018：城市、灯变了车流会重建，骑手群也跟着重来（骑手的路线、让行都依赖它们）
+    rebuildSwarm(readSwarmTuning());
 }
 
 CityScene::~CityScene() {
     if (m_statFrames > 0)
         std::fprintf(stderr, "[INFO] city 剔除统计：%lld 帧，平均每帧提交楼房 %.1f / %zu 栋\n", m_statFrames,
                      static_cast<double>(m_statSubmitted) / static_cast<double>(m_statFrames), m_buildings.all.size());
+    // T018 LOD：平均每帧各档几个，三角形比「全部用近档」省多少
+    const auto pct = [](long long a, long long b) { return b > 0 ? 100.0 * static_cast<double>(b - a) / static_cast<double>(b) : 0.0; };
+    if (m_lodRiderFrames > 0) {
+        const double f = static_cast<double>(m_lodRiderFrames);
+        std::fprintf(stderr,
+                     "[INFO] 骑手 LOD 统计：%lld 帧画了骑手，平均每帧 近 %.2f 中 %.2f 远 %.2f 人，三角形 %.0f（全用近档 %.0f，省 %.1f%%），换档 %lld 次\n",
+                     m_lodRiderFrames, static_cast<double>(m_lodRider[0]) / f, static_cast<double>(m_lodRider[1]) / f,
+                     static_cast<double>(m_lodRider[2]) / f, static_cast<double>(m_lodRiderTris) / f,
+                     static_cast<double>(m_lodRiderTrisNear) / f, pct(m_lodRiderTris, m_lodRiderTrisNear),
+                     m_lodRiderSwitches);
+    }
+    if (m_lodCarFrames > 0) {
+        const double f = static_cast<double>(m_lodCarFrames);
+        std::fprintf(stderr, "[INFO] 汽车 LOD 统计：%lld 帧画了车，平均每帧 近 %.2f 远 %.2f 辆，三角形 %.0f（全用近档 %.0f，省 %.1f%%），换档 %lld 次\n",
+                     m_lodCarFrames, static_cast<double>(m_lodCar[0]) / f, static_cast<double>(m_lodCar[1]) / f,
+                     static_cast<double>(m_lodCarTris) / f, static_cast<double>(m_lodCarTrisNear) / f,
+                     pct(m_lodCarTris, m_lodCarTrisNear), m_lodCarSwitches);
+    }
 }
 
 ride::CityParams CityScene::readCityParams() const {
@@ -278,6 +307,7 @@ void CityScene::registerMetrics(core::Metrics& m) {
     m_trafficCols.registerCols(m);                        // T015 红绿灯
     m_carCols.registerCols(m);                            // T016 车流
     m_clutterCols.registerCols(m);                        // T017 占道杂物
+    m_swarmCols.registerCols(m);                          // T018 骑手群
 }
 
 void CityScene::fixedUpdate(const core::InputState& input, double dt) {
@@ -295,30 +325,76 @@ void CityScene::fixedUpdate(const core::InputState& input, double dt) {
     if (!(cp == m_carParams)) rebuildCars(cp);
     const ride::ClutterParams clp = readClutterTuning();
     if (!(clp == m_clutterParams)) rebuildClutter(clp);
+    const ride::SwarmParams swp = readSwarmTuning();
+    if (!(swp == m_swarmParams)) rebuildSwarm(swp);
     // T017：R 重来时杂物也回原位（默认假设 8；基类在 RideFlatScene::fixedUpdate 里把车放回起点）
-    if (input.wasPressed(core::Key::Restart)) resetClutter();
+    // T018：骑手群清空
+    if (input.wasPressed(core::Key::Restart)) {
+        resetClutter();
+        clearSwarm();
+    }
     const glm::dvec3 p0 = vehicle().state().pos;
+
+    // 玩家上一步结束时的样子（车流、骑手群都按它）
+    const auto& vs0 = vehicle().state();
+    const glm::dvec2 fwd0(-std::sin(vs0.heading), -std::cos(vs0.heading));
+    ride::PlayerView pv;
+    pv.box = ride::Vehicle::bodyObb(vs0);
+    pv.vel = fwd0 * (vs0.speed + vs0.pushSpeed) + vs0.slideVel;
+    const double tNext = static_cast<double>(m_steps + 1) * dt;
 
     // T016（D061）：每个物理步「车先走、玩家后走」。
     //   ① 车流按玩家上一步结束时的样子推进一步，灯色读这一步结束时的时刻
     //   ② 玩家推进一步，碰撞检查用车走完以后的位置和速度（movers()）
     //   ③ 被撞到的车停 hitStopS 秒
+    // T018（计划 §2）：车 → 骑手群 → 杂物 → 玩家。车要让的骑手由让行规则给出（骑手群里还没有骑手时一个都不给，
+    // 和 T017 逐位相同）
+    const ride::CarTraffic::ExtraGap yieldToRiders = [this](const ride::Car& c) { return m_swarm.carGap(m_cars, c); };
     if (!m_cars.cars().empty()) {
-        const auto& vs = vehicle().state();
-        const glm::dvec2 fwd(-std::sin(vs.heading), -std::cos(vs.heading));
-        ride::PlayerView pv;
-        pv.box = ride::Vehicle::bodyObb(vs);
-        pv.vel = fwd * (vs.speed + vs.pushSpeed) + vs.slideVel;
         m_carPrev.clear();
         for (const ride::Car& c : m_cars.cars()) m_carPrev.push_back(carPose(m_cars, c));
-        m_cars.step(dt, static_cast<double>(m_steps + 1) * dt, m_lights, pv);
+        m_cars.step(dt, tNext, m_lights, pv, m_swarm.riders().empty() ? nullptr : &yieldToRiders);
         m_cars.movers(m_movers);
+    } else {
+        m_movers.clear();
+    }
+    // T018：骑手群走一步（IDM、给车让路、消失），再看这一步要不要触发新的一群（只生成，下一步才动）
+    m_riderPrev.clear();
+    for (const ride::Rider& r : m_swarm.riders()) m_riderPrev.push_back({r.uid, r.x, r.travelled});
+    const int eventsBefore = m_swarm.events();
+    m_swarm.step(dt, pv, pv.box.center, fwd0, m_cars.cars().empty() ? nullptr : &m_cars);
+    m_swarm.checkTrigger(tNext, m_lights, pv.box.center, fwd0, vs0.speed, &m_colliders, &m_clutter.bodies());
+    if (m_swarm.events() > eventsBefore && !m_swarm.swarms().empty()) {
+        const ride::Swarm& s = m_swarm.swarms().back();
+        std::fprintf(stderr,
+                     "[INFO] 第 %lld 步骑手群 #%d（%s）：%d 人 %zu 列，从玩家%s边来；玩家离 P %.1f m、%.1f km/h，"
+                     "生成点离 P %.1f m，骑手 %.1f km/h，预计 %.2f s 后同时到 P\n",
+                     m_steps + 1, s.id, s.mode == 0 ? "闯红灯" : s.mode == 1 ? "按灯横穿" : "无灯路口", s.count,
+                     s.cols.size(), s.side == 0 ? "左" : "右", s.D, vs0.speed * 3.6, s.L,
+                     s.vLead * 3.6, s.L / s.vLead);
     }
     // T017（计划 §2）：车流之后、玩家之前，杂物走一步——摩擦滑行、被车推、互相撞、撞楼和摊子。
-    // 玩家撞杂物在 Vehicle::step 里算（dynBodies()），推出和 Δv 都在箱子读 BoxInput 之前
+    // 玩家撞杂物在 Vehicle::step 里算（dynBodies()），推出和 Δv 都在箱子读 BoxInput 之前。
+    // 杂物只被汽车推（骑手不碰杂物，路线生成时就避开了）
     if (!m_clutter.bodies().empty()) m_clutter.step(dt, m_colliders, m_movers.empty() ? nullptr : &m_movers);
+    m_swarm.appendMovers(m_movers);  // 骑手排在汽车后面（crashByDv = true）
     RideFlatScene::fixedUpdate(input, dt);
-    if (vehicle().state().hitMover >= 0) m_cars.onHit(vehicle().state().hitMover);
+    // 撞到的是车还是骑手：按 MovingObb::id 的范围分
+    m_riderHitEvent = 0;
+    if (const int hm = vehicle().state().hitMover; hm >= ride::RiderSwarm::kIdBase) {
+        // 骑手碰后的车速按动量守恒算（玩家 Δv = 碰后 − 碰前；碰前用这一步开始时的速度 pv.vel）
+        const auto& vs1 = vehicle().state();
+        const glm::dvec2 fwd1(-std::sin(vs1.heading), -std::cos(vs1.heading));
+        const glm::dvec2 after = fwd1 * (vs1.speed + vs1.pushSpeed) + vs1.slideVel;
+        m_swarm.onHit(hm - ride::RiderSwarm::kIdBase, after - pv.vel, core::Tuning::instance().f("ride.mass"));
+        ++m_riderHits;
+        m_riderHitEvent = vehicle().state().carHitEvent;
+        std::fprintf(stderr, "[INFO] 第 %lld 步%s骑手 #%d：玩家滑行速度 %.2f m/s\n", m_steps + 1,
+                     m_riderHitEvent == 2 ? "撞上" : "碰到", hm - ride::RiderSwarm::kIdBase,
+                     glm::length(vehicle().state().slideVel));
+    } else if (hm >= 0) {
+        m_cars.onHit(hm);
+    }
     // T017：刚撞上杂物时打一行日志（被撞那件的速度、角速度；自测和写回放时对照用）
     if (const int id = vehicle().state().hitBody; id >= 0 && static_cast<size_t>(id) < m_clutter.bodies().size()) {
         const auto& vs = vehicle().state();
@@ -362,6 +438,7 @@ void CityScene::writeMetrics(core::Metrics& m) const {
     m_trafficCols.write(m, m_lights, m_redRun, m_simTime, s);
     m_carCols.write(m, m_cars, s);
     m_clutterCols.write(m, m_clutter, s);
+    m_swarmCols.write(m, m_swarm, s, m_riderHits, m_riderHitEvent);
 }
 
 glm::vec3 CityScene::clipCamera(const glm::vec3& from, const glm::vec3& eye) const {
@@ -485,7 +562,14 @@ void CityScene::drawWorld() {
 
     // T016 车流：dream car 的三份网格 + 尾灯，每份一次实例化 draw call；包围球视锥剔除（按骑行相机）
     if (!m_cars.cars().empty()) {
-        m_carRenderer.draw(m_instShader, m_cars, m_carPrev, m_alpha, viewFrame().rideViewProj);
+        m_carRenderer.draw(m_instShader, m_cars, m_carPrev, m_alpha, viewFrame().rideViewProj, viewFrame().rideEye);
+        if (!dbg && m_carRenderer.lastVisible() > 0) {
+            ++m_lodCarFrames;
+            for (int l = 0; l < 2; ++l) m_lodCar[l] += m_carRenderer.lastLevelCount(l);
+            m_lodCarTris += m_carRenderer.lastTriangles();
+            m_lodCarSwitches += m_carRenderer.lastSwitches();
+            m_lodCarTrisNear += static_cast<long long>(m_carRenderer.trianglesPerCar()) * m_carRenderer.lastVisible();
+        }
     }
 
     // T017 占道杂物：部件只有立方体、圆柱、圆锥台三种形状，每种一次实例化 draw call；
@@ -494,6 +578,24 @@ void CityScene::drawWorld() {
         const auto& rs = rideState();
         m_clutterRenderer.draw(m_instShader, m_clutter, m_road, m_alpha, viewFrame().rideViewProj, {rs.pos.x, rs.pos.z},
                                core::Tuning::instance().f("clutter.draw_dist"), dbg);
+    }
+
+    // T018 骑手群：零件树 + 关键帧；三档 LOD（按骑行相机的距离）；立方体、12 边形、6 边形圆柱各一次 draw call；包围球视锥剔除
+    if (!m_swarm.riders().empty()) {
+        const auto& rs = rideState();
+        const glm::dvec2 heading(-std::sin(rs.heading), -std::cos(rs.heading));
+        const glm::dvec2 center = glm::dvec2(rs.pos.x, rs.pos.z) + heading * 0.6;  // 后轮着地点往前半个轴距
+        const double simNow = m_simTime - (1.0 - m_alpha) * core::kPhysicsDt;  // 两步之间插值
+        m_swarmRenderer.draw(m_instShader, m_swarm, m_riderPrev, m_alpha, &m_road, viewFrame().rideViewProj, dbg,
+                             center, simNow, viewFrame().rideEye);
+        const SwarmRenderer& sr = m_swarmRenderer;
+        if (!dbg && sr.lastVisible() > 0) {
+            ++m_lodRiderFrames;
+            for (int l = 0; l < 3; ++l) m_lodRider[l] += sr.lastLevelCount(l);
+            m_lodRiderTris += sr.lastTriangles();
+            m_lodRiderSwitches += sr.lastSwitches();
+            m_lodRiderTrisNear += static_cast<long long>(sr.trianglesPerRider(0)) * sr.lastVisible();
+        }
     }
 
     // 调试视图：被剔除的楼房画成半透明红色（只混合、不写深度，不挡住后面的东西）
@@ -552,8 +654,11 @@ void CityScene::debugUI() {
     // T016
     int stopped = 0;
     for (const ride::Car& c : m_cars.cars()) stopped += c.v < 0.1 ? 1 : 0;
-    ImGui::Text("车流：%zu 辆（停着 %d），画了 %d 辆，每辆 %zu 个三角形；和车相撞 %d 次  滑行 %.1f m/s", m_cars.cars().size(),
-                stopped, m_carRenderer.lastVisible(), m_carRenderer.trianglesPerCar(), vs.carHitCount, glm::length(vs.slideVel));
+    ImGui::Text("车流：%zu 辆（停着 %d），画了 %d 辆；和车相撞 %d 次  滑行 %.1f m/s", m_cars.cars().size(), stopped,
+                m_carRenderer.lastVisible(), vs.carHitCount, glm::length(vs.slideVel));
+    ImGui::Text("  LOD：近档 %d 辆（每辆 %zu 个三角形）  远档 %d 辆（每辆 %zu）  共 %lld 个三角形，%d 次 draw call",
+                m_carRenderer.lastLevelCount(0), m_carRenderer.trianglesPerCar(), m_carRenderer.lastLevelCount(1),
+                m_carRenderer.trianglesPerCarFar(), m_carRenderer.lastTriangles(), m_carRenderer.lastDrawCalls());
     // T017
     const auto& cl = m_clutter.layout();
     const auto& gc = cl.groupCount;
@@ -565,6 +670,19 @@ void CityScene::debugUI() {
     static const char* kHit[3] = {"", "轻碰", "撞车"};
     ImGui::Text("  撞杂物 %d 次，最近一次 |Δv| %.2f m/s%s%s", vs.clutterHitCount, vs.clutterDv, vs.clutterHitEvent ? "  这一步：" : "",
                 kHit[std::clamp(vs.clutterHitEvent, 0, 2)]);
+    // T018
+    const ride::TriggerLog& tl = m_swarm.lastTrigger();
+    ImGui::Text("骑手群：%zu 人（%zu 群），画了 %d 人；出过 %d 群 / 掷骰 %d 次；撞骑手 %d 次", m_swarm.riders().size(),
+                m_swarm.swarms().size(), m_swarmRenderer.lastVisible(), m_swarm.events(), m_swarm.rolls(), m_riderHits);
+    if (tl.result != ride::TriggerResult::None)
+        ImGui::Text("  最近一次掷骰（%.1f s）：%s  D %.1f m  L %.1f m  骑手 %.1f km/h", tl.t, ride::triggerResultName(tl.result),
+                    tl.D, tl.L, tl.vLead * 3.6);
+    const SwarmRenderer& sr = m_swarmRenderer;
+    ImGui::Text("  LOD：近 %d 人（每人 %d 件 / %d 三角形）  中 %d 人（%d / %d）  远 %d 人（%d / %d）", sr.lastLevelCount(0),
+                sr.partsPerRider(0), sr.trianglesPerRider(0), sr.lastLevelCount(1), sr.partsPerRider(1),
+                sr.trianglesPerRider(1), sr.lastLevelCount(2), sr.partsPerRider(2), sr.trianglesPerRider(2));
+    ImGui::Text("  画了 %d 个零件实例、%lld 个三角形，%d 次 draw call；swarm.lod_tint = 1 按档上色（近绿 中黄 远红）",
+                sr.lastParts(), sr.lastTriangles(), sr.lastDrawCalls());
 }
 
 }  // namespace game

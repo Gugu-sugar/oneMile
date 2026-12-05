@@ -42,6 +42,7 @@ public:
     // 一次 draw call 画完所有实例；实例数为 0 时什么都不做
     void draw() const;
     int instanceCount() const { return m_count; }
+    int indexCount() const { return m_indexCount; }  // 网格的索引数（三角形数 = 它 / 3）
     // 本次运行累计发出的 draw call 次数（自测：每帧应恰好 +1）
     long long drawCalls() const { return m_drawCalls; }
 

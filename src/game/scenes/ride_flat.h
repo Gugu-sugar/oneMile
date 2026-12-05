@@ -1,5 +1,6 @@
 #pragma once
 #include "box/box_scene.h"
+#include "game/rider_rig.h"
 #include "core/scene.h"
 #include "gfx/camera.h"
 #include "gfx/mesh.h"
@@ -35,6 +36,7 @@ protected:
         glm::mat4 rideViewProj{1.0f};  // 骑行相机的 proj · view（视锥剔除永远按它算）
         glm::mat4 viewProj{1.0f};      // 这一帧实际用来画的 proj · view（调试视图可以换掉）
         glm::vec3 eye{0.0f};           // 实际相机位置（雾按它算距离）
+        glm::vec3 rideEye{0.0f};       // 骑行相机的位置（T018：LOD 选档永远按它算，和 rideViewProj 一样不被调试视图换掉）
         glm::vec3 lightDir{0.0f, 1.0f, 0.0f};
         float fogDensity = 0.0f;
     };
@@ -102,6 +104,12 @@ private:
     gfx::Shader m_sky, m_lambert, m_ground;
     gfx::Mesh m_cube, m_plane;
     unsigned m_emptyVao = 0;
+    // T018：玩家骑手换成零件树（game/rider_rig）。下面三个只给画面用，不进 CSV
+    gfx::Mesh m_cyl;                       // 车轮的 12 边形圆柱
+    RiderRig m_rig;
+    std::vector<glm::vec3> m_rigEuler;
+    double m_wheelDist = 0.0, m_wheelDistPrev = 0.0;  // 车轮滚过的距离 m（沿车头方向，推车后退为负）
+    int m_footSide = -1;                   // 这次撑地伸哪条腿：−1 左、+1 右（撑地开始那一步按倾角定）
     gfx::Camera m_camera;
     ViewFrame m_frame;
 

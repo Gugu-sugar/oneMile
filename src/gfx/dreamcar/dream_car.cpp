@@ -60,10 +60,10 @@ void addEllipsoid(std::vector<Vertex>& v, std::vector<uint32_t>& idx, dreamcar::
 
 }  // namespace
 
-DreamCarModel buildDreamCar(int steps, float scale) {
+DreamCarModel buildDreamCar(int steps, float scale, bool coarse) {
     using namespace dreamcar;
     DreamCarModel m;
-    const std::vector<Panel> panels = buildCar(steps, 0.0);
+    const std::vector<Panel> panels = buildCar(steps, 0.0, coarse ? 1 : 6);
 
     // 原作业 drawPanels：车顶（canopy）上按三组平面叠一层漆面，叠出来的就是窗框和车顶。
     // glClipPlane 保留 a·x + b·y + c·z + d ≥ 0 的部分；这里对三角形的重心做同样的判断
@@ -102,22 +102,24 @@ DreamCarModel buildDreamCar(int steps, float scale) {
     for (double x : {-design.axle, design.axle})
         for (double z : {-design.wheelZ, design.wheelZ}) {
             std::vector<Vec3> path;
-            for (int i = 0; i < 20; ++i) {
-                const double t = 2 * PI * i / 20;
+            const int seg = coarse ? 10 : 20;
+            for (int i = 0; i < seg; ++i) {
+                const double t = 2 * PI * i / seg;
                 path.push_back({x + 0.38 * std::cos(t), design.wheelY + 0.38 * std::sin(t), z});
             }
-            for (const Triangle& t : sweepCircle(path, 0.12, 8, true, {}).mesh.triangles) addTri(m.blackV, m.blackI, t, scale);
+            for (const Triangle& t : sweepCircle(path, 0.12, coarse ? 6 : 8, true, {}).mesh.triangles) addTri(m.blackV, m.blackI, t, scale);
         }
     for (double z : {-0.55, 0.55}) {
         std::vector<Vec3> path;
         const std::array<Vec3, 4> p{{{-2.55, 0.46, z}, {-2.75, 0.44, z}, {-2.92, 0.43, z}, {-3.06, 0.43, z}}};
-        for (int i = 0; i <= 8; ++i) {
-            const auto b = bernstein(i / 8.0);
+        const int seg = coarse ? 4 : 8;
+        for (int i = 0; i <= seg; ++i) {
+            const auto b = bernstein(i / static_cast<double>(seg));
             Vec3 v{};
             for (int j = 0; j < 4; ++j) v = v + p[j] * b[j];
             path.push_back(v);
         }
-        for (const Triangle& t : sweepCircle(path, 0.085, 6, false, {}).mesh.triangles) addTri(m.blackV, m.blackI, t, scale);
+        for (const Triangle& t : sweepCircle(path, 0.085, coarse ? 4 : 6, false, {}).mesh.triangles) addTri(m.blackV, m.blackI, t, scale);
     }
 
     // 原作业 drawDetails 里的盒子：前唇、扩散器、两侧裙边、后视镜座；后视镜壳是漆面

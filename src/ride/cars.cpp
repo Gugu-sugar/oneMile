@@ -309,7 +309,24 @@ double CarTraffic::gapToPlayer(const Car& c, const PlayerView& pl, double& plV) 
     return kInf;
 }
 
-void CarTraffic::step(double dt, double t, const TrafficLights& lights, const PlayerView& player) {
+bool CarTraffic::routePoint(const Car& c, double along, glm::dvec2& pos) const {
+    const Route r = routeOf(c, m_pieces);
+    if (along < r.startDist[0]) {
+        // 在这一段起点之前（车尾还没完全进这一段）：沿这一段的起点方向往回外推，够用
+        const CarPiece& P = m_pieces[static_cast<size_t>(r.piece[0])];
+        pos = P.pos(0.0) + P.dir(0.0) * (along - r.startDist[0]);
+        return true;
+    }
+    int k = r.n - 1;
+    while (k > 0 && r.startDist[k] > along) --k;
+    const CarPiece& P = m_pieces[static_cast<size_t>(r.piece[k])];
+    const double s = along - r.startDist[k];
+    if (s > P.length) return false;
+    pos = P.pos(s);
+    return true;
+}
+
+void CarTraffic::step(double dt, double t, const TrafficLights& lights, const PlayerView& player, const ExtraGap* extra) {
     const CarParams& p = m_p;
     for (Car& c : m_cars) {
         double a = 0.0;
@@ -379,6 +396,13 @@ void CarTraffic::step(double dt, double t, const TrafficLights& lights, const Pl
                 if (c.seenPlayer >= p.reactS) consider(gPl, std::max(0.0, plV));
             } else {
                 c.seenPlayer = 0.0;
+            }
+
+            // ⑤ 别的模块要车让的（T018：骑手群的让行规则判给车让的冲突点）。没有反应时间：
+            //    冲突点是双方往前预测出来的，车停得住才会判给车让（docs/algorithms/car-following.md「让行」）
+            if (extra != nullptr) {
+                const double gX = (*extra)(c);
+                if (gX < kInf) consider(gX, 0.0);
             }
 
             a = best < kInf ? best : idmAccel(c.v, v0, kInf, 0.0, p);

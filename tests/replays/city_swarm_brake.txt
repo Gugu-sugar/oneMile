@@ -1,0 +1,12 @@
+# T018 骑手群·刹车让过：种子 3，从出生点沿竖向大路往北（-Z）全油门 16 s 到 40 km/h，松油门滑行。
+# 第 893 步第二个路口玩家这边红灯，骑手按灯横穿（2 人，D074）；玩家 40 km/h 闯过去，骑手晚到，擦肩而过（最近约 6 m）。
+# 第 2513 步离第三个路口 45 m 时出一群闯红灯的（6 人 2 列，从右边来，生成在画面外），第 2880 步刹车停住，
+# 骑手群从车头前横穿过去。必须带 --set swarm.prob=1 --set swarm.cooldown_s=0 --set cars.enabled=0
+# （冷却设 0：不然第 893 步那一群的冷却会挡掉第 2513 步这一群）。
+# 期望：swarm.events = 2，swarm.hits = 0，ride.crash_count = 0，第 2513 步以后 swarm.nearest_m 最小约 14 m
+{"format":"delivery-replay","version":1,"scene":"city","tuningHash":"","seed":3}
+0 W
+1900 -
+2880 S
+3300 -
+4200 END

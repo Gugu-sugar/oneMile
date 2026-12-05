@@ -125,6 +125,7 @@ void DeliveryScene::beginOrder(const OrderPlan& plan) {
     // 先抽后查：随机数照抽，只是这两处附近的组被跳过，所以别处的杂物和 city 同一种子一位不差；
     // 重新摆也就顺带把上一单撞乱的杂物放回原位（默认假设 8）
     setClutterSpots({plan.start.world, plan.dest.world});
+    clearSwarm();  // T018：骑手群是事件，每单开始时清空（随机数流接着往下走）
     m_session.restart(plan.limitS);
     ++m_orderIndex;
     updateNav();

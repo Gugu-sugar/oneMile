@@ -643,7 +643,9 @@ void Vehicle::resolveMovers(const VehicleParams& p, const std::vector<MovingObb>
         const double vRel = glm::dot(u - mo.vel, n);
         if (!touching && vRel < 0.0) {
             const glm::dvec2 u2 = impulseResponse(u, p.mass, mo.vel, mo.mass, n, p.restitution, p.carFriction);
-            const bool crash = -vRel >= p.crashSpeed && !s.walking;
+            // 汽车按相对法向速度判（T016）；骑手按玩家自己的 |Δv| 判（T018，crashByDv，和 T017 杂物一样）
+            const double severity = mo.crashByDv ? glm::length(u2 - u) : -vRel;
+            const bool crash = severity >= p.crashSpeed && !s.walking;
             if (crash) {
                 // 撞车：锁定，骑行车速归零，碰后的整个速度都交给滑行（被撞出去）
                 s.speed = 0;
@@ -657,8 +659,10 @@ void Vehicle::resolveMovers(const VehicleParams& p, const std::vector<MovingObb>
                 startPulse(u2 - u, p.crashTime);
                 m_crashImpulse = glm::length(u2 - u);
             } else {
-                // 轻碰：不锁定。碰后速度沿车头的部分还给车速（不能倒车），其余交给滑行
-                const double along = s.walking ? 0.0 : std::max(0.0, glm::dot(u2, fwd));
+                // 轻碰：不锁定。碰后速度沿车头的部分还给车速（不能倒车），其余交给滑行。
+                // F023（T018）：撞车锁定中又被擦到时不还车速，全部留在滑行里（和 T017 杂物分支的 giveBack 一样）
+                const double along =
+                    (s.walking || s.crashTimer > 0.0) ? 0.0 : std::max(0.0, glm::dot(u2, fwd));
                 s.speed = along;
                 s.pushSpeed = 0;
                 s.slideVel = u2 - fwd * along;

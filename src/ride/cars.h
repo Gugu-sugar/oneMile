@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -110,8 +111,14 @@ public:
     // 建车道图并撒车（Pcg32(seed, 58)）。lights 用来找每条车道的停止线；playerStart 附近不撒车
     void build(const CityLayout& city, const TrafficLights& lights, const CarParams& p, std::uint64_t seed,
                const glm::dvec2& playerStart);
-    // 推进一步：t 是这一步结束时的场景时间（读灯色），player 是玩家上一步结束时的状态
-    void step(double dt, double t, const TrafficLights& lights, const PlayerView& player);
+    // 推进一步：t 是这一步结束时的场景时间（读灯色），player 是玩家上一步结束时的状态。
+    // extra（T018，D072）：别的模块要车让的障碍——给一辆车（这一步更新前的状态），返回它前保险杠到要停下的地方
+    // 沿路线的距离 m（没有返回 +∞）。按「停着的车」处理（IDM，前方速度 0）。nullptr 时和 T017 逐位相同
+    using ExtraGap = std::function<double(const Car&)>;
+    void step(double dt, double t, const TrafficLights& lights, const PlayerView& player, const ExtraGap* extra = nullptr);
+    // 沿车的路线取一个点（T018 让行规则用）：along = 离车中心多远（可以为负，到车尾为 −长度/2）。
+    // 路线只看到当前这段和已经决定的后两段（同 gapToLeader）；超出时返回 false
+    bool routePoint(const Car& c, double along, glm::dvec2& pos) const;
     // 玩家撞上了这辆车（MovingObb::id = Car::id）：停 hitStopS 秒
     void onHit(int carId);
 

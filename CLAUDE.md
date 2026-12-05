@@ -77,11 +77,12 @@ $E --frames 30 --gl-selftest                               # 确认 GL debug 回
 $E --playtest                                               # 试玩模式（T009）：试玩场景 + 自动录制 + 隐藏调试界面
 $E --scene city --seed 2                                   # 城市（T010）：种子决定布局，回放时以文件头的 seed 为准；F2 俯视看剔除
 $E --scene road_test --replay tests/replays/road_test_sweep.txt --fast --hidden --log out/sweep.csv  # 测试跑道（T012）：10–40 km/h 过减速带、坑洼、马路牙子
-$E --scene delivery --replay tests/replays/delivery_full.txt --fast --hidden --log out/full.csv  # 一单闭环（T013）：接单卡片 → 导航 → 光圈停稳 → 结算；不带回放就是自己玩（R 重来这一单，Enter 下一单）
+$E --scene delivery --replay tests/replays/delivery_full.txt --fast --hidden --set swarm.enabled=0 --log out/full.csv  # 一单闭环（T013）：接单卡片 → 导航 → 光圈停稳 → 结算；不带回放就是自己玩（R 重来这一单，Enter 下一单）
 $E --scene city --replay tests/replays/city_light_wait.txt --fast --hidden --log out/wait.csv  # 红绿灯（T015）：等红灯；CSV 看 traffic.*，city 和 delivery 都有灯，F1 面板显示前方灯色和闯红灯次数
 $E --scene city --replay tests/replays/city_car_hit.txt --fast --hidden --log out/hit.csv  # 车流（T016）：闯红灯被车撞；CSV 看 cars.* 和 ride.car_hit / ride.slide_speed；tuning cars.enabled = 0 关掉车流
 $E --scene city --replay tests/replays/city_crash_40.txt --fast --hidden --set cars.enabled=0 --log out/c40.csv  # --set 组.名=值（D063）：临时覆盖 tuning、不写回文件，可多次；city_ride / city_crash_40 / city_push_walk 回归时都要带这一句
-$E --scene city --replay tests/replays/city_clutter_bikes.txt --fast --hidden --set cars.enabled=0 --log out/bikes.csv  # 占道杂物（T017）：撞开一排单车；CSV 看 clutter.* 和 ride.clutter_hit，日志看「碰到杂物」「停下」两行；5 条 city_clutter_* 都要带 cars.enabled=0；tuning clutter.enabled = 0 关掉杂物
+$E --scene city --replay tests/replays/city_clutter_bikes.txt --fast --hidden --set cars.enabled=0 --log out/bikes.csv  # 占道杂物（T017）：撞开一排单车；D075：city_clutter_barrier / light / push / squeeze、city_crash_20、delivery_full / next / detour 这 8 条回归时再带 --set swarm.enabled=0（开着骑手群会撞上骑手）；CSV 看 clutter.* 和 ride.clutter_hit，日志看「碰到杂物」「停下」两行；5 条 city_clutter_* 都要带 cars.enabled=0；tuning clutter.enabled = 0 关掉杂物
+$E --scene city --replay tests/replays/city_swarm_hit.txt --fast --hidden --set swarm.prob=1 --set swarm.cooldown_s=0 --set cars.enabled=0 --log out/swarm.csv  # 骑手群（T018）：离路口 45 m 掷骰（D074：每个路口都可能出）、画面外生成；这条是闯红灯撞上按灯横穿的骑手；CSV 看 swarm.* 和 ride.rider_hit；两条 city_swarm_* 都要带这三个 --set；tuning swarm.enabled = 0 关掉骑手群；--set swarm.lod_tint=1 按 LOD 档位上色（近绿、中黄、远红，汽车也是），退出日志有「骑手 / 汽车 LOD 统计」
 # 注意：回放文件头里的 scene 只用来对照报 WARN，不会自动切场景，回放别的场景时一定要带 --scene
 # 打包试玩包（产物在 out/playtest_pack/，单独的构建目录，不影响日常开发）
 "$CM" -S . -B build/playtest -G "Visual Studio 18 2026" -A x64 -DDELIVERY_PACK=ON

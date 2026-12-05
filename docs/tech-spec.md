@@ -124,6 +124,12 @@ design.md 把餐品分成三类，和下面各节的对应关系：
     - R 重开、Enter 下一单时，所有杂物回到原位。`clutter.enabled` = 0 时一件都没有，和 T016 逐位相同。
     - 渲染：盒子、圆柱、圆锥三种基本体，各一个实例化网格，共 3 次 draw call；每件按种类拆成几个部件实例，颜色由实例给。先按离玩家 150 m 剔除，再做视锥剔除。高度跟着路面走（人行道上就高出马路牙子）。
 - **交通（T016，D059–D061，详见 [algorithms/car-following.md](algorithms/car-following.md)）**：车只在大路上开（`ride/cars`）。车道图 = 每段大路两个方向各一条路段车道（车的中线离道路中线 `cars.lane_offset`）+ 路口里的连接段（直行是直线，右转和四角 L 形弯的左转是四分之一圆）；大路 × 大路的路口直行或右转，大路 × 小路只直行，不左转、不掉头、不寻路。每辆车每步用 IDM 算加速度，前方障碍取最近的：前车（沿路线往前看 60 m）、要停的停止线、横向有车的路口入口、挡路的玩家（持续 `cars.react_s` 才反应），限幅 [−`cars.brake_max`, `cars.a_max`]；离弯道 d 远时 v₀ ≤ √(v_turn² + 2bd)。黄灯亮起时决定一次：3 m/s² 以内停得住就停，否则过；红灯不右转；横向有车已经在路口里或已越过它的停止线时不进（T015 没有全红间隔）。撒车用 PCG32 stream 58，每辆车自己的路口选择用 stream 1000 + 编号。每步顺序：车流先走（读玩家上一步的状态）、玩家后走（碰撞用车走完以后的位置）。车身用人之前作业 dream car 的 Bézier 曲面片（`gfx/dreamcar`，细分 8，每辆约 5900 个三角形），三份网格 + 尾灯各一次实例化 draw call，包围球视锥剔除，刹车时尾灯亮（`uUnlit`），双面光照（`uTwoSided`）。`cars.enabled` = 0 时没有车（回归用）。
+- **骑手群（T018，D070–D072、D074，让行规则详见 [algorithms/car-following.md](algorithms/car-following.md)「骑手和汽车：谁让谁」）**：`ride/swarm`（纯逻辑）+ `game/swarm_fx`（调参、画法、CSV 列）。
+  - 触发（D074：每个路口，不只是有灯的）：玩家沿车头方向离路口横向路中线的距离**第一次跨过** `swarm.trigger_m`（45 m）的那一步掷骰（瞬移、刚进入跟踪的第一步不算）。主流 PCG32 stream 61 每次固定抽 5 个数（出不出、哪一侧、人数、列数、子种子），每个骑手的间距、错位、车速抖动、颜色从子种子开的另一个流里抽，所以改人数范围不会让后面的触发错位。条件依次检查：掷中（`swarm.prob` 0.2）→ 冷却（20 s）→ 车速 ≥ 10 km/h → 车头和来车方向夹角 ≤ 30° → 灯够不够（三种情形，`Swarm::mode`：有灯、玩家这边绿或黄 → 0 闯红灯，要求绿 + 黄剩的时间够最后一个骑手冲过路口 + 1 s；有灯、玩家这边红 → 1 按灯横穿，要求玩家这边红灯剩的时间够；没灯 → 2 不查）→ 至少一列路线不碰楼、灯杆、杂物；骰中的一侧不行就试另一侧。人数、列数按横路宽度：大路 `swarm.count_min/max`、`cols_min/max`（5–9 人 2–3 列），小路 `swarm.count_minor_*`、`cols_minor_*`（2–4 人 1–2 列）。路口表由 `RiderSwarm::build` 从城市布局生成（和红绿灯摆停止线的规则相同，但不管有没有灯）。
+  - 生成在画面外（D070）：领头骑手离冲突点 P 的距离 L = (D + `cam.distance`)·tan(`swarm.view_half_deg`) + `swarm.offscreen_m`，车速 v = v玩家 × L / D，限制在 20–32 km/h。「画面外」用纯函数 `outOfView()`：相机放在玩家正后方 `cam.distance` 处、看车头方向，只比水平角度；不读渲染时的相机，回放和窗口大小无关。
+  - 运动：骑手沿横向路走直线，IDM 跟同一列的前一个人、挡路的玩家（持续 `swarm.react_s` 才反应）和要让的汽车。过 P 40 m 且看不到就删；过 P 120 m 无条件删；堵住超过 15 s 且看不到也删。不绕行。
+  - 碰撞：骑手是 `MovingObb`（质量 `swarm.mass`），排在汽车后面交给 `resolveMovers`；`crashByDv` = true，撞车还是轻碰看玩家自己的 |Δv|（和杂物一样）。被撞的骑手不转向，碰后车速按动量守恒算（m玩家·Δv玩家 + m骑手·Δv骑手 = 0，只留沿车头的分量，D074），再按 `swarm.brake_max` 刹停，停 `swarm.hit_stop_s`。
+  - 每个物理步：车流（多一个「要让的骑手」障碍）→ 骑手群（走一步，再检查触发；新生成的下一步才动）→ 杂物 → 玩家。R 重开、delivery 换单时清空骑手群。`swarm.enabled` = 0 或还没出过群时走和 T017 完全相同的代码。
 - **红绿灯（T015，D058）**：`ride/traffic`（纯逻辑）+ `game/traffic_fx`（画法、调参、CSV 列）。哪些路口有灯：大路 × 大路一定有（地图四角的 L 形弯除外），大路 × 小路按 `traffic.light_prob`（0.4）随机，小路 × 小路没有；用同一种子的独立流 stream 57，每个路口总是取两个数（有没有灯、相位偏移），改概率不打乱相位。相位：周期 C = 2(G + Y)，路口相位偏移 φ ∈ [0, 1)，τ = (t + φC) mod C；沿 x 走的车 τ < G 绿、< G + Y 黄、其余红，沿 z 走的车整体晚 G + Y，所以两个方向互斥、红灯 = 横向的绿 + 黄（23 s）。t = 物理步数 × dt（整数计步，不累加浮点），R、Enter 不重置。每个有灯路口的每个来车方向一条停止线（路口方块边往外 `traffic.stop_line_m`，画在右半边车道）和一根灯杆：远侧右手的人行道转角，那个角不在地图上（外圈大路边的丁字路口）时依次退到远侧左手、近侧右手、近侧左手；横臂伸到来车车道中间上方。灯杆 0.3 m 见方，AABB 加进碰撞（和楼房同一套）。闯红灯：后轮着地点这一步从停止线外侧跨到内侧、横向在整条车行道以内（逆行闯进去也算，从人行道绕过不算），这一步结束时本方向是红灯，记一次；一步移动超过 1 m（重开、下一单）不判。亮着的灯格用 `instanced.frag` 的 `uUnlit`（不算光照、不加雾）单独画一次；灯箱两侧和底下有遮光板，从侧面和下面看不到横向那组灯。灯的实例（每根灯杆 10 个盒子）不剔除，和路面事件一样一次 draw call。`city.traffic_lights` = 0 时没有灯也没有灯杆（回归用）
 - **突发意外**（必做 3 种：逆行电动车、行人横穿、汽车抢道）：
   - 由一个「意外导演」统一调度：沿玩家前方的路线按距离和冷却时间决定是否触发、触发哪种，订单越靠后越密（design.md 订单表）。
@@ -142,6 +148,8 @@ design.md 把餐品分成三类，和下面各节的对应关系：
 - **阴影**：城市用一张方向光阴影图（4096²，正交投影跟随玩家，带 PCF）；箱内用一盏灯配独立的阴影图。
 - **实例化（T010，D043）**：每种形状一个 draw call（T010 是楼房一次、路面 + 人行道 + 地块一次，共用立方体）。每个实例存模型矩阵 + 颜色（19 个 float），着色器 `instanced.vert` 用矩阵左上 3 × 3 的逆转置变换法线。实例缓冲每帧按剔除结果重新上传。楼房外观的随机（程序化窗户等）以后在实例数据里加字段。
 - **视锥剔除【定，D040；T010 实现】**：每帧在 CPU 上从 proj·view 提取 6 个平面（Gribb–Hartmann，`gfx/frustum`），用包围球做保守测试（球心到某平面的有符号距离 < −r 才剔除），只把可见实例写进实例缓冲。剔除永远按骑行相机算；F2（或 `city.debug_view`）切换到地图中心正上方的俯视调试视图，被剔除的楼房画成半透明红色，车的位置有品红标记柱。
+- **层级模型 + 关键帧（T018）**：`gfx/hier`：节点数组（父在前），`world = 父 × T·Ry·Rz·Rx`；关键帧轨道用 Catmull-Rom（非等间距时斜率取差商），可循环；片段 = 多通道 + 相位。骑手和玩家共用 `game/rider_rig` 的零件树，零件的模型矩阵直接作为实例数据；蹬车按骑过的距离驱动（和帧率无关）。详见 `docs/algorithms/hierarchical-animation.md`。
+- **LOD（T018 阶段 ③）**：`gfx/lod.h` 的 `pickLod` 按到**骑行相机**的距离选档、带迟滞（往远换要过门槛 × 1.1、往近换要过 × 0.9），先选档再做视锥剔除。骑手三档挂在同一棵零件树上（零件 mask：近 34 件 / 中 7 件 / 远 2 个盒子；< 25 m、< 60 m、< 120 m，再远不画），只有近档播蹬车和扭头，中档只转车轮；三档共用 3 种网格（立方体、12 边形、6 边形圆柱），每帧最多 3 次 draw call。汽车两档：60 m 外用 `buildDreamCar(…, coarse = true)`（曲面片下限 1、细分 4、轮胎段数减半，1652 vs 5916 个三角形），最多 6 次 draw call。纯画面状态，不影响 CSV。F1：`swarm.lod_tint` 按档上色；退出日志打印每档平均个数、三角形和换档次数。详见 `docs/algorithms/lod.md`。
 - **程序化窗户**：在片元着色器里根据 UV 和种子生成窗格、亮灯和窗框，不用贴图。
 - **天空盒**：程序化天空（Preetham 或简化的渐变 + 太阳），烘焙成 cubemap，同时供 IBL 使用。
 - **后处理（加分项）**：HDR → 泛光 → ACES 色调映射。
@@ -152,10 +160,10 @@ design.md 把餐品分成三类，和下面各节的对应关系：
 CMakeLists.txt
 src/
   core/   app.cpp  window  input  time(固定步长)  replay  cli  log  tuning(热重载)  rng(PCG32)
-  gfx/    shader(热重载)  mesh  texture  framebuffer  camera  frustum  renderer  shadow  ibl  instancing  dreamcar/(人之前作业 dream car 的车身生成，T016 移植)
+  gfx/    shader(热重载)  hier(零件树、关键帧，T018)  lod(按距离选档 + 迟滞，T018)  mesh  texture  framebuffer  camera  frustum  renderer  shadow  ibl  instancing  dreamcar/(人之前作业 dream car 的车身生成，T016 移植)
   box/    box_input.h  soup  fries  stain  box_scene
   ride/   vehicle  collision  city_gen  road_surface(路面高度、轮子包络、路面事件摆放)  clutter(占道杂物)  traffic(红绿灯：摆放、相位、停止线、闯红灯判定，T015)  cars(车道图、IDM 跟车、黄灯决策，T016)  incidents(突发意外)（导航实际放在 game/order，T013）
-  game/   order(路网、导航距离场、抽起点和目的地)  scoring  comments  session(一单的状态机：接单卡片/骑行/结算)  road_fx(路面事件的画法和 CSV 列)  traffic_fx(红绿灯的画法、调参和 CSV 列，T015)  cars_fx(车流的画法、调参和 CSV 列，T016)  scenes/(ride_flat  playtest  city  road_test  delivery …)
+  game/   order(路网、导航距离场、抽起点和目的地)  scoring  comments  session(一单的状态机：接单卡片/骑行/结算)  road_fx(路面事件的画法和 CSV 列)  traffic_fx(红绿灯的画法、调参和 CSV 列，T015)  cars_fx(车流的画法、调参和 CSV 列，T016)  swarm_fx(骑手群的画法、调参和 CSV 列，T018)  rider_rig(骑手零件树和动画，T018)  scenes/(ride_flat  playtest  city  road_test  delivery …)
   ui/     hud  settlement  debug_panels
   main.cpp
 shaders/   *.vert *.frag *.comp（按模块分子目录）

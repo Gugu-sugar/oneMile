@@ -43,7 +43,10 @@ struct MovingObb {
     Obb2 box;
     glm::dvec2 vel{0.0};  // 世界 XZ 的速度 m/s
     double mass = 1200.0; // kg
-    int id = -1;          // 由提供者自己定（车流里是车的编号）
+    int id = -1;          // 由提供者自己定（车流里是车的编号；骑手群是 RiderSwarm::kIdBase + 骑手编号）
+    // 撞车还是轻碰怎么判（T018，D072）：false = 相对法向速度 ≥ ride.crash_speed（T016 汽车）；
+    // true = 玩家自己的 |Δv| ≥ ride.crash_speed（T018 骑手，和 T017 杂物同一个判法）
+    bool crashByDv = false;
 };
 
 // 城市的碰撞体：每栋楼底面一个 AABB，再加地图四周 4 堵边界墙（厚 thickness，贴在地图外沿外侧）

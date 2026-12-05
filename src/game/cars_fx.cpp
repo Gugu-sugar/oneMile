@@ -8,6 +8,7 @@
 #include "core/tuning.h"
 #include "gfx/dreamcar/dream_car.h"
 #include "gfx/frustum.h"
+#include "gfx/lod.h"
 
 namespace game {
 namespace {
@@ -20,6 +21,8 @@ constexpr glm::vec3 kGlass(0.055f, 0.10f, 0.14f);  // 原作业的车窗色
 constexpr glm::vec3 kBlack(0.05f, 0.055f, 0.065f);
 constexpr glm::vec3 kLampOn(1.0f, 0.12f, 0.08f);
 constexpr glm::vec3 kLampOff(0.35f, 0.04f, 0.04f);
+// F1 按档上色（swarm.lod_tint = 1）：近绿、远红（和骑手的近档、远档同色）
+constexpr glm::vec3 kLodTint[2] = {{0.15f, 0.85f, 0.25f}, {0.90f, 0.15f, 0.12f}};
 
 }  // namespace
 
@@ -46,6 +49,8 @@ void defCarTuning() {
     t.def("cars.straight_prob", p.straightProb, 0.0, 1.0, "大路 × 大路的路口直行的概率，其余右转（D060 ④）");
     t.def("cars.mass", p.mass, 300.0, 5000.0, "汽车质量 kg（D059：决定玩家被撞得多狠）");
     t.def("cars.subdiv", 8.0, 4.0, 24.0, "dream car 曲面片的细分（只影响画面；原作业默认 24）");
+    t.def("cars.subdiv_far", 4.0, 2.0, 24.0, "远档 dream car 的细分（T018 LOD，默认假设 10）：每块曲面片每边切 它 / 2 段（近档原作业规定至少 6 段）；轮胎、排气管的段数也减半");
+    t.def("cars.lod_m", 60.0, 1.0, 500.0, "汽车 LOD：离骑行相机超过这个距离用远档 m（迟滞用 swarm.lod_hyst）");
 }
 
 ride::CarParams readCarTuning() {
@@ -80,7 +85,7 @@ CarPose carPose(const ride::CarTraffic& cars, const ride::Car& c) {
 }
 
 void CarRenderer::draw(gfx::Shader& sh, const ride::CarTraffic& cars, const std::vector<CarPose>& prev, double alpha,
-                       const glm::mat4& cullViewProj) {
+                       const glm::mat4& cullViewProj, const glm::vec3& rideEye) {
     if (!m_tried) {
         m_tried = true;
         const int steps = static_cast<int>(std::lround(core::Tuning::instance().f("cars.subdiv")));
@@ -96,7 +101,21 @@ void CarRenderer::draw(gfx::Shader& sh, const ride::CarTraffic& cars, const std:
         m_lampCenter[1] = model.lampCenter[1];
         m_lampSize = model.lampSize + glm::vec3(0.0f, 0.0f, 0.01f);  // 往后多凸 1 cm，盖过车尾的漆面
         m_triangles = model.triangles;
+        const int stepsFar = static_cast<int>(std::lround(core::Tuning::instance().f("cars.subdiv_far")));
+        const gfx::DreamCarModel far = gfx::buildDreamCar(stepsFar, 0.75f, true);
+        m_paintFar.create(far.paintV, far.paintI);
+        m_glassFar.create(far.glassV, far.glassI);
+        m_blackFar.create(far.blackV, far.blackI);
+        m_trianglesFar = far.triangles;
     }
+    const auto& tu = core::Tuning::instance();
+    const float lodEdge = static_cast<float>(tu.f("cars.lod_m")), hyst = static_cast<float>(tu.f("swarm.lod_hyst"));
+    const bool tint = tu.f("swarm.lod_tint") > 0.5;
+    m_paintF.clear();
+    m_glassF.clear();
+    m_blackF.clear();
+    m_levelCount[0] = m_levelCount[1] = 0;
+    m_lastSwitches = 0;
     const gfx::Frustum fr(cullViewProj);
     m_paintI.clear();
     m_glassI.clear();
@@ -104,6 +123,7 @@ void CarRenderer::draw(gfx::Shader& sh, const ride::CarTraffic& cars, const std:
     m_lampOn.clear();
     m_lampOff.clear();
     const auto& cs = cars.cars();
+    m_lod.resize(cs.size(), -1);  // 车的个数开局定好，不增不减；新来的按距离直接选
     for (size_t i = 0; i < cs.size(); ++i) {
         const ride::Car& c = cs[i];
         CarPose now = carPose(cars, c);
@@ -117,17 +137,26 @@ void CarRenderer::draw(gfx::Shader& sh, const ride::CarTraffic& cars, const std:
             now.yaw = p.yaw + dy * alpha;
         }
         const glm::vec3 center(static_cast<float>(now.pos.x), 0.0f, static_cast<float>(now.pos.y));
+        // LOD：先选档（看不见的车也更新，转回来时迟滞照样起作用），再做视锥剔除
+        const int lvl = gfx::pickLod(m_lod[i], glm::length(center + glm::vec3(0.0f, 0.7f, 0.0f) - rideEye), &lodEdge, 1, hyst);
+        if (m_lod[i] >= 0 && m_lod[i] != lvl) ++m_lastSwitches;
+        m_lod[i] = lvl;
         if (!fr.sphereVisible(center + glm::vec3(0.0f, 0.7f, 0.0f), 2.7f)) continue;
+        ++m_levelCount[lvl];
+        auto& paintI = lvl == 0 ? m_paintI : m_paintF;
+        auto& glassI = lvl == 0 ? m_glassI : m_glassF;
+        auto& blackI = lvl == 0 ? m_blackI : m_blackF;
+        const auto shade = [&](const glm::vec3& col) { return tint ? col * 0.35f + kLodTint[lvl] * 0.65f : col; };
         const glm::mat4 M = glm::translate(glm::mat4(1.0f), center) *
                             glm::rotate(glm::mat4(1.0f), static_cast<float>(now.yaw), glm::vec3(0.0f, 1.0f, 0.0f));
         gfx::InstanceData d;
         d.model = M;
-        d.color = kPaint[static_cast<size_t>(c.color) % 8];
-        m_paintI.push_back(d);
-        d.color = kGlass;
-        m_glassI.push_back(d);
-        d.color = kBlack;
-        m_blackI.push_back(d);
+        d.color = shade(kPaint[static_cast<size_t>(c.color) % 8]);
+        paintI.push_back(d);
+        d.color = shade(kGlass);
+        glassI.push_back(d);
+        d.color = shade(kBlack);
+        blackI.push_back(d);
         for (const glm::vec3& lc : m_lampCenter) {
             gfx::InstanceData L;
             L.model = M * glm::translate(glm::mat4(1.0f), lc) * glm::scale(glm::mat4(1.0f), m_lampSize);
@@ -135,14 +164,17 @@ void CarRenderer::draw(gfx::Shader& sh, const ride::CarTraffic& cars, const std:
             (c.braking() ? m_lampOn : m_lampOff).push_back(L);
         }
     }
-    m_lastVisible = static_cast<int>(m_paintI.size());
+    m_lastVisible = static_cast<int>(m_paintI.size() + m_paintF.size());
+    m_lastTris = static_cast<long long>(m_triangles * m_paintI.size() + m_trianglesFar * m_paintF.size());
+    m_lastDraws = 0;
     sh.set("uTwoSided", 1.0f);
-    m_paint.setInstances(m_paintI);
-    m_paint.draw();
-    m_glass.setInstances(m_glassI);
-    m_glass.draw();
-    m_black.setInstances(m_blackI);
-    m_black.draw();
+    for (auto [mesh, inst] : {std::pair{&m_paint, &m_paintI}, std::pair{&m_glass, &m_glassI}, std::pair{&m_black, &m_blackI},
+                              std::pair{&m_paintFar, &m_paintF}, std::pair{&m_glassFar, &m_glassF},
+                              std::pair{&m_blackFar, &m_blackF}}) {
+        mesh->setInstances(*inst);
+        mesh->draw();  // 实例数为 0 时不发 draw call
+        m_lastDraws += inst->empty() ? 0 : 1;
+    }
     sh.set("uTwoSided", 0.0f);
     m_lamp.setInstances(m_lampOff);
     m_lamp.draw();

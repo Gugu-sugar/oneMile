@@ -1,0 +1,110 @@
+#pragma once
+#include <cstdint>
+#include <vector>
+
+#include <glm/glm.hpp>
+
+#include "gfx/hier.h"
+#include "gfx/mesh.h"
+
+namespace game {
+
+// T018：骑手 + 电瓶车的零件树和三段动画（NPC 和玩家共用一棵树，纯计算，可单元测试）。
+//
+// 坐标系 = 车身坐标系（CLAUDE.md）：x 右、y 上、z 后，原点在后轮着地点（和 Vehicle::State::pos 一致），
+// 前轮在 z = −1.2。零件树（括号里是父节点）：
+//     bike ─┬─ rear_wheel                      车轮：按骑过的距离转（转角 = 距离 / 半径）
+//           ├─ fork ── front_wheel
+//           ├─ crank                           曲柄（NPC）：按踏板转角转
+//           └─ pelvis ─┬─ torso ─── head       头：扭头（偏航）
+//                      ├─ thigh_L ── shin_L ── foot_L
+//                      └─ thigh_R ── shin_R ── foot_R
+// 手臂和车把是挂在 torso / fork 上的零件（不动，跟着父节点走）。
+//
+// 三段动画：
+//   · 蹬车（NPC）：横轴是踏板转角 θ（度），不是时间；θ = 骑过的距离 / swarm.pedal_m × 360°，所以和帧率无关。
+//     8 个关键帧（每 45°）上的大腿、小腿、脚的角度，是建树时用两段式 IK 解出来的（脚踝落在踏板圆上）；
+//     关键帧之间用 Catmull-Rom 插值。右腿用同一组轨道、相位差 180°。
+//   · 扭头（NPC）：「左看 → 右看 → 回正」，横轴是进度 0..1（由到冲突点的距离折算，见 swarm_fx）。
+//   · 撑地伸腿（玩家）：一条「伸出 → 保持 → 收回」的权重轨道（时间轴），把一侧的腿从踩踏板的姿势
+//     混合到「在世界里接近竖直、略向外撑」的姿势。
+//
+// LOD（阶段 ③）：同一棵树上挂三套 NPC 零件，用 mask 选：
+//   · kNpc  近档：全部零件（34 个，车轮 12 边形圆柱 + 辐条、曲柄、手臂），全部动画；
+//   · kMid  中档：7 个零件（两个 6 边形车轮、车架、外卖箱、躯干、头盔、腿并成的一块），只转车轮；
+//   · kFar  远档：2 个盒子（人、车），不动。
+enum class RigMesh : int { Cube = 0, Cyl = 1, Cyl6 = 2 };
+
+enum RigColor : int { kColFrame = 0, kColDark, kColWheel, kColJacket, kColPants, kColSkin, kColHelmet, kColBox, kColCount };
+
+struct RigPart {
+    int node = 0;
+    RigMesh mesh = RigMesh::Cube;
+    glm::mat4 local{1.0f};  // 零件相对节点的矩阵（单位立方体 / 单位圆柱 → 这块零件）
+    int color = kColFrame;
+    unsigned mask = 3;      // 1 = NPC 近档，2 = 玩家，4 = NPC 中档，8 = NPC 远档
+};
+
+class RiderRig {
+public:
+    static constexpr unsigned kNpc = 1, kPlayer = 2, kMid = 4, kFar = 8;
+    static constexpr float kWheelR = 0.26f;  // 车轮半径 m
+
+    RiderRig();
+
+    const gfx::hier::Rig& rig() const { return m_rig; }
+    const std::vector<RigPart>& parts() const { return m_parts; }
+    const gfx::hier::Clip& pedalClip() const { return m_pedal; }
+    int nodeCount() const { return m_rig.size(); }
+
+    // 中档、远档：静止姿势 + 车轮转角（中档转车轮，远档传 0）
+    void poseStatic(float wheelRad, std::vector<glm::vec3>& euler) const;
+    // NPC：踏板转角（度）、车轮转角（弧度，按骑过的距离 / 半径，向前滚为负）、头的偏航（弧度，正 = 向左看）
+    void poseNpc(float pedalDeg, float wheelRad, float headYaw, std::vector<glm::vec3>& euler) const;
+    // 玩家：脚踩踏板不蹬。footWeight ∈ [0,1] 是伸腿的权重（0 = 踩着踏板，1 = 完全伸出），footSide −1 = 左腿、+1 = 右腿，
+    // legDir = 伸出去的腿在车身坐标系里的方向（单位向量，由 legDirection 算）
+    void posePlayer(float wheelRad, float footWeight, int footSide, const glm::vec3& legDir,
+                    std::vector<glm::vec3>& euler) const;
+
+    // 把零件交给 f(mesh, model, color)。root = 车身矩阵（世界 ← 车身），mask 选 NPC 或玩家
+    template <class F>
+    void emit(const glm::mat4& root, const std::vector<glm::vec3>& euler, unsigned mask, F&& f) const {
+        m_rig.world(root, euler, m_world);
+        for (const RigPart& p : m_parts)
+            if (p.mask & mask) f(p.mesh, m_world[static_cast<size_t>(p.node)] * p.local, p.color);
+    }
+
+    // ---- 单元测试和调试用 ----
+    // 踏板上脚踝该在的位置（车身坐标系）；side −1 = 左、+1 = 右（右脚踏板差 180°）
+    glm::vec3 pedalTarget(float pedalDeg, int side) const;
+    // 正向运动学：这组角度下脚踝（foot 节点原点）在车身坐标系里的位置
+    glm::vec3 ankle(const std::vector<glm::vec3>& euler, int side) const;
+    // 伸腿的权重轨道：elapsed = 撑地开始后过了多久，total = ride.foot_time
+    static float footWeight(float elapsed, float total);
+    // 扭头片段：进度 0..1 → 偏航（弧度）
+    float scanYaw(float progress) const { return m_scan.sample(progress); }
+
+    // 撑地时伸出去的腿的方向（车身坐标系）：世界竖直向下、往外偏 outDeg 度，再换到车身坐标系。
+    // bodyRot = 车身的朝向（世界 ← 车身，Vehicle::orientationOf），side −1 = 左
+    static glm::vec3 legDirection(const glm::mat3& bodyRot, int side, float outDeg);
+
+    // 两段式 IK（平面，y-z 平面内）：从髋关节到目标 (dy, dz)，大腿长 l1、小腿长 l2，膝盖朝前（−z）。
+    // 输出大腿俯仰角 a 和膝盖相对大腿的转角 k（都绕 x）。够不着时把腿伸直指向目标
+    static void solveLeg(float dy, float dz, float l1, float l2, float& a, float& k);
+
+private:
+    gfx::hier::Rig m_rig;
+    std::vector<RigPart> m_parts;
+    std::vector<glm::vec3> m_rest;  // 静止姿势（躯干前倾、头扶正、手臂）
+    gfx::hier::Clip m_pedal;        // 蹬车
+    gfx::hier::Track m_scan;        // 扭头
+    float m_seatA = 0, m_seatK = 0;  // 玩家踩踏板的大腿、膝盖角
+    int m_bike = 0, m_rearWheel = 0, m_frontWheel = 0, m_crank = 0, m_pelvis = 0, m_torso = 0, m_head = 0;
+    int m_thigh[2] = {0, 0}, m_shin[2] = {0, 0}, m_foot[2] = {0, 0};  // [0] = 左、[1] = 右
+    mutable std::vector<glm::mat4> m_world;  // emit 的临时缓冲
+};
+
+// 低多边形圆柱：轴沿 x，半径 0.5、长 1（和单位立方体同一种缩放约定），segments 条侧面，每面平直法线（棱角分明）
+void cylinderData(int segments, std::vector<gfx::Vertex>& v, std::vector<uint32_t>& idx);
+
+}  // namespace game

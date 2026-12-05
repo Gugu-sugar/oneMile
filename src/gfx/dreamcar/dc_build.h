@@ -5,14 +5,15 @@
 #include "gfx/dreamcar/dc_boolean.h"
 namespace dreamcar {
 // 从尺寸站位和特征曲线生成控制点，保持左右镜像、相邻段共用位置和切线。
-inline std::vector<Panel> buildCar(int steps,double roofLift){
+// T018：minN = 每块曲面片每边至少切几段（原作业写死 6；LOD 远档传更小的数）
+inline std::vector<Panel> buildCar(int steps,double roofLift,int minN=6){
     std::vector<Panel> panels(7);
     const Vec3 paint{0.035,0.37,0.43};
     const char* names[]={"body-top","body-side-minus","body-side-plus","rear-end","front-end","underbody","canopy"};
     for(int i=0;i<7;++i){panels[i].name=names[i];panels[i].color=i==5?Vec3{0.055,0.065,0.075}:paint;}
     panels[6].color={0.055,0.10,0.14};
-    auto add=[&](int index,Patch p,bool flip){auto& panel=panels[index];panel.sources.push_back(p);panel.controls=p;appendMesh(panel.mesh,tessellate(p,std::max(6,steps/2),flip));};
-    auto stations=bodyStations();auto hood=hoodStations();auto roofs=canopyPatches(roofLift);int n=std::max(6,steps/2);
+    auto add=[&](int index,Patch p,bool flip){auto& panel=panels[index];panel.sources.push_back(p);panel.controls=p;appendMesh(panel.mesh,tessellate(p,std::max(minN,steps/2),flip));};
+    auto stations=bodyStations();auto hood=hoodStations();auto roofs=canopyPatches(roofLift);int n=std::max(minN,steps/2);
     const double bands[]={-1,-.58,.58,1};
     for(size_t k=0;k+1<stations.size();++k){auto c=sectionControls(stations,k),hc=sectionControls(hood,k);std::array<Patch,3> tops{};
         for(int band=0;band<3;++band){Patch top{};

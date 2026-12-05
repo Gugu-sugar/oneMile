@@ -27,30 +27,15 @@ double lerp(double a, double b, double t) { return a + (b - a) * t; }
 
 // 方块车的零件（车身坐标系：原点在后轮着地点，x 右、y 上、车头朝 -z）。
 // 只是占位造型，尺寸和颜色不影响模拟，所以没有放进 tuning。
-struct Part {
-    glm::vec3 center, size, color;
-};
+// T018：玩家的零件（车轮、车身、骑手……）换成 game/rider_rig 的零件树，这里只剩配色
 constexpr glm::vec3 kWheel(0.08f, 0.08f, 0.09f);
 constexpr glm::vec3 kFrame(0.78f, 0.20f, 0.18f);
 constexpr glm::vec3 kDark(0.15f, 0.15f, 0.17f);
 constexpr glm::vec3 kRider(0.20f, 0.35f, 0.65f);
+constexpr glm::vec3 kPants(0.18f, 0.20f, 0.28f);
 constexpr glm::vec3 kSkin(0.85f, 0.68f, 0.55f);
-const Part kParts[] = {
-    {{0.0f, 0.25f, 0.0f}, {0.09f, 0.5f, 0.5f}, kWheel},        // 后轮
-    {{0.0f, 0.25f, -1.2f}, {0.09f, 0.5f, 0.5f}, kWheel},       // 前轮
-    {{0.0f, 0.45f, -0.6f}, {0.30f, 0.22f, 1.25f}, kFrame},     // 车身踏板
-    {{0.0f, 0.78f, -1.08f}, {0.14f, 0.70f, 0.14f}, kFrame},    // 车头立管
-    {{0.0f, 1.14f, -1.05f}, {0.62f, 0.05f, 0.05f}, kDark},     // 车把
-    {{0.0f, 0.74f, -0.38f}, {0.28f, 0.12f, 0.58f}, kDark},     // 座垫
-    {{0.0f, 0.72f, 0.12f}, {0.30f, 0.05f, 0.50f}, kDark},      // 后货架
-    {{0.0f, 1.22f, -0.48f}, {0.40f, 0.60f, 0.25f}, kRider},    // 骑手躯干
-    {{0.0f, 1.66f, -0.50f}, {0.22f, 0.24f, 0.22f}, kSkin},     // 骑手头
-};
 constexpr glm::vec3 kBoxSize(0.46f, 0.46f, 0.46f);
 constexpr glm::vec3 kBoxColor(0.95f, 0.75f, 0.10f);
-// 单脚撑地时伸出的腿（占位造型）：中心在车身一侧 0.55 m、从地面到胯部
-constexpr glm::vec3 kLegCenter(0.55f, 0.32f, -0.40f);
-constexpr glm::vec3 kLegSize(0.12f, 0.64f, 0.14f);
 
 }  // namespace
 
@@ -163,6 +148,11 @@ void RideFlatScene::fixedUpdate(const core::InputState& in, double dt) {
     // T011：没有障碍物的场景传 nullptr，不做碰撞；T012：没有路面的场景传 nullptr，不做悬挂
     m_vehicle.step(c, readParams(), dt, obstacles(), road(), movers(), dynBodies());
     m_curr = m_vehicle.state();
+    // T018（只给画面用）：车轮滚过的距离 = 这一步的位移在车头方向上的分量；撑地开始那一步记下伸哪条腿
+    m_wheelDistPrev = m_wheelDist;
+    m_wheelDist += (m_curr.pos.x - m_prev.pos.x) * -std::sin(m_curr.heading) +
+                   (m_curr.pos.z - m_prev.pos.z) * -std::cos(m_curr.heading);
+    if (m_curr.footCount != m_prev.footCount) m_footSide = m_curr.lean > 0 ? -1 : 1;  // 倾角 > 0 = 向左倒 → 伸左腿
     m_box.step(m_vehicle.boxInput(), dt);  // 车 → 箱子：单向耦合，箱子不反过来影响车
     if (m_restGap < 0) m_restGap = m_box.warningGap();  // T013：余量条的满格（只给画面用）
 
@@ -223,6 +213,8 @@ void RideFlatScene::initGL() {
     std::vector<uint32_t> i;
     gfx::Mesh::cubeData(v, i);
     m_cube.create(v, i);
+    cylinderData(12, v, i);
+    m_cyl.create(v, i);
     gfx::Mesh::planeData(2000.0f, v, i);
     m_plane.create(v, i);
     glCreateVertexArrays(1, &m_emptyVao);
@@ -291,6 +283,7 @@ void RideFlatScene::drawRide(const ui::Rect& r, double alpha) {
     m_frame.rideViewProj = m_camera.proj(r.aspect()) * m_camera.view();
     m_frame.viewProj = m_frame.rideViewProj;
     m_frame.eye = m_camera.eye;
+    m_frame.rideEye = m_camera.eye;
     m_frame.fogDensity = static_cast<float>(t.f("fog.density"));
 
     // ---- 光照参数（所有着色器共用） ----
@@ -304,34 +297,43 @@ void RideFlatScene::drawRide(const ui::Rect& r, double alpha) {
     drawGround();
     drawWorld();
 
-    // ---- 方块车：每个零件的模型矩阵 = 车身变换（平移 · 航向 · 倾斜）× 零件变换（平移 · 缩放） ----
+    // ---- 骑手 + 电瓶车（T018：零件树）：每个零件的模型矩阵 = 车身变换（平移 · 航向 · 倾斜 · 俯仰）
+    //      × 一路连乘下来的节点矩阵（bike → pelvis → thigh → shin → foot …）× 零件自己的平移 · 缩放 ----
     if (m_lambert.loaded()) {
         applyFrameUniforms(m_lambert);
-        const glm::mat4 body = glm::translate(glm::mat4(1.0f), carPos) *
-                               glm::mat4_cast(glm::quat(ride::Vehicle::orientationOf(s)));
+        const glm::quat q(ride::Vehicle::orientationOf(s));
+        const glm::mat4 body = glm::translate(glm::mat4(1.0f), carPos) * glm::mat4_cast(q);
         auto drawBox = [&](const glm::vec3& center, const glm::vec3& size, const glm::vec3& color) {
             const glm::mat4 model = body * glm::translate(glm::mat4(1.0f), center) * glm::scale(glm::mat4(1.0f), size);
             m_lambert.set("uModel", model);
             m_lambert.set("uColor", color);
             m_cube.draw();
         };
-        for (const Part& p : kParts) drawBox(p.center, p.size, p.color);
+        // 单脚撑地（T003b）：一侧的腿按关键帧伸出去点地再收回（伸 0.2 s、收 0.3 s），代替以前凭空出现的竖腿。
+        // 伸出去的方向 = 世界竖直向下、往外偏 15°，换到车身坐标系（车是斜的，腿相对车身要多张开）
+        const float footTime = static_cast<float>(t.f("ride.foot_time"));
+        const float w = s.footTimer > 0 ? RiderRig::footWeight(footTime - static_cast<float>(s.footTimer), footTime) : 0.0f;
+        const glm::vec3 legDir = RiderRig::legDirection(glm::mat3_cast(q), m_footSide, 15.0f);
+        const double dist = lerp(m_wheelDistPrev, m_wheelDist, alpha);
+        const float wheel = static_cast<float>(-std::fmod(dist / RiderRig::kWheelR, 2.0 * 3.14159265358979));
+        m_rig.posePlayer(wheel, w, m_footSide, legDir, m_rigEuler);
+        glm::vec3 pal[kColCount];
+        pal[kColFrame] = kFrame;
+        pal[kColDark] = kDark;
+        pal[kColWheel] = kWheel;
+        pal[kColJacket] = kRider;
+        pal[kColPants] = kPants;
+        pal[kColSkin] = kSkin;
+        pal[kColHelmet] = kRider;
+        pal[kColBox] = kBoxColor;
+        m_rig.emit(body, m_rigEuler, RiderRig::kPlayer, [&](RigMesh mesh, const glm::mat4& model, int color) {
+            m_lambert.set("uModel", model);
+            m_lambert.set("uColor", pal[color]);
+            (mesh == RigMesh::Cyl ? static_cast<const gfx::Mesh&>(m_cyl) : m_cube).draw();
+        });
         // 保温箱：位置与 BoxInput 计算用的箱子中心一致
         drawBox(glm::vec3(0.0f, static_cast<float>(t.f("ride.box_height")), static_cast<float>(t.f("ride.box_back"))),
                 kBoxSize, kBoxColor);
-
-        // 单脚撑地（T003b）：在倒的那一侧画一条竖直的腿。腿不跟车身一起倾斜，
-        // 所以用「平移 · 航向」（不含倾角）的坐标系。倾角 > 0 是向左倒，左边是 -x
-        if (s.footTimer > 0) {
-            const glm::mat4 upright = glm::translate(glm::mat4(1.0f), carPos) *
-                                      glm::rotate(glm::mat4(1.0f), static_cast<float>(s.heading), glm::vec3(0, 1, 0));
-            const float side = s.lean > 0 ? -1.0f : 1.0f;
-            const glm::mat4 model = upright * glm::translate(glm::mat4(1.0f), kLegCenter * glm::vec3(side, 1, 1)) *
-                                    glm::scale(glm::mat4(1.0f), kLegSize);
-            m_lambert.set("uModel", model);
-            m_lambert.set("uColor", kRider);
-            m_cube.draw();
-        }
     }
     glDisable(GL_DEPTH_TEST);  // 交还给 ImGui（它自己也会设置，这里只是保持状态整洁）
 }
