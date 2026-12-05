@@ -38,10 +38,22 @@ std::filesystem::file_time_type mtime(const std::string& path) {
 }
 
 // 编译一个阶段。失败返回 0 并打印带文件名和行号的日志。
-GLuint compileStage(GLenum type, const std::string& relPath) {
-    std::string src;
-    if (!readFile(core::projectPath(relPath), src)) {
+// T019：先展开 #include，用到的文件都追加进 deps（热重载时检查它们的修改时间）
+GLuint compileStage(GLenum type, const std::string& relPath, std::vector<std::string>& deps) {
+    std::string raw;
+    deps.push_back(relPath);
+    if (!readFile(core::projectPath(relPath), raw)) {
         std::fprintf(stderr, "[SHADER ERROR] 读不到文件 %s\n", relPath.c_str());
+        ++g_compileErrors;
+        return 0;
+    }
+    std::string src, err;
+    std::vector<std::string> files{relPath};
+    const auto reader = [](const std::string& rel, std::string& out) { return readFile(core::projectPath(rel), out); };
+    const bool expanded = expandIncludes(raw, reader, src, files, err);
+    deps.insert(deps.end(), files.begin() + 1, files.end());
+    if (!expanded) {
+        std::fprintf(stderr, "[SHADER ERROR] %s：%s\n", relPath.c_str(), err.c_str());
         ++g_compileErrors;
         return 0;
     }
@@ -56,7 +68,7 @@ GLuint compileStage(GLenum type, const std::string& relPath) {
         glGetShaderiv(s, GL_INFO_LOG_LENGTH, &len);
         std::string log(static_cast<size_t>(std::max(len, 1)), '\0');
         glGetShaderInfoLog(s, len, nullptr, log.data());
-        std::fprintf(stderr, "[SHADER ERROR] 编译失败：\n%s", formatShaderLog(relPath, log).c_str());
+        std::fprintf(stderr, "[SHADER ERROR] 编译失败：\n%s", formatShaderLog(files, log).c_str());
         ++g_compileErrors;
         glDeleteShader(s);
         return 0;
@@ -66,10 +78,61 @@ GLuint compileStage(GLenum type, const std::string& relPath) {
 
 }  // namespace
 
+bool expandIncludes(const std::string& src, const std::function<bool(const std::string&, std::string&)>& read,
+                    std::string& out, std::vector<std::string>& files, std::string& error) {
+    // 原始字符串换了定界符 re：模式里有 )" 这个组合，默认的 R"(...)" 会在那里提前结束
+    static const std::regex inc(R"re(^\s*#\s*include\s*"([^"]+)"\s*$)re");
+    std::istringstream in(src);
+    std::ostringstream o;
+    std::string line;
+    int lineNo = 0;
+    while (std::getline(in, line)) {
+        ++lineNo;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        std::smatch m;
+        if (line.find("#include") == std::string::npos || !std::regex_match(line, m, inc)) {
+            o << line << '\n';
+            continue;
+        }
+        const std::string rel = "shaders/" + m[1].str();
+        std::string body;
+        if (!read(rel, body)) {
+            error = "第 " + std::to_string(lineNo) + " 行 #include 读不到 " + rel;
+            return false;
+        }
+        if (body.find("#include") != std::string::npos) {
+            std::istringstream b(body);
+            std::string bl;
+            while (std::getline(b, bl)) {
+                std::smatch bm;
+                if (!bl.empty() && bl.back() == '\r') bl.pop_back();
+                if (std::regex_match(bl, bm, inc)) {
+                    error = rel + " 里又有 #include（只支持一层）";
+                    return false;
+                }
+            }
+        }
+        files.push_back(rel);
+        o << "#line 1 " << (files.size() - 1) << '\n' << body;
+        if (!body.empty() && body.back() != '\n') o << '\n';
+        o << "#line " << (lineNo + 1) << " 0\n";
+    }
+    out = o.str();
+    return true;
+}
+
 std::string formatShaderLog(const std::string& file, const std::string& log) {
-    // NVIDIA: "0(12) : error C1008: ..."；AMD/Intel 常见: "ERROR: 0:12: ..."
-    static const std::regex nv(R"(^\s*\d+\((\d+)\)\s*:\s*(.*)$)");
-    static const std::regex amd(R"(^\s*(ERROR|WARNING):\s*\d+:(\d+):\s*(.*)$)");
+    return formatShaderLog(std::vector<std::string>{file}, log);
+}
+
+std::string formatShaderLog(const std::vector<std::string>& files, const std::string& log) {
+    // NVIDIA: "0(12) : error C1008: ..."；AMD/Intel 常见: "ERROR: 0:12: ..."。前一个数是源串号（T019：#line 设的）
+    static const std::regex nv(R"(^\s*(\d+)\((\d+)\)\s*:\s*(.*)$)");
+    static const std::regex amd(R"(^\s*(ERROR|WARNING):\s*(\d+):(\d+):\s*(.*)$)");
+    const auto fileOf = [&](const std::string& idx) -> const std::string& {
+        const size_t k = static_cast<size_t>(std::stoul(idx));
+        return k < files.size() ? files[k] : files[0];
+    };
     std::istringstream in(log);
     std::ostringstream out;
     std::string line;
@@ -77,8 +140,8 @@ std::string formatShaderLog(const std::string& file, const std::string& log) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.empty() || line.find_first_not_of('\0') == std::string::npos) continue;
         std::smatch m;
-        if (std::regex_match(line, m, nv)) out << file << ':' << m[1] << ": " << m[2] << '\n';
-        else if (std::regex_match(line, m, amd)) out << file << ':' << m[2] << ": " << m[1] << ": " << m[3] << '\n';
+        if (std::regex_match(line, m, nv)) out << fileOf(m[1]) << ':' << m[2] << ": " << m[3] << '\n';
+        else if (std::regex_match(line, m, amd)) out << fileOf(m[2]) << ':' << m[3] << ": " << m[1] << ": " << m[4] << '\n';
         else out << line << '\n';
     }
     return out.str();
@@ -95,8 +158,6 @@ Shader::~Shader() {
 bool Shader::load(const std::string& vertPath, const std::string& fragPath) {
     m_vertPath = vertPath;
     m_fragPath = fragPath;
-    m_vertTime = mtime(core::projectPath(vertPath));
-    m_fragTime = mtime(core::projectPath(fragPath));
     unsigned prog = 0;
     if (!build(prog)) return false;
     m_program = prog;
@@ -104,8 +165,18 @@ bool Shader::load(const std::string& vertPath, const std::string& fragPath) {
 }
 
 bool Shader::build(unsigned& outProgram) {
-    GLuint vs = compileStage(GL_VERTEX_SHADER, m_vertPath);
-    GLuint fs = vs ? compileStage(GL_FRAGMENT_SHADER, m_fragPath) : 0;
+    // 先把这次用到的文件和修改时间记下来（失败也记：编译失败时不会每 0.5 秒重复报同一个错，等下次保存再试）。
+    // 失败时只编了一部分，用到的文件可能不全，所以和旧的表取并集
+    std::vector<std::string> deps;
+    GLuint vs = compileStage(GL_VERTEX_SHADER, m_vertPath, deps);
+    GLuint fs = vs ? compileStage(GL_FRAGMENT_SHADER, m_fragPath, deps) : 0;
+    if (!vs || !fs) {
+        for (const auto& d : m_deps) deps.push_back(d.first);
+    }
+    std::sort(deps.begin(), deps.end());
+    deps.erase(std::unique(deps.begin(), deps.end()), deps.end());
+    m_deps.clear();
+    for (const auto& d : deps) m_deps.emplace_back(d, mtime(core::projectPath(d)));
     if (!vs || !fs) {
         if (vs) glDeleteShader(vs);
         return false;
@@ -152,13 +223,15 @@ void Shader::set(const char* name, const glm::mat4& m) {
 
 bool Shader::reloadIfChanged() {
     if (m_vertPath.empty()) return false;
-    const auto vt = mtime(core::projectPath(m_vertPath));
-    const auto ft = mtime(core::projectPath(m_fragPath));
-    if (vt == m_vertTime && ft == m_fragTime) return false;
-    // 先记下新的修改时间：编译失败时不会每 0.5 秒重复报同一个错，等下次保存再试
-    m_vertTime = vt;
-    m_fragTime = ft;
-    const auto newest = std::max(vt, ft);
+    // 任何一个用到的文件（包括 #include 进来的，T019）变了就重编译
+    std::filesystem::file_time_type newest{};
+    bool changed = false;
+    for (const auto& [path, t] : m_deps) {
+        const auto now = mtime(core::projectPath(path));
+        if (now != t) changed = true;
+        newest = std::max(newest, now);
+    }
+    if (!changed) return false;
 
     unsigned prog = 0;
     if (!build(prog)) {

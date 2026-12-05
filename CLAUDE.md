@@ -95,7 +95,7 @@ $E --scene city --replay tests/replays/city_swarm_hit.txt --fast --hidden --set 
 - 各场景的启动方式、回放清单、CSV 里看哪些列，以及倾角模型的约定：见 `tests/replays/README.md`。
 - 新场景：实现 `core::Scene`，在 `src/game/scenes/register.cpp` 里注册。`fixedUpdate` 里只能读 `InputState`，不能读键盘、时钟或全局随机数（`rand`、`random_device`），否则回放不可复现；需要随机（城市生成、杂物、突发意外）时用场景持有的带种子 PRNG，种子写进回放文件头（tech-spec §5）。
 - **调参**：可调数值用 `core::Tuning::instance().def("组.名", 默认, 最小, 最大, "说明")` 登记（在场景构造函数里），用 `f("组.名")` 读取；`config/tuning.json` 会自动补全。带 `"_owner": "human"` 的项是人拍板的，**不得修改**。F1 打开面板。
-- **着色器**：放在 `shaders/`，用 `gfx::Shader::load("shaders/x.vert", "shaders/x.frag")` 加载，运行中改动会自动热重载；报错格式是 `[SHADER ERROR] 文件:行:`。GL 资源在第一次 `render` 时懒加载（单元测试没有 GL 上下文）。
+- **着色器**：放在 `shaders/`，用 `gfx::Shader::load("shaders/x.vert", "shaders/x.frag")` 加载，运行中改动会自动热重载；报错格式是 `[SHADER ERROR] 文件:行:`。T019 起：公共代码放 `shaders/common/`，用 `#include "common/pbr.glsl"` 引入（只展开一层，改了被包含的文件也会热重载）；tuning 和代码里的颜色一律当 sRGB，着色器里解码后在线性空间算光照、输出 HDR，最后由 `gfx::PostProcess` 统一曝光 + ACES 色调映射（D077，`post.*`）。GL 资源在第一次 `render` 时懒加载（单元测试没有 GL 上下文）。
 - 自测时如果临时改了 `shaders/` 或 `config/`，测完必须还原（先备份到 scratchpad，最后用 cmp 确认）。
 
 ## 代码约定（摘要，详见 tech-spec.md §代码组织）

@@ -1,0 +1,98 @@
+// T019：基于物理的着色（Cook-Torrance 微表面模型，金属度-粗糙度工作流）+ 环境光 + 雾。
+// 所有颜色、亮度都是**线性**的；输出是 HDR 亮度（可以 > 1），由 shaders/post/tonemap.frag 压回屏幕范围。
+// 原理、公式推导、每个符号的含义见 docs/algorithms/pbr-tonemap.md。
+//
+// 用法：#include "common/pbr.glsl"（放在 #version 之后），然后
+//   vec3 c = shadePbr(albedo, roughness, metallic, N, V);   // 太阳 + 环境光
+//   c = applyFog(c, worldPos);
+// 下面这些 uniform 由 C++ 统一设置（RideFlatScene::applyFrameUniforms、BoxScene::renderTo），已经是线性值。
+
+uniform vec3 uLightDir;       // 指向太阳的单位向量（世界坐标）
+uniform vec3 uSunColor;       // 太阳在垂直入射时给的辐照度 E（颜色 × 强度，线性）
+uniform vec3 uAmbientSky;     // 天空半球的辐亮度（朝上的面看到的环境光，线性）
+uniform vec3 uAmbientGround;  // 地面半球的辐亮度（朝下的面看到的环境光，线性）
+uniform vec3 uCamPos;
+uniform vec3 uFogColor;       // 雾色（线性）
+uniform float uFogDensity;    // 指数雾浓度 1/m
+uniform float uRoughness;     // 粗糙度 0（镜面）..1（完全哑光），这一次 draw call 的材质
+uniform float uMetallic;      // 金属度 0（塑料、漆、石头）..1（金属）
+
+const float PI = 3.14159265358979;
+
+// ---- Cook-Torrance 的三个因子 ----
+// 微表面理论：宏观上平的表面，微观上是无数朝向各异的小镜面。只有法线恰好等于半程向量 H = normalize(L + V)
+// 的那些小镜面，才会把光从 L 反射到 V。
+
+// D：法线分布（GGX / Trowbridge-Reitz）—— 朝向 H 的小镜面占多少。α = 粗糙度²（Disney 的重新映射，拖动手感更均匀）。
+// α 小：小镜面几乎都朝 N，D 是一个又高又窄的尖峰（小而亮的高光）；α 大：朝向很散，D 又矮又宽（大而暗的高光）。
+float distributionGGX(float NdotH, float a) {
+    float a2 = a * a;
+    float d = NdotH * NdotH * (a2 - 1.0) + 1.0;
+    return a2 / (PI * d * d);
+}
+
+// G：几何遮蔽（Smith + Schlick-GGX）—— 斜着看或斜着照时，小镜面互相挡住，有一部分光进不来、出不去。
+// 直射光的 k = (粗糙度 + 1)² / 8（UE4 的取法）。G = G1(视线) × G1(光线)。
+float geometrySchlickGGX(float NdotX, float k) { return NdotX / (NdotX * (1.0 - k) + k); }
+float geometrySmith(float NdotV, float NdotL, float roughness) {
+    float r = roughness + 1.0;
+    float k = r * r / 8.0;
+    return geometrySchlickGGX(NdotV, k) * geometrySchlickGGX(NdotL, k);
+}
+
+// F：菲涅耳（Schlick 近似）—— 反射率随角度变化：正对着看只反射 F0，掠射时趋近 100%。
+// F0：非金属约 0.04（4%，水 0.02），金属等于它自己的颜色（金属的颜色全来自反射）。
+vec3 fresnelSchlick(float cosTheta, vec3 F0) { return F0 + (1.0 - F0) * pow(1.0 - cosTheta, 5.0); }
+
+// ---- 环境光（T020 换成 IBL 之前的过渡，D077）----
+// 半球光：天空是一个亮度 uAmbientSky 的半球，地面是一个亮度 uAmbientGround 的半球。
+// 朝向 n 看到的环境亮度 ≈ 按 n 朝上的程度在两者之间插值（和以前的 Lambert 版一样）。
+vec3 hemisphere(vec3 n) { return mix(uAmbientGround, uAmbientSky, n.y * 0.5 + 0.5); }
+
+// 环境镜面反射的 BRDF 积分：Karis 2014（UE4 移动端）对「split-sum」查找表的解析拟合，返回 (A, B)，
+// 环境反射率 = F0·A + B。T020 会换成真正预计算的 BRDF LUT。
+vec2 envBrdfApprox(float roughness, float NdotV) {
+    const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
+    const vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
+    vec4 r = roughness * c0 + c1;
+    float a004 = min(r.x * r.x, exp2(-9.28 * NdotV)) * r.x + r.y;
+    return vec2(-1.04, 1.04) * a004 + r.zw;
+}
+
+// 完整的着色：太阳（直射光，Cook-Torrance）+ 环境光（漫反射 + 镜面）。N、V 已归一化。
+vec3 shadePbr(vec3 albedo, float roughness, float metallic, vec3 N, vec3 V) {
+    roughness = clamp(roughness, 0.045, 1.0);  // 太小时 GGX 的尖峰比一个像素还细，会闪
+    vec3 F0 = mix(vec3(0.04), albedo, metallic);
+    float NdotV = max(dot(N, V), 1e-4);
+
+    // ① 太阳：Lo = (kd·albedo/π + D·G·F / (4·N·L·N·V)) · E · N·L
+    vec3 L = uLightDir;
+    vec3 H = normalize(V + L);
+    float NdotL = max(dot(N, L), 0.0);
+    float NdotH = max(dot(N, H), 0.0);
+    float a = roughness * roughness;
+    vec3 F = fresnelSchlick(max(dot(H, V), 0.0), F0);
+    vec3 spec = distributionGGX(NdotH, a) * geometrySmith(NdotV, NdotL, roughness) * F / (4.0 * NdotV * NdotL + 1e-4);
+    // 被镜面反射掉的那部分（F）不再进入材质做漫反射；金属没有漫反射（光进去就被吸收了）
+    vec3 kd = (1.0 - F) * (1.0 - metallic);
+    vec3 direct = (kd * albedo / PI + spec) * uSunColor * NdotL;
+
+    // ② 环境光。漫反射：Lambert 对半球积分后 albedo/π × π·L = albedo·L
+    vec2 ab = envBrdfApprox(roughness, NdotV);
+    vec3 specEnv = F0 * ab.x + ab.y;
+    vec3 kdEnv = (1.0 - specEnv) * (1.0 - metallic);
+    vec3 diffuseEnv = kdEnv * albedo * hemisphere(N);
+    // 镜面：沿反射方向看环境。越粗糙，反射的方向越分散，平均起来越接近「朝法线方向看到的」环境
+    vec3 R = reflect(-V, N);
+    vec3 Rb = normalize(mix(R, N, a));
+    vec3 specularEnv = specEnv * hemisphere(Rb);
+
+    return direct + diffuseEnv + specularEnv;
+}
+
+// 指数雾：离相机越远越接近雾色（在线性空间里混合）
+vec3 applyFog(vec3 color, vec3 worldPos) {
+    float dist = length(worldPos - uCamPos);
+    float fog = 1.0 - exp(-uFogDensity * dist);
+    return mix(color, uFogColor, fog);
+}

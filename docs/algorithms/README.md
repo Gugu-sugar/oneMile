@@ -18,7 +18,8 @@
 - [ ] box-frame-gravity.md —— 非惯性系与等效重力
 - [ ] fries-rigid-body.md —— 胶囊刚体与序列冲量
 - [ ] liquid-shading.md —— 液体表面着色（Fresnel、折射、Beer–Lambert）
-- [ ] pbr-ibl.md —— PBR 与 IBL
+- [x] [pbr-tonemap.md](pbr-tonemap.md) —— 线性空间与 sRGB、Cook-Torrance（GGX + Smith + Schlick）、半球环境光 + 环境 BRDF 拟合、HDR 画布、ACES 色调映射（T019）
+- [ ] pbr-ibl.md —— IBL：天空 cubemap、辐照度图、预滤波环境图、BRDF LUT（T020）
 - [ ] shadows.md —— 阴影映射
 - [x] [collision.md](collision.md) —— 车的碰撞：分离轴测试、推出、判轻重、冲击脉冲、推车挪位（T011）；和汽车相撞的冲量法、切向摩擦、滑行（T016）
 - [x] [car-following.md](car-following.md) —— 车流：车道图、IDM 跟车、黄灯决策、路口避让、对玩家的反应（T016）；骑手和汽车谁让谁（T018 §10）

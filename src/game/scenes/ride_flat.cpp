@@ -14,6 +14,7 @@
 
 #include "core/metrics.h"
 #include "core/tuning.h"
+#include "gfx/color.h"
 
 namespace game {
 namespace {
@@ -54,9 +55,21 @@ RideFlatScene::RideFlatScene() {
     t.def("cam.height_tau", 0.3, 0.01, 2.0, "相机高度跟随车身起伏的时间常数 s（T012：越大过减速带时画面越稳）");
     t.def("light.azimuth", 230.0, 0.0, 360.0, "太阳方位角（度，从 +X 轴逆时针，俯视）");
     t.def("light.elevation", 35.0, 5.0, 90.0, "太阳高度角（度）");
-    t.defColor("light.sun", {1.0, 0.95, 0.85}, "太阳光颜色（也是强度）");
-    t.defColor("light.ambient_sky", {0.35, 0.42, 0.55}, "环境光：朝上的面");
-    t.defColor("light.ambient_ground", {0.18, 0.16, 0.14}, "环境光：朝下的面");
+    t.defColor("light.sun", {1.0, 0.95, 0.85}, "太阳光颜色（sRGB；T019 起亮度由 light.sun_intensity 决定）");
+    t.defColor("light.ambient_sky", {0.35, 0.42, 0.55}, "环境光：朝上的面（sRGB；T019 起再乘 light.ambient_intensity）");
+    t.defColor("light.ambient_ground", {0.18, 0.16, 0.14}, "环境光：朝下的面（sRGB；T019 起再乘 light.ambient_intensity）");
+    // T019（D077）：颜色一律当 sRGB 解码成线性，亮度单独用倍数调。漫反射有 1/π，所以太阳约 π 倍才和以前一样亮
+    t.def("light.sun_intensity", 3.14, 0.0, 20.0, "太阳辐照度倍数（T019，线性）：E = 解码后的 light.sun × 它。约 π 时和改前的亮度相当");
+    t.def("light.ambient_intensity", 2.0, 0.0, 5.0, "环境光倍数（T019，线性）：解码后的 light.ambient_* × 它。2.0 时阴影面的亮度和偏蓝程度和改前接近（在线性空间里相加，环境光占的比重比以前小）");
+    t.def("sky.intensity", 1.0, 0.0, 5.0, "天空亮度倍数（T019，线性）：解码后的天空颜色 × 它；雾色跟着变");
+    t.def("post.emissive", 1.0, 0.0, 20.0, "自发光的亮度倍数（T019）：亮着的红绿灯格、刹车灯 = 颜色 × 它。> 1 时 ACES 会把亮红推向橙色（2.0 时红灯像黄灯），所以默认 1；W5 泛光另外处理");
+    // T019 材质（PBR 的粗糙度 0 镜面 .. 1 哑光、金属度 0 非金属 .. 1 金属）。城市低多边形：没有贴图，一次 draw call 一种（D012）
+    t.def("mat.rough", 0.85, 0.045, 1.0, "默认粗糙度（T019）：楼房、路面、杂物、骑手群等没有单独设的物体");
+    t.def("mat.car_paint_rough", 0.3, 0.045, 1.0, "汽车车漆的粗糙度（T019）：越小高光越小越亮");
+    t.def("mat.car_glass_rough", 0.08, 0.045, 1.0, "汽车车窗的粗糙度（T019）");
+    t.def("mat.frame_rough", 0.35, 0.045, 1.0, "玩家电瓶车车架的粗糙度（T019）");
+    t.def("mat.frame_metal", 0.8, 0.0, 1.0, "玩家电瓶车车架的金属度（T019）");
+    t.def("mat.helmet_rough", 0.3, 0.045, 1.0, "玩家头盔、保温箱外壳的粗糙度（T019，塑料壳）");
     t.defColor("ground.color", {0.32, 0.34, 0.33}, "地面底色");
     t.defColor("ground.line", {0.55, 0.58, 0.56}, "地面网格线颜色");
     t.def("fog.density", 0.006, 0.0, 0.05, "雾的浓度 1/m（雾色 = sky.horizon）");
@@ -227,6 +240,7 @@ void RideFlatScene::drawSky() {
     m_sky.set("uHorizon", toVec3(t.color("sky.horizon")));
     m_sky.set("uZenith", toVec3(t.color("sky.zenith")));
     m_sky.set("uVignette", static_cast<float>(t.f("sky.vignette")));
+    m_sky.set("uIntensity", static_cast<float>(t.f("sky.intensity")));
     glBindVertexArray(m_emptyVao);
     glDisable(GL_DEPTH_TEST);
     glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -244,8 +258,12 @@ void RideFlatScene::render(const core::RenderContext& ctx, double alpha) {
     lp.gap = static_cast<int>(std::lround(t.f("layout.gap")));
     const ui::Layout L = ui::computeLayout(ctx.width, ctx.height, ui::LayoutMode::Split, lp);
 
-    if (!L.ride.empty()) drawRide(L.ride, alpha);
-    // 保温箱：先画进自己的 FBO，再 1:1 拷到右下格
+    // T019：骑行格先画进 HDR 画布（和左格一样大），再色调映射到左格
+    if (!L.ride.empty() && m_post.begin(L.ride.w, L.ride.h)) {
+        drawRide(L.ride, alpha);
+        m_post.resolveTo(L.ride.x, L.ride.y, L.ride.w, L.ride.h);
+    }
+    // 保温箱：先画进自己的 HDR 画布，再色调映射到右下格
     m_box.renderTo(L.box.x, L.box.y, L.box.w, L.box.h, alpha);
     glViewport(0, 0, ctx.width, ctx.height);  // 交还整个窗口（ImGui 会画满全屏）
     if (!L.phone.empty()) drawPhonePanel(L.phone, ctx.height);
@@ -254,8 +272,8 @@ void RideFlatScene::render(const core::RenderContext& ctx, double alpha) {
 
 void RideFlatScene::drawRide(const ui::Rect& r, double alpha) {
     const auto& t = core::Tuning::instance();
-    // 视口只覆盖左格：NDC 的 [-1,1]² 映射到这个矩形。天空的全屏三角形也就只铺满左格
-    glViewport(r.x, r.y, r.w, r.h);
+    // 视口已经是整张 HDR 画布（m_post.begin 设的，和左格一样大）：NDC 的 [-1,1]² 映射到画布，
+    // 最后再 1:1 贴到左格。天空的全屏三角形也就只铺满左格
 
     drawSky();
 
@@ -326,14 +344,25 @@ void RideFlatScene::drawRide(const ui::Rect& r, double alpha) {
         pal[kColSkin] = kSkin;
         pal[kColHelmet] = kRider;
         pal[kColBox] = kBoxColor;
+        // T019 材质：车架是金属（高光带车架的颜色），头盔、箱子是光滑的塑料壳，其余（衣服、轮胎、皮肤）用默认的哑光
+        const float rough = static_cast<float>(t.f("mat.rough"));
+        const float frameRough = static_cast<float>(t.f("mat.frame_rough"));
+        const float frameMetal = static_cast<float>(t.f("mat.frame_metal"));
+        const float shellRough = static_cast<float>(t.f("mat.helmet_rough"));
         m_rig.emit(body, m_rigEuler, RiderRig::kPlayer, [&](RigMesh mesh, const glm::mat4& model, int color) {
+            const bool frame = color == kColFrame, shell = color == kColHelmet || color == kColBox;
+            m_lambert.set("uRoughness", frame ? frameRough : shell ? shellRough : rough);
+            m_lambert.set("uMetallic", frame ? frameMetal : 0.0f);
             m_lambert.set("uModel", model);
             m_lambert.set("uColor", pal[color]);
             (mesh == RigMesh::Cyl ? static_cast<const gfx::Mesh&>(m_cyl) : m_cube).draw();
         });
         // 保温箱：位置与 BoxInput 计算用的箱子中心一致
+        m_lambert.set("uRoughness", shellRough);
+        m_lambert.set("uMetallic", 0.0f);
         drawBox(glm::vec3(0.0f, static_cast<float>(t.f("ride.box_height")), static_cast<float>(t.f("ride.box_back"))),
                 kBoxSize, kBoxColor);
+        m_lambert.set("uRoughness", rough);
     }
     glDisable(GL_DEPTH_TEST);  // 交还给 ImGui（它自己也会设置，这里只是保持状态整洁）
 }
@@ -343,12 +372,20 @@ void RideFlatScene::applyFrameUniforms(gfx::Shader& sh) const {
     sh.use();
     sh.set("uViewProj", m_frame.viewProj);
     sh.set("uLightDir", m_frame.lightDir);
-    sh.set("uSunColor", toVec3(t.color("light.sun")));
-    sh.set("uAmbientSky", toVec3(t.color("light.ambient_sky")));
-    sh.set("uAmbientGround", toVec3(t.color("light.ambient_ground")));
+    // T019（D077）：tuning 里的颜色是 sRGB，解码成线性再乘亮度倍数；着色器里全是线性值
+    const float sunI = static_cast<float>(t.f("light.sun_intensity"));
+    const float ambI = static_cast<float>(t.f("light.ambient_intensity"));
+    sh.set("uSunColor", gfx::srgbToLinear(toVec3(t.color("light.sun"))) * sunI);
+    sh.set("uAmbientSky", gfx::srgbToLinear(toVec3(t.color("light.ambient_sky"))) * ambI);
+    sh.set("uAmbientGround", gfx::srgbToLinear(toVec3(t.color("light.ambient_ground"))) * ambI);
     sh.set("uCamPos", m_frame.eye);
-    sh.set("uFogColor", toVec3(t.color("sky.horizon")));
+    // 雾色 = 地平线的天空色（和天空画法一样：解码后乘 sky.intensity），远处的物体才能和天空接上
+    sh.set("uFogColor", gfx::srgbToLinear(toVec3(t.color("sky.horizon"))) * static_cast<float>(t.f("sky.intensity")));
     sh.set("uFogDensity", m_frame.fogDensity);
+    // 默认材质（各处画特殊材质时自己改，画完改回来）和自发光亮度
+    sh.set("uRoughness", static_cast<float>(t.f("mat.rough")));
+    sh.set("uMetallic", 0.0f);
+    sh.set("uEmissive", static_cast<float>(t.f("post.emissive")));
 }
 
 void RideFlatScene::drawGroundPlane(float y) {

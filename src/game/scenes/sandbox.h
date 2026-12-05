@@ -2,6 +2,7 @@
 #include <deque>
 
 #include "core/scene.h"
+#include "gfx/postprocess.h"
 #include "gfx/shader.h"
 
 namespace game {
@@ -35,6 +36,7 @@ private:
     int m_colX = -1, m_colY = -1, m_colHeading = -1, m_colSpeed = -1, m_colRestarts = -1;
 
     gfx::Shader m_sky;          // 背景渐变（项目的第一个着色器）
+    gfx::PostProcess m_post;    // T019：天空输出线性 HDR，经过色调映射再上屏（和其他场景一致）
     unsigned m_vao = 0;
     bool m_skyTried = false;
 };

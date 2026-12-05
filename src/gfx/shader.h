@@ -1,7 +1,10 @@
 #pragma once
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 #include <glm/glm.hpp>
 
@@ -45,7 +48,8 @@ private:
     int location(const char* name);
 
     std::string m_vertPath, m_fragPath;
-    std::filesystem::file_time_type m_vertTime{}, m_fragTime{};
+    // 这个程序用到的所有文件（两个阶段的主文件 + 它们 #include 的文件）和上次编译时的修改时间（T019）
+    std::vector<std::pair<std::string, std::filesystem::file_time_type>> m_deps;
     unsigned m_program = 0;
     std::unordered_map<std::string, int> m_locations;
 };
@@ -53,5 +57,17 @@ private:
 // 把驱动的编译日志（如 NVIDIA 的 "0(12) : error C1008: ..."）改写成 "文件:12: error C1008: ..."，
 // 方便直接点击跳转。不认识的行原样保留。
 std::string formatShaderLog(const std::string& file, const std::string& log);
+// T019：带 #include 时，日志里的「源串号」（NVIDIA 的 "1(12)"、AMD 的 "1:12" 里前一个数）对应 files[源串号]。
+// files[0] 是主文件，之后依次是被包含的文件；串号超出范围时用 files[0]。
+std::string formatShaderLog(const std::vector<std::string>& files, const std::string& log);
+
+// T019：展开 GLSL 源码里的 `#include "相对 shaders/ 的路径"`（只展开一层，被包含的文件里不能再 include）。
+// 每个被包含的文件前后插入 `#line`，让驱动报错时的「源串号 + 行号」能对回原文件：
+//   #line 1 k        —— 下一行是第 k 个文件的第 1 行（k 从 1 起）
+//   #line n+1 0      —— 回到主文件，下一行是主文件的第 n+1 行（n 是 #include 所在行）
+// read(相对路径, 输出内容) 返回是否读到；files 依次追加被包含文件的相对路径（含 "shaders/" 前缀）。
+// 返回 false 时 error 里是可读的原因（读不到文件、嵌套 include、格式不对）。
+bool expandIncludes(const std::string& src, const std::function<bool(const std::string&, std::string&)>& read,
+                    std::string& out, std::vector<std::string>& files, std::string& error);
 
 }  // namespace gfx

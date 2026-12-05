@@ -11,7 +11,10 @@ namespace gfx {
 // 需要 GL 上下文。尺寸和要贴到的格子一致，所以 blit 是 1:1 的，不会拉伸。
 class Framebuffer {
 public:
-    Framebuffer() = default;
+    // 颜色格式（T019）：Rgba8 每通道 8 位定点，只能存 0..1；Rgba16f 每通道 16 位浮点（半精度），
+    // 能存大于 1 的亮度（HDR），色调映射之前的画面都画进这种画布
+    enum class Format { Rgba8, Rgba16f };
+    explicit Framebuffer(Format f = Format::Rgba8) : m_format(f) {}
     ~Framebuffer();
     Framebuffer(const Framebuffer&) = delete;
     Framebuffer& operator=(const Framebuffer&) = delete;
@@ -31,6 +34,7 @@ public:
 
 private:
     void destroy();
+    Format m_format = Format::Rgba8;
     unsigned m_fbo = 0, m_color = 0, m_depth = 0;
     int m_w = 0, m_h = 0;
 };

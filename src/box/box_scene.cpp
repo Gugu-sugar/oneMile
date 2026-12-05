@@ -12,6 +12,7 @@
 
 #include "core/metrics.h"
 #include "core/tuning.h"
+#include "gfx/color.h"
 
 namespace box {
 namespace {
@@ -136,6 +137,12 @@ BoxScene::BoxScene() {
     tu.def("boxview.show_arrow", 1.0, 0.0, 1.0, "是否显示等效重力箭头（1 显示，0 隐藏）");
     tu.def("boxview.near_wall_alpha", 0.25, 0.0, 1.0, "靠相机那面箱壁的不透明度：1 = 实心，0 = 不画");
     tu.defColor("boxview.clear", {0.10, 0.10, 0.12}, "箱子视口背景色");
+    // T019：箱内灯光和材质。以前写死在代码里（0.75、0.40、0.20，那时是 sRGB 下的数），现在是线性值
+    tu.def("boxview.light_sun", 2.8, 0.0, 10.0, "箱口上方那盏灯的辐照度（T019，线性）：按截图把箱内亮度对到改前");
+    tu.def("boxview.light_sky", 0.22, 0.0, 2.0, "箱内环境光：朝上的面（T019，线性）");
+    tu.def("boxview.light_ground", 0.056, 0.0, 2.0, "箱内环境光：朝下的面（T019，线性）");
+    tu.def("boxview.rough", 0.6, 0.045, 1.0, "箱壁、箱底（干）、纸盒、薯条的粗糙度（T019；铝箔等写实材质留给材质卡）");
+    tu.def("boxview.bowl_rough", 0.25, 0.045, 1.0, "白瓷碗的粗糙度（T019）：釉面比较光滑");
     const FriesParams fp;
     const FriesLayout fl;
     tu.def("fries.count", fp.count, 1.0, 40.0, "薯条根数（按 R 复位后生效）");
@@ -170,8 +177,7 @@ BoxScene::BoxScene() {
     tu.def("stain.saturate_mm", 0.4, 0.02, 5.0, "液膜厚度达到它（mm）时箱底湿度约 63%：越小一点点汤就很显眼");
     tu.def("stain.darken", 0.55, 0.1, 1.0, "全湿时箱底颜色乘以它：越小湿痕越暗");
     tu.def("stain.tint", 0.45, 0.0, 1.0, "全湿时混入多少汤的颜色");
-    tu.def("stain.gloss", 0.35, 0.0, 2.0, "湿痕的高光强度：0 = 没有水光");
-    tu.def("stain.shininess", 80.0, 4.0, 500.0, "湿痕的高光指数：越大光斑越小越锐");
+    tu.def("stain.wet_rough", 0.12, 0.045, 1.0, "全湿时箱底的粗糙度（T019，PBR）：越小水光越锐、越亮（取代 T008 的 gloss、shininess）");
 }
 
 BoxScene::~BoxScene() {
@@ -404,16 +410,18 @@ void BoxScene::initGL() {
     m_disc.create(v, i);
 }
 
-// 溢出预警（T008）：在箱子画面的最上层叠一圈红色边框。边框画进箱子自己的 FBO，所以只占保温箱这一格
-void BoxScene::drawWarningBorder(int w, int h, double alpha) {
+// 溢出预警（T008）：在箱子画面的最上层叠一圈红色边框。
+// T019：边框是界面元素，画在色调映射之后的窗口上（视口已经是保温箱这一格），颜色不受曝光和色调曲线影响
+void BoxScene::drawWarningBorder(int x, int y, int w, int h, double alpha) {
     const float level = static_cast<float>(glm::mix(m_warning.levelPrev(), m_warning.level(), alpha));
     if (level < 0.005f || !m_borderShader.loaded()) return;
     const auto& tu = core::Tuning::instance();
     glDisable(GL_DEPTH_TEST);
     glEnable(GL_BLEND);
-    // 颜色缓冲的 alpha 通道保持不变，免得影响之后把 FBO 贴到窗口
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
     m_borderShader.use();
+    // gl_FragCoord 是窗口坐标，减去格子的左下角才是格子里的坐标
+    m_borderShader.set("uOrigin", glm::vec2(static_cast<float>(x), static_cast<float>(y)));
     m_borderShader.set("uSize", glm::vec2(static_cast<float>(w), static_cast<float>(h)));
     m_borderShader.set("uWidth", static_cast<float>(tu.f("warn.border_px")));
     m_borderShader.set("uLevel", level);
@@ -423,11 +431,22 @@ void BoxScene::drawWarningBorder(int w, int h, double alpha) {
     glDisable(GL_BLEND);
 }
 
+void BoxScene::setBoxLights(gfx::Shader& sh, const glm::vec3& eye) const {
+    const auto& tu = core::Tuning::instance();
+    sh.set("uLightDir", glm::normalize(glm::vec3(0.3f, 1.0f, 0.5f)));  // 箱口上方的光
+    sh.set("uSunColor", glm::vec3(static_cast<float>(tu.f("boxview.light_sun"))));
+    sh.set("uAmbientSky", glm::vec3(static_cast<float>(tu.f("boxview.light_sky"))));
+    sh.set("uAmbientGround", glm::vec3(static_cast<float>(tu.f("boxview.light_ground"))));
+    sh.set("uCamPos", eye);
+    sh.set("uFogDensity", 0.0f);
+    sh.set("uRoughness", static_cast<float>(tu.f("boxview.rough")));
+    sh.set("uMetallic", 0.0f);
+}
+
 void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
     if (w <= 0 || h <= 0) return;
     if (!m_glTried) initGL();
-    if (!m_fbo.ensureSize(w, h)) return;
-    m_stainGL.apply(m_stain);  // 先把这段时间洒的汤画进湿痕纹理（会改变绑定的帧缓冲，所以在 m_fbo.bind 之前）
+    m_stainGL.apply(m_stain);  // 先把这段时间洒的汤画进湿痕纹理（会改变绑定的帧缓冲，所以在绑定 HDR 画布之前）
     const auto& tu = core::Tuning::instance();
     const BoxGeometry g = readGeometry();
 
@@ -441,10 +460,9 @@ void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
         m_bowlBuiltFor = g;
     }
 
-    m_fbo.bind();
-    const glm::vec3 clear = toVec3(tu.color("boxview.clear"));
-    glClearColor(clear.r, clear.g, clear.b, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    // T019：画进 HDR 画布（清屏色是 sRGB，解码成线性），最后统一色调映射到右下格
+    const glm::vec3 clear = gfx::srgbToLinear(toVec3(tu.color("boxview.clear")));
+    if (!m_post.begin(w, h, clear)) return;
 
     if (m_lambert.loaded()) {
         // ---- 相机：在箱子后上方（+z、+y），看向碗心。箱子坐标系里固定不动 ----
@@ -461,13 +479,8 @@ void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
 
         m_lambert.use();
         m_lambert.set("uViewProj", viewProj);
-        m_lambert.set("uLightDir", glm::normalize(glm::vec3(0.3f, 1.0f, 0.5f)));  // 箱口上方的光
-        m_lambert.set("uSunColor", glm::vec3(0.75f));
-        m_lambert.set("uAmbientSky", glm::vec3(0.40f));
-        m_lambert.set("uAmbientGround", glm::vec3(0.20f));
-        m_lambert.set("uCamPos", m_camera.eye);
+        setBoxLights(m_lambert, m_camera.eye);
         m_lambert.set("uFogColor", clear);
-        m_lambert.set("uFogDensity", 0.0f);
 
         auto drawCube = [&](const glm::mat4& model, const glm::vec3& color) {
             m_lambert.set("uModel", model);
@@ -489,18 +502,13 @@ void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
             m_floorShader.set("uViewProj", viewProj);
             m_floorShader.set("uModel", glm::translate(glm::mat4(1.0f), floorCenter) * glm::scale(glm::mat4(1.0f), floorSize));
             m_floorShader.set("uColor", kFloorColor);
-            m_floorShader.set("uLightDir", glm::normalize(glm::vec3(0.3f, 1.0f, 0.5f)));
-            m_floorShader.set("uSunColor", glm::vec3(0.75f));
-            m_floorShader.set("uAmbientSky", glm::vec3(0.40f));
-            m_floorShader.set("uAmbientGround", glm::vec3(0.20f));
-            m_floorShader.set("uCamPos", m_camera.eye);
+            setBoxLights(m_floorShader, m_camera.eye);
             m_floorShader.set("uSoupColor", toVec3(tu.color("soup.color")));
             m_floorShader.set("uHalfWidth", static_cast<float>(m_stain.halfWidth()));
             m_floorShader.set("uSaturate", static_cast<float>(tu.f("stain.saturate_mm")));
             m_floorShader.set("uDarken", static_cast<float>(tu.f("stain.darken")));
             m_floorShader.set("uTint", static_cast<float>(tu.f("stain.tint")));
-            m_floorShader.set("uGloss", static_cast<float>(tu.f("stain.gloss")));
-            m_floorShader.set("uShininess", static_cast<float>(tu.f("stain.shininess")));
+            m_floorShader.set("uWetRough", static_cast<float>(tu.f("stain.wet_rough")));
             glBindTextureUnit(0, m_stainGL.texture());
             m_cube.draw();
             m_lambert.use();
@@ -514,7 +522,9 @@ void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
         // ---- 碗 ----
         m_lambert.set("uModel", glm::mat4(1.0f));
         m_lambert.set("uColor", kBowlColor);
+        m_lambert.set("uRoughness", static_cast<float>(tu.f("boxview.bowl_rough")));
         m_bowl.draw();
+        m_lambert.set("uRoughness", static_cast<float>(tu.f("boxview.rough")));
 
         // ---- 纸盒和薯条（T007）：都是不透明的，在半透明的汤和后壁之前画 ----
         const glm::vec3 trayColor = toVec3(tu.color("fries.tray_color"));
@@ -554,11 +564,7 @@ void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
             m_soupMesh.upload(m_swe.n(), m_soupVerts);
             m_soupShader.use();
             m_soupShader.set("uViewProj", viewProj);
-            m_soupShader.set("uLightDir", glm::normalize(glm::vec3(0.3f, 1.0f, 0.5f)));
-            m_soupShader.set("uSunColor", glm::vec3(0.75f));
-            m_soupShader.set("uAmbientSky", glm::vec3(0.40f));
-            m_soupShader.set("uAmbientGround", glm::vec3(0.20f));
-            m_soupShader.set("uCamPos", m_camera.eye);
+            setBoxLights(m_soupShader, m_camera.eye);
             m_soupShader.set("uColor", toVec3(tu.color("soup.color")));
             m_soupShader.set("uAlpha", static_cast<float>(tu.f("soup.alpha")));
             m_soupShader.set("uClarity", static_cast<float>(tu.f("soup.clarity_mm") * 1e-3));  // mm → m
@@ -661,10 +667,9 @@ void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
         }
     }
 
-    drawWarningBorder(w, h, alpha);
-
-    gfx::Framebuffer::bindDefault();
-    m_fbo.blitToDefault(x, y, w, h);
+    // T019：HDR 画布 → 色调映射 → 右下格（取代原来的 blit）；预警边框画在映射之后
+    m_post.resolveTo(x, y, w, h);
+    drawWarningBorder(x, y, w, h, alpha);
 }
 
 }  // namespace box

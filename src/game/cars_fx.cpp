@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -168,13 +169,19 @@ void CarRenderer::draw(gfx::Shader& sh, const ride::CarTraffic& cars, const std:
     m_lastTris = static_cast<long long>(m_triangles * m_paintI.size() + m_trianglesFar * m_paintF.size());
     m_lastDraws = 0;
     sh.set("uTwoSided", 1.0f);
-    for (auto [mesh, inst] : {std::pair{&m_paint, &m_paintI}, std::pair{&m_glass, &m_glassI}, std::pair{&m_black, &m_blackI},
-                              std::pair{&m_paintFar, &m_paintF}, std::pair{&m_glassFar, &m_glassF},
-                              std::pair{&m_blackFar, &m_blackF}}) {
+    // T019 材质：车漆和车窗比默认（哑光）光滑得多，太阳的高光在车身上是一小块亮斑；黑色件（轮胎、保险杠）用默认
+    const float rough = static_cast<float>(tu.f("mat.rough"));
+    const float paint = static_cast<float>(tu.f("mat.car_paint_rough"));
+    const float glass = static_cast<float>(tu.f("mat.car_glass_rough"));
+    for (auto [mesh, inst, r] : {std::tuple{&m_paint, &m_paintI, paint}, std::tuple{&m_glass, &m_glassI, glass},
+                                 std::tuple{&m_black, &m_blackI, rough}, std::tuple{&m_paintFar, &m_paintF, paint},
+                                 std::tuple{&m_glassFar, &m_glassF, glass}, std::tuple{&m_blackFar, &m_blackF, rough}}) {
+        sh.set("uRoughness", r);
         mesh->setInstances(*inst);
         mesh->draw();  // 实例数为 0 时不发 draw call
         m_lastDraws += inst->empty() ? 0 : 1;
     }
+    sh.set("uRoughness", rough);
     sh.set("uTwoSided", 0.0f);
     m_lamp.setInstances(m_lampOff);
     m_lamp.draw();

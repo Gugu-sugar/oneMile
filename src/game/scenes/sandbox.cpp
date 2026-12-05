@@ -115,7 +115,10 @@ void SandboxScene::drawSky() {
 }
 
 void SandboxScene::render(const core::RenderContext& ctx, double alpha) {
-    drawSky();
+    if (m_post.begin(ctx.width, ctx.height)) {
+        drawSky();
+        m_post.resolveTo(0, 0, ctx.width, ctx.height);
+    }
 
     // 渲染插值：画面落在两个物理步之间，按 alpha 混合，避免 144 Hz 显示器上的「一顿一顿」
     const double px = lerp(m_prev.x, m_curr.x, alpha);

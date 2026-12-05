@@ -144,7 +144,7 @@ design.md 把餐品分成三类，和下面各节的对应关系：
 
 > **画面风格已定（D012）**：城市低多边形 + 明快色块（仍用同一套 PBR，只是城市物体不用贴图、粗糙度偏高），箱内餐品用写实 PBR 材质。
 
-- **PBR**：Cook-Torrance（GGX + Smith + Schlick），金属度-粗糙度工作流；IBL 启动时预计算（辐照度图、预滤波环境图、BRDF LUT）。
+- **PBR【T019 实现】**：Cook-Torrance（GGX + Smith + Schlick），金属度-粗糙度工作流，公式在 `shaders/common/pbr.glsl`（着色器支持一层 `#include`）。线性工作流：tuning 和代码里的颜色都当 sRGB，进着色器前解码（D077）。材质按 draw call 用 uniform 给（`mat.*`），不改实例数据。环境光在 IBL 之前用半球光 + Karis 的环境 BRDF 解析拟合过渡（D077）。IBL（T020）：启动时预计算辐照度图、预滤波环境图、BRDF LUT，只替换 `pbr.glsl` 里的环境光部分。详见 `docs/algorithms/pbr-tonemap.md`。
 - **阴影**：城市用一张方向光阴影图（4096²，正交投影跟随玩家，带 PCF）；箱内用一盏灯配独立的阴影图。
 - **实例化（T010，D043）**：每种形状一个 draw call（T010 是楼房一次、路面 + 人行道 + 地块一次，共用立方体）。每个实例存模型矩阵 + 颜色（19 个 float），着色器 `instanced.vert` 用矩阵左上 3 × 3 的逆转置变换法线。实例缓冲每帧按剔除结果重新上传。楼房外观的随机（程序化窗户等）以后在实例数据里加字段。
 - **视锥剔除【定，D040；T010 实现】**：每帧在 CPU 上从 proj·view 提取 6 个平面（Gribb–Hartmann，`gfx/frustum`），用包围球做保守测试（球心到某平面的有符号距离 < −r 才剔除），只把可见实例写进实例缓冲。剔除永远按骑行相机算；F2（或 `city.debug_view`）切换到地图中心正上方的俯视调试视图，被剔除的楼房画成半透明红色，车的位置有品红标记柱。
@@ -152,7 +152,7 @@ design.md 把餐品分成三类，和下面各节的对应关系：
 - **LOD（T018 阶段 ③）**：`gfx/lod.h` 的 `pickLod` 按到**骑行相机**的距离选档、带迟滞（往远换要过门槛 × 1.1、往近换要过 × 0.9），先选档再做视锥剔除。骑手三档挂在同一棵零件树上（零件 mask：近 34 件 / 中 7 件 / 远 2 个盒子；< 25 m、< 60 m、< 120 m，再远不画），只有近档播蹬车和扭头，中档只转车轮；三档共用 3 种网格（立方体、12 边形、6 边形圆柱），每帧最多 3 次 draw call。汽车两档：60 m 外用 `buildDreamCar(…, coarse = true)`（曲面片下限 1、细分 4、轮胎段数减半，1652 vs 5916 个三角形），最多 6 次 draw call。纯画面状态，不影响 CSV。F1：`swarm.lod_tint` 按档上色；退出日志打印每档平均个数、三角形和换档次数。详见 `docs/algorithms/lod.md`。
 - **程序化窗户**：在片元着色器里根据 UV 和种子生成窗格、亮灯和窗框，不用贴图。
 - **天空盒**：程序化天空（Preetham 或简化的渐变 + 太阳），烘焙成 cubemap，同时供 IBL 使用。
-- **后处理（加分项）**：HDR → 泛光 → ACES 色调映射。
+- **后处理【定，D040；T019 实现色调映射】**：每一格（骑行、保温箱）先画进同样大小的 RGBA16F 画布（`gfx::PostProcess`），再曝光 → 色调曲线（ACES，Hill 拟合；F1 可切 Reinhard / 不映射）→ sRGB 编码，1:1 画回窗口；ImGui 和溢出预警边框画在映射之后。泛光（W5）接在曝光之后、色调曲线之前。
 
 ## 7. 代码组织【定】
 
@@ -160,13 +160,13 @@ design.md 把餐品分成三类，和下面各节的对应关系：
 CMakeLists.txt
 src/
   core/   app.cpp  window  input  time(固定步长)  replay  cli  log  tuning(热重载)  rng(PCG32)
-  gfx/    shader(热重载)  hier(零件树、关键帧，T018)  lod(按距离选档 + 迟滞，T018)  mesh  texture  framebuffer  camera  frustum  renderer  shadow  ibl  instancing  dreamcar/(人之前作业 dream car 的车身生成，T016 移植)
+  gfx/    shader(热重载、一层 #include，T019)  color(sRGB 编解码、色调曲线，T019)  postprocess(HDR 画布 + 色调映射，T019)  hier(零件树、关键帧，T018)  lod(按距离选档 + 迟滞，T018)  mesh  texture  framebuffer  camera  frustum  renderer  shadow  ibl  instancing  dreamcar/(人之前作业 dream car 的车身生成，T016 移植)
   box/    box_input.h  soup  fries  stain  box_scene
   ride/   vehicle  collision  city_gen  road_surface(路面高度、轮子包络、路面事件摆放)  clutter(占道杂物)  traffic(红绿灯：摆放、相位、停止线、闯红灯判定，T015)  cars(车道图、IDM 跟车、黄灯决策，T016)  incidents(突发意外)（导航实际放在 game/order，T013）
   game/   order(路网、导航距离场、抽起点和目的地)  scoring  comments  session(一单的状态机：接单卡片/骑行/结算)  road_fx(路面事件的画法和 CSV 列)  traffic_fx(红绿灯的画法、调参和 CSV 列，T015)  cars_fx(车流的画法、调参和 CSV 列，T016)  swarm_fx(骑手群的画法、调参和 CSV 列，T018)  rider_rig(骑手零件树和动画，T018)  scenes/(ride_flat  playtest  city  road_test  delivery …)
   ui/     hud  settlement  debug_panels
   main.cpp
-shaders/   *.vert *.frag *.comp（按模块分子目录）
+shaders/   *.vert *.frag *.comp（按模块分子目录；common/ 放被 #include 的公共代码，post/ 放后处理，T019）
 config/    tuning.json  comments.json（顾客评语）
 tests/     unit/（doctest）  replays/（回放脚本）
 assets/    fonts/  （尽量不放模型）

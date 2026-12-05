@@ -9,13 +9,16 @@
 // 波纹没有单独的贴图：它就是网格本身的起伏。波纹让法线偏转，倒影和高光跟着扭动，这是看出波纹的线索。
 // 修订 1 用波纹的法线算漫反射（Lambert），每道波纹一面亮一面暗，像一张起皱的哑光的膜，所以改掉了。
 // 折射（透过汤面看到的碗底会错位）留到 W4。
+// T019：颜色解码成线性、输出 HDR（之后统一色调映射）。uSunColor 现在是辐照度 E（PBR 的约定），
+// 这里的 Lambert 和高光没有 1/π，所以用 E/π；着色模型本身没改（液体着色卡再改）。
+#include "common/color.glsl"
 
 in vec3 vWorldPos;  // 箱子坐标系（原点在箱子中心，y 向上）
 in vec3 vNormal;
 in float vDepth;    // 这个像素处的水深 m（顶点着色器传来，三角形内线性插值）
 out vec4 fragColor;
 
-uniform vec3 uColor;
+uniform vec3 uColor;          // 汤色（sRGB）
 uniform vec3 uLightDir;       // 指向光源的单位向量
 uniform vec3 uSunColor;
 uniform vec3 uAmbientSky;
@@ -79,12 +82,13 @@ void main() {
     // 水深 → 0 时不透明度连续地 → 0：汤的边缘是一段连续的过渡，中间没有台阶
     //（修订 1 在这里给薄水膜留了一个最低着色量，形成一圈深浅不变的淡色环，看起来像另一层液体）。
     float alpha = uAlpha * (1.0 - exp(-vDepth / uClarity));
-    vec3 base = uColor * mix(1.0, uDeepDarken, 1.0 - exp(-vDepth / (4.0 * uClarity)));
+    vec3 base = srgbToLinear(uColor) * mix(1.0, uDeepDarken, 1.0 - exp(-vDepth / (4.0 * uClarity)));
     // 受光量用「压平」的法线算：uRippleShade = 0 时就是朝上的法线，整片汤受光一样
     vec3 nBody = normalize(mix(vec3(0.0, 1.0, 0.0), n0, uRippleShade));
     float diffuse = max(dot(nBody, uLightDir), 0.0);
     vec3 ambient = mix(uAmbientGround, uAmbientSky, nBody.y * 0.5 + 0.5);
-    vec3 body = base * (ambient + uSunColor * diffuse);
+    vec3 sunE = uSunColor / 3.14159265;  // T019：E/π
+    vec3 body = base * (ambient + sunE * diffuse);
 
     // ---- ② 镜面反射 ----
     vec3 v = normalize(uCamPos - vWorldPos);              // 指向相机
@@ -97,7 +101,7 @@ void main() {
     float cosV = max(dot(n, v), 0.0);
     float fresnel = kF0 + (1.0 - kF0) * pow(1.0 - cosV, 5.0);
     float mirror = fresnel * boxRadiance(vWorldPos, reflect(-v, n));
-    vec3 reflection = (uSunColor * spec + vec3(mirror)) * isMirror;
+    vec3 reflection = (sunE * spec + vec3(mirror)) * isMirror;
 
     // 预乘 alpha 输出：混合公式是 结果 = 输出.rgb + (1 − 输出.a)·已有颜色。
     // 本体颜色按 alpha 盖上去；反射发生在表面，和汤有多透明无关，所以直接加上去，

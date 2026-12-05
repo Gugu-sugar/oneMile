@@ -4,6 +4,7 @@
 #include "core/scene.h"
 #include "gfx/camera.h"
 #include "gfx/mesh.h"
+#include "gfx/postprocess.h"
 #include "gfx/shader.h"
 #include "ride/vehicle.h"
 #include "ui/layout.h"
@@ -102,6 +103,7 @@ private:
     // GL 资源（第一次 render 时创建）
     bool m_glTried = false;
     gfx::Shader m_sky, m_lambert, m_ground;
+    gfx::PostProcess m_post;  // T019：骑行格先画进 HDR 画布，再色调映射到左格
     gfx::Mesh m_cube, m_plane;
     unsigned m_emptyVao = 0;
     // T018：玩家骑手换成零件树（game/rider_rig）。下面三个只给画面用，不进 CSV

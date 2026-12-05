@@ -22,7 +22,7 @@ bool Framebuffer::ensureSize(int w, int h) {
     destroy();
     // DSA 写法（GL 4.5）：直接对对象操作，不需要先 bind
     glCreateTextures(GL_TEXTURE_2D, 1, &m_color);
-    glTextureStorage2D(m_color, 1, GL_RGBA8, w, h);
+    glTextureStorage2D(m_color, 1, m_format == Format::Rgba16f ? GL_RGBA16F : GL_RGBA8, w, h);
     glTextureParameteri(m_color, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTextureParameteri(m_color, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTextureParameteri(m_color, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
