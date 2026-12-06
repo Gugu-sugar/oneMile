@@ -1,4 +1,6 @@
 #pragma once
+#include <array>
+
 #include <glm/glm.hpp>
 
 #include "box/box_input.h"
@@ -10,6 +12,7 @@
 #include "box/stain_gl.h"
 #include "gfx/camera.h"
 #include "gfx/framebuffer.h"
+#include "gfx/ibl.h"
 #include "gfx/postprocess.h"
 #include "gfx/mesh.h"
 #include "gfx/shader.h"
@@ -92,6 +95,8 @@ private:
     void drawSolids(const BoxGeometry& g, double alpha, bool shadowPass);
     // T021：箱内主光的阴影图（正交投影罩住整个箱子），画完设好 m_shadowU
     void renderShadowMap(const BoxGeometry& g, double alpha);
+    // T020（D081）：箱内环境图（箱口亮、箱壁暗）和它的 IBL；参数变了才重烘。会换帧缓冲，在绑定 HDR 画布之前调用
+    void updateEnv(const BoxGeometry& g);
 
     BoxInput m_in;
     glm::vec3 m_geffPrev{0.0f, -9.81f, 0.0f}, m_geffCurr{0.0f, -9.81f, 0.0f};  // 渲染插值用
@@ -122,6 +127,12 @@ private:
     gfx::PostProcess m_post;  // T019：HDR 画布 + 色调映射（取代原来的 8 位 FBO + blit）
     gfx::ShadowMap m_shadowMap;   // T021：箱内主光的阴影图（补光不投影子）
     gfx::ShadowUniforms m_shadowU;  // 这一帧主 pass 采样阴影图的参数
+    gfx::Shader m_envShader;        // T020：shaders/ibl/box_env.frag
+    gfx::CubeMap m_envSrc;          // T020：箱内环境图（IBL 的源图）
+    gfx::Ibl m_ibl;                 // T020：从它预计算的辐照度图、预滤波图、BRDF LUT
+    gfx::IblUniforms m_iblU;
+    std::array<float, 8> m_envKey{};  // 上次烘焙时的参数（变了才重烘）
+    unsigned m_envProgram = 0;        // 上次烘焙时 box_env 的程序号（热重载后会变）
     gfx::Camera m_camera;
 };
 

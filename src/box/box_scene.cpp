@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <functional>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -147,8 +148,13 @@ BoxScene::BoxScene() {
     tu.defColor("boxview.clear", {0.10, 0.10, 0.12}, "箱子视口背景色");
     // T019：箱内灯光和材质。以前写死在代码里（0.75、0.40、0.20，那时是 sRGB 下的数），现在是线性值
     tu.def("boxview.light_sun", 2.8, 0.0, 10.0, "箱内主光的辐照度（T019，线性）：按截图把箱内亮度对到改前。T021 起它投影子，另有一盏补光（fill_sun）");
-    tu.def("boxview.light_sky", 0.22, 0.0, 2.0, "箱内环境光：朝上的面（T019，线性）");
-    tu.def("boxview.light_ground", 0.056, 0.0, 2.0, "箱内环境光：朝下的面（T019，线性）");
+    tu.def("boxview.light_sky", 0.22, 0.0, 2.0, "箱内环境光：朝上的面（T019，线性）。T020 起开着 boxview.ibl 时，箱口的亮度按它反推：朝上的面收到的环境光仍是这么多");
+    tu.def("boxview.light_ground", 0.056, 0.0, 2.0, "箱内环境光：朝下的面（T019，线性）。T020 起开着 boxview.ibl 时就是箱壁、箱底在环境图里的亮度");
+    // T020（D081）：箱内环境图 = 从碗心往外看，箱口亮、箱壁暗；碗、纸盒、薯条（以后的铝箔）用它做环境光和反射
+    tu.def("boxview.ibl", 1.0, 0.0, 1.0, "1 = 箱内用烘焙的环境图做环境光和反射（T020，D081）；0 = T019 的半球光");
+    tu.def("boxview.ibl_specular", 1.0, 0.0, 5.0, "箱内环境镜面反射（箱口在光滑表面上的倒影）的倍数（T020）");
+    tu.def("boxview.env_soft_mm", 20.0, 1.0, 100.0, "箱内环境图里箱口边缘的模糊宽度 mm（T020，量的是箱口平面上的距离；和 soup.reflect_soft_mm 同一个意思）");
+    tu.def("boxview.env_size", 128.0, 16.0, 512.0, "箱内环境图的边长（T020）");
     tu.def("boxview.rough", 0.6, 0.045, 1.0, "箱壁、箱底（干）、纸盒、薯条的粗糙度（T019；铝箔等写实材质留给材质卡）");
     tu.def("boxview.bowl_rough", 0.25, 0.045, 1.0, "白瓷碗的粗糙度（T019）：釉面比较光滑");
     // T021 箱内阴影：主光（方向光）配一张独立的阴影图，正交投影罩住整个箱子；补光不投影子
@@ -418,6 +424,7 @@ void BoxScene::initGL() {
     m_soupShader.load("shaders/soup.vert", "shaders/soup.frag");
     m_floorShader.load("shaders/lambert.vert", "shaders/box_floor.frag");  // 箱底复用 lambert 的顶点着色器
     m_borderShader.load("shaders/warn_border.vert", "shaders/warn_border.frag");
+    m_envShader.load("shaders/sky.vert", "shaders/ibl/box_env.frag");  // T020
     glCreateVertexArrays(1, &m_emptyVao);
     std::vector<gfx::Vertex> v;
     std::vector<uint32_t> i;
@@ -467,6 +474,53 @@ void BoxScene::setBoxLights(gfx::Shader& sh, const glm::vec3& eye) const {
     // T021：采样箱内的阴影图（这一帧 renderTo 开头画好的）
     gfx::setShadowUniforms(sh, m_shadowU, false);
     gfx::bindShadowTexture(m_shadowU.on ? m_shadowMap.texture() : 0);
+    // T020：箱内环境图的 IBL（关着时绑占位纹理，着色器用回半球光）
+    gfx::setIblUniforms(sh, m_iblU);
+    gfx::bindIblTextures(m_iblU.on ? &m_ibl : nullptr);
+}
+
+void BoxScene::updateEnv(const BoxGeometry& g) {
+    const auto& tu = core::Tuning::instance();
+    m_iblU.on = false;
+    if (tu.f("boxview.ibl") < 0.5 || !m_envShader.loaded()) return;
+    // 从碗心（碗深的一半处）往外看；箱口是 y = 内高/2 平面上边长为内宽的正方形（箱子坐标系，原点在箱子中心）
+    const glm::vec3 origin(0.0f, g.bowlBottomY() + 0.5f * g.bowlDepth, 0.0f);
+    const float half = 0.5f * g.innerWidth, top = 0.5f * g.innerHeight;
+    // 亮度：保持 T019 的意思——朝上的面收到 light_sky、朝下的面收到 light_ground。
+    // 朝下的面只看得到箱壁和箱底 → 箱壁的亮度 = light_ground；
+    // 朝上的面看到的余弦加权半球里，有比例 f 穿过箱口 → f·L_箱口 + (1 − f)·L_箱壁 = light_sky，反推 L_箱口
+    const float wall = static_cast<float>(tu.f("boxview.light_ground"));
+    const float sky = static_cast<float>(tu.f("boxview.light_sky"));
+    const float f = gfx::openingFraction(origin, half, top, 4096);
+    const float open = f > 1e-3f ? std::max(wall, (sky - (1.0f - f) * wall) / f) : sky;
+    const float soft = static_cast<float>(tu.f("boxview.env_soft_mm") * 1e-3);
+    const int size = static_cast<int>(std::lround(tu.f("boxview.env_size")));
+    const std::array<float, 8> key{half, top, origin.y, open, wall, soft, static_cast<float>(size), 0.0f};
+    if (!m_ibl.ready() || key != m_envKey || m_envProgram != m_envShader.id()) {
+        m_envKey = key;
+        m_envProgram = m_envShader.id();
+        m_envSrc.ensure(size, static_cast<int>(std::floor(std::log2(static_cast<float>(size)))) + 1);
+        gfx::renderToCube(m_envSrc, 0, m_envShader, [&](gfx::Shader& sh, int face) {
+            sh.set("uFace", static_cast<float>(face));
+            sh.set("uOrigin", origin);
+            sh.set("uBoxHalf", half);
+            sh.set("uBoxTop", top);
+            sh.set("uSoft", soft);
+            sh.set("uOpen", open);
+            sh.set("uWall", wall);
+        });
+        m_envSrc.generateMips();
+        gfx::Ibl::Sizes sz;
+        sz.prefilter = std::min(sz.prefilter, size);
+        std::fprintf(stderr, "[INFO] 箱内环境图：箱口占朝上半球的 %.1f%%（余弦加权），箱口亮度 %.3f、箱壁 %.3f\n",
+                     f * 100.0f, open, wall);
+        m_ibl.build(m_envSrc, sz, "保温箱");
+    }
+    m_iblU.on = m_ibl.ready();
+    m_iblU.diffuse = 1.0f;
+    m_iblU.specular = static_cast<float>(tu.f("boxview.ibl_specular"));
+    m_iblU.saturation = 1.0f;
+    m_iblU.maxMip = m_ibl.maxMip();
 }
 
 void BoxScene::drawSolids(const BoxGeometry& g, double alpha, bool shadowPass) {
@@ -562,6 +616,7 @@ void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
     // T021：先站在主光的位置画一遍深度（箱内阴影图），主 pass 的每个着色器拿自己去比（setBoxLights 里设参数）
     m_shadowU.on = false;
     if (tu.f("boxview.shadow_enabled") > 0.5 && m_lambert.loaded()) renderShadowMap(g, alpha);
+    updateEnv(g);  // T020：箱内环境图（参数没变时什么都不做）
 
     // T019：画进 HDR 画布（清屏色是 sRGB，解码成线性），最后统一色调映射到右下格
     const glm::vec3 clear = gfx::srgbToLinear(toVec3(tu.color("boxview.clear")));

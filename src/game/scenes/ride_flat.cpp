@@ -85,7 +85,21 @@ RideFlatScene::RideFlatScene() {
     t.def("fog.density", 0.006, 0.0, 0.05, "雾的浓度 1/m（雾色 = sky.horizon）");
     t.defColor("sky.horizon", {0.62, 0.74, 0.86}, "背景渐变：地平线（屏幕底部）颜色");
     t.defColor("sky.zenith", {0.16, 0.30, 0.55}, "背景渐变：天顶（屏幕顶部）颜色");
-    t.def("sky.vignette", 0.6, 0.0, 1.0, "暗角强度");
+    t.def("sky.vignette", 0.6, 0.0, 1.0, "暗角强度（屏幕空间的效果，T020 起只在 ibl.enabled = 0 的旧天空里用）");
+    // T020 天空盒（D082：沿用 sky.horizon / zenith，按真实仰角渐变）+ IBL
+    t.def("sky.blend_pow", 0.15, 0.05, 2.0, "天空盒的渐变（T020）：t = (仰角 / 90°)^它，再 smoothstep。越小离地平线越近就到天顶的深蓝；1 = 按仰角均匀过渡");
+    t.def("sky.sun_disk", 30.0, 0.0, 200.0, "天空盒里太阳圆盘的亮度（T020，× 太阳颜色，线性）。只给眼睛看，不进 IBL");
+    t.def("sky.sun_size", 0.666, 0.1, 5.0, "太阳圆盘的角半径（度，T020）。真实约 0.27°，放大一点才看得见");  // T020 人调：0.8 → 0.666
+    t.def("sky.glow", 0.152, 0.0, 5.0, "太阳光晕的亮度（T020，× 太阳颜色）：太阳周围一圈发白发亮（大气散射的近似）");
+    t.def("sky.glow_pow", 655.144, 1.0, 2000.0, "太阳光晕的集中程度（T020）：(视线·太阳)^它，越大光晕越小");  // T020 人调：glow 0.6 → 0.152、glow_pow 64 → 655.144（光晕更淡、更集中）
+    t.def("ibl.enabled", 1.0, 0.0, 1.0, "1 = 天空盒 + IBL 环境光（T020）；0 = T019 的屏幕渐变天空 + 半球光（对比用）");
+    t.def("ibl.diffuse", 0.75, 0.0, 5.0, "IBL 漫反射环境光倍数（T020）：再乘 light.ambient_intensity。0.75 时阴影面的亮度和改前（T021）相同（截图区域平均）");
+    t.def("ibl.specular", 1.0, 0.0, 5.0, "IBL 镜面环境光（天空的倒影）倍数（T020），再乘 light.ambient_intensity");
+    t.def("ibl.saturation", 0.5, 0.0, 1.0, "环境光的饱和度（T020，D082）：1 = 天空原本的颜色，0 = 灰。天空很蓝，按原样照亮城市会发蓝；只作用于照明，天空盒不受影响");
+    t.def("ibl.ground_bounce", 1.0, 0.0, 3.0, "IBL 源图里地平线以下（被太阳照着的地面）的亮度倍数（T020）：越大朝下、朝侧面的面收到的暖灰色反光越多");
+    t.def("ibl.sky_size", 512.0, 64.0, 2048.0, "天空盒 cubemap 的边长（T020）");
+    t.def("ibl.prefilter_samples", 512.0, 32.0, 4096.0, "预滤波环境图每个纹素的样本数（T020）：越多越平滑，预计算越慢");
+    t.def("ibl.test_spheres", 0.0, 0.0, 1.0, "1 = 在车前方画两排测试球（T020，上排金属、下排非金属，粗糙度从左到右 0 → 1）");
     const ui::LayoutParams lp;
     t.def("layout.right_frac", lp.rightFrac, 0.1, 0.6, "右栏（手机 + 保温箱）占窗口宽度的比例");
     t.def("layout.phone_frac", lp.phoneFrac, 0.1, 0.9, "手机面板占右栏高度的比例（其余是保温箱）");
@@ -229,7 +243,6 @@ void RideFlatScene::writeMetrics(core::Metrics& m) const {
 
 void RideFlatScene::initGL() {
     m_glTried = true;
-    m_sky.load("shaders/sky.vert", "shaders/sky.frag");
     m_lambert.load("shaders/lambert.vert", "shaders/lambert.frag");
     m_ground.load("shaders/lambert.vert", "shaders/ground.frag");  // 地面复用 lambert 的顶点着色器
     std::vector<gfx::Vertex> v;
@@ -243,17 +256,91 @@ void RideFlatScene::initGL() {
     glCreateVertexArrays(1, &m_emptyVao);
 }
 
-void RideFlatScene::drawSky() {
-    if (!m_sky.loaded()) return;
+void RideFlatScene::updateSkyAndIbl() {
     const auto& t = core::Tuning::instance();
-    m_sky.use();
-    m_sky.set("uHorizon", toVec3(t.color("sky.horizon")));
-    m_sky.set("uZenith", toVec3(t.color("sky.zenith")));
-    m_sky.set("uVignette", static_cast<float>(t.f("sky.vignette")));
-    m_sky.set("uIntensity", static_cast<float>(t.f("sky.intensity")));
-    glBindVertexArray(m_emptyVao);
-    glDisable(GL_DEPTH_TEST);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    m_iblU.on = t.f("ibl.enabled") > 0.5;
+    if (!m_iblU.on) return;
+    // ---- 程序化天空的参数（D082）。太阳方向、颜色和直射光是同一个 ----
+    gfx::Sky::Params p;
+    p.horizon = toVec3(t.color("sky.horizon"));
+    p.zenith = toVec3(t.color("sky.zenith"));
+    p.intensity = static_cast<float>(t.f("sky.intensity"));
+    p.blendPow = static_cast<float>(t.f("sky.blend_pow"));
+    p.sunDir = m_frame.lightDir;
+    p.sunColor = gfx::srgbToLinear(toVec3(t.color("light.sun")));
+    p.sunDisk = static_cast<float>(t.f("sky.sun_disk"));
+    p.sunSizeDeg = static_cast<float>(t.f("sky.sun_size"));
+    p.glow = static_cast<float>(t.f("sky.glow"));
+    p.glowPow = static_cast<float>(t.f("sky.glow_pow"));
+    p.size = static_cast<int>(std::lround(t.f("ibl.sky_size")));
+    // 地平线以下 = 被太阳照着的地面：Lambert 出射亮度 = albedo / π × E_sun × sin(高度角)
+    const glm::vec3 eSun = p.sunColor * static_cast<float>(t.f("light.sun_intensity"));
+    const float sinEl = std::max(m_frame.lightDir.y, 0.0f);
+    p.below = gfx::srgbToLinear(toVec3(t.color("ground.color"))) * eSun * (sinEl / 3.14159265f) *
+              static_cast<float>(t.f("ibl.ground_bounce"));
+    if (m_sky.update(p)) {
+        gfx::Ibl::Sizes sz;
+        sz.samples = static_cast<int>(std::lround(t.f("ibl.prefilter_samples")));
+        m_ibl.build(m_sky.iblSource(), sz, "城市");
+    }
+    m_post.rebind();  // 烘焙会换帧缓冲：回到 HDR 画布（不清屏）
+    // ---- 各着色器的参数：环境光整体强度仍由人定的 light.ambient_intensity 决定 ----
+    const float ambI = static_cast<float>(t.f("light.ambient_intensity"));
+    m_iblU.on = m_ibl.ready();
+    m_iblU.diffuse = ambI * static_cast<float>(t.f("ibl.diffuse"));
+    m_iblU.specular = ambI * static_cast<float>(t.f("ibl.specular"));
+    m_iblU.saturation = static_cast<float>(t.f("ibl.saturation"));
+    m_iblU.maxMip = m_ibl.maxMip();
+}
+
+void RideFlatScene::drawSky() {
+    const auto& t = core::Tuning::instance();
+    if (m_iblU.on && m_sky.ready()) {
+        // 天空盒：调试视图换了相机也照样对（用的是这一帧实际的 viewProj 和相机位置）
+        m_sky.drawCube(glm::inverse(m_frame.viewProj), m_frame.eye);
+        return;
+    }
+    m_sky.drawGradient(toVec3(t.color("sky.horizon")), toVec3(t.color("sky.zenith")),
+                       static_cast<float>(t.f("sky.vignette")), static_cast<float>(t.f("sky.intensity")));
+}
+
+void RideFlatScene::drawTestSpheres(const glm::vec3& carPos, const glm::vec3& camFwd) {
+    if (!m_lambert.loaded()) return;
+    if (!m_sphere.valid()) {
+        // 经纬球：16 圈 × 32 段，法线 = 位置（单位球）
+        std::vector<gfx::Vertex> v;
+        std::vector<uint32_t> idx;
+        const int rings = 16, segs = 32;
+        for (int i = 0; i <= rings; ++i)
+            for (int j = 0; j <= segs; ++j) {
+                const float th = 3.14159265f * static_cast<float>(i) / rings, ph = 6.2831853f * static_cast<float>(j) / segs;
+                const glm::vec3 p(std::sin(th) * std::cos(ph), std::cos(th), std::sin(th) * std::sin(ph));
+                v.push_back({p * 0.5f, p});
+            }
+        for (int i = 0; i < rings; ++i)
+            for (int j = 0; j < segs; ++j) {
+                const auto a = static_cast<uint32_t>(i * (segs + 1) + j), b = a + static_cast<uint32_t>(segs + 1);
+                idx.insert(idx.end(), {a, a + 1, b, a + 1, b + 1, b});
+            }
+        m_sphere.create(v, idx);
+    }
+    applyFrameUniforms(m_lambert);
+    const glm::vec3 right = glm::normalize(glm::cross(camFwd, glm::vec3(0, 1, 0)));
+    const glm::vec3 base = carPos + camFwd * 4.5f;
+    const int n = 6;
+    for (int row = 0; row < 2; ++row)
+        for (int k = 0; k < n; ++k) {
+            const float rough = static_cast<float>(k) / static_cast<float>(n - 1);
+            const glm::vec3 c = base + right * ((static_cast<float>(k) - 0.5f * (n - 1)) * 0.75f) +
+                                glm::vec3(0.0f, row == 0 ? 1.55f : 0.55f, 0.0f);
+            m_lambert.set("uRoughness", rough);
+            m_lambert.set("uMetallic", row == 0 ? 1.0f : 0.0f);
+            m_lambert.set("uColor", row == 0 ? glm::vec3(0.95f, 0.93f, 0.88f) : glm::vec3(0.85f, 0.25f, 0.2f));
+            m_lambert.set("uModel", glm::translate(glm::mat4(1.0f), c) * glm::scale(glm::mat4(1.0f), glm::vec3(0.6f)));
+            m_sphere.draw();
+        }
+    m_lambert.set("uRoughness", static_cast<float>(core::Tuning::instance().f("mat.rough")));
+    m_lambert.set("uMetallic", 0.0f);
 }
 
 void RideFlatScene::render(const core::RenderContext& ctx, double alpha) {
@@ -283,9 +370,7 @@ void RideFlatScene::render(const core::RenderContext& ctx, double alpha) {
 void RideFlatScene::drawRide(const ui::Rect& r, double alpha) {
     const auto& t = core::Tuning::instance();
     // 视口已经是整张 HDR 画布（m_post.begin 设的，和左格一样大）：NDC 的 [-1,1]² 映射到画布，
-    // 最后再 1:1 贴到左格。天空的全屏三角形也就只铺满左格
-
-    drawSky();
+    // 最后再 1:1 贴到左格。天空的全屏三角形也就只铺满左格。T020：天空要用相机，挪到相机定好之后画
 
     // ---- 渲染插值：画面落在两个物理步之间 ----
     ride::Vehicle::State s = m_curr;
@@ -322,6 +407,10 @@ void RideFlatScene::drawRide(const ui::Rect& r, double alpha) {
     m_frame.cullViewProj = m_frame.rideViewProj;
     adjustView(m_frame, r.aspect());  // T010：子类可以换相机（俯视调试视图）
 
+    // T020：天空（参数变了先重烘天空盒和 IBL），然后才画阴影图和物体：天空在最远处，后画的都盖在它上面
+    updateSkyAndIbl();
+    drawSky();
+
     // T021：先站在太阳的位置画一遍深度（阴影图），主 pass 里每个像素拿自己去比
     m_frame.shadow.on = false;
     if (t.f("shadow.enabled") > 0.5) renderShadowMap(carPos, camFwd, s, alpha);
@@ -331,6 +420,7 @@ void RideFlatScene::drawRide(const ui::Rect& r, double alpha) {
     drawGround();
     drawWorld();
     drawPlayer(s, alpha);
+    if (t.f("ibl.test_spheres") > 0.5) drawTestSpheres(carPos, camFwd);
     glDisable(GL_DEPTH_TEST);  // 交还给 ImGui（它自己也会设置，这里只是保持状态整洁）
 }
 
@@ -449,6 +539,9 @@ void RideFlatScene::applyFrameUniforms(gfx::Shader& sh) const {
     // T021 阴影：主 pass 采样阴影图；阴影 pass 里片元着色器直接返回，阴影图也不能同时绑在采样单元上
     gfx::setShadowUniforms(sh, m_frame.shadow, m_frame.shadowPass);
     gfx::bindShadowTexture(m_frame.shadow.on && !m_frame.shadowPass ? m_shadowMap.texture() : 0);
+    // T020 IBL：辐照度图、预滤波图、BRDF LUT（关着时绑占位纹理，着色器用回半球光）
+    gfx::setIblUniforms(sh, m_iblU);
+    gfx::bindIblTextures(m_iblU.on ? &m_ibl : nullptr);
 }
 
 void RideFlatScene::drawGroundPlane(float y) {

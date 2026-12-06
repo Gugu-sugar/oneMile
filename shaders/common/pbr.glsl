@@ -1,4 +1,5 @@
 // T019：基于物理的着色（Cook-Torrance 微表面模型，金属度-粗糙度工作流）+ 环境光 + 雾。
+// T020：环境光换成 IBL（辐照度图 + 预滤波环境图 + BRDF LUT，src/gfx/ibl.h）；uIblOn = 0 时用回 T019 的半球光。
 // 所有颜色、亮度都是**线性**的；输出是 HDR 亮度（可以 > 1），由 shaders/post/tonemap.frag 压回屏幕范围。
 // 原理、公式推导、每个符号的含义见 docs/algorithms/pbr-tonemap.md。
 //
@@ -20,6 +21,16 @@ uniform float uRoughness;     // 粗糙度 0（镜面）..1（完全哑光），
 uniform float uMetallic;      // 金属度 0（塑料、漆、石头）..1（金属）
 uniform vec3 uFillDir;       // T021：补光灯（只有保温箱用）指向灯的单位向量。补光不投影子，只把主灯的影子照亮一些
 uniform vec3 uFillColor;     // 它的辐照度 E（线性）。城市里不设，恒为 0 → hasFill() 为假，什么都不算
+
+// T020 IBL（src/gfx/ibl.h；C++ 的 setIblUniforms / bindIblTextures 设置）
+layout(binding = 6) uniform samplerCube uIrradianceMap;  // 辐照度图：E(n)/π
+layout(binding = 7) uniform samplerCube uPrefilterMap;   // 预滤波环境图：mip = 粗糙度 × uIblMaxMip
+layout(binding = 8) uniform sampler2D uBrdfLut;          // (N·V, 粗糙度) → (A, B)
+uniform float uIblOn;          // 1 = 用 IBL；0 = 用回 T019 的半球光（对比、排错用）
+uniform float uIblDiffuse;     // 漫反射环境光倍数（城市 = light.ambient_intensity × ibl.diffuse）
+uniform float uIblSpecular;    // 镜面环境光倍数
+uniform float uIblSaturation;  // 环境光的饱和度（1 原样、0 灰）：天空很蓝，城市不要那么蓝（D082）
+uniform float uIblMaxMip;      // 预滤波图最后一级 mip 的编号
 
 const float PI = 3.14159265358979;
 
@@ -54,7 +65,7 @@ vec3 fresnelSchlick(float cosTheta, vec3 F0) { return F0 + (1.0 - F0) * pow(1.0 
 vec3 hemisphere(vec3 n) { return mix(uAmbientGround, uAmbientSky, n.y * 0.5 + 0.5); }
 
 // 环境镜面反射的 BRDF 积分：Karis 2014（UE4 移动端）对「split-sum」查找表的解析拟合，返回 (A, B)，
-// 环境反射率 = F0·A + B。T020 会换成真正预计算的 BRDF LUT。
+// 环境反射率 = F0·A + B。T020 起只在 uIblOn = 0 时用；IBL 开着时查真正预计算的 BRDF LUT。
 vec2 envBrdfApprox(float roughness, float NdotV) {
     const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
     const vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
@@ -79,6 +90,37 @@ vec3 directPbr(vec3 albedo, float roughness, float metallic, vec3 N, vec3 V, vec
     return (kd * albedo / PI + spec) * E * NdotL;
 }
 
+// 降低饱和度：按亮度（Rec.709 权重）混向灰色，亮度不变
+vec3 iblDesaturate(vec3 c) {
+    float y = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    return mix(vec3(y), c, uIblSaturation);
+}
+
+// 环境光 = 漫反射 + 镜面（split-sum）。roughness 已 clamp。
+//   漫反射：Lambert 对整个半球积分 = albedo/π · E(N) = albedo · 辐照度图(N)
+//   镜面：  ∫ L·BRDF·cos dω ≈ 预滤波图(R, 粗糙度) × (F0·A + B)，(A, B) 查 BRDF LUT
+//   kd = (1 − 镜面反射率)(1 − 金属度)：被镜面反射掉的那部分不再进入材质做漫反射（能量守恒）
+vec3 ambientPbr(vec3 albedo, float roughness, float metallic, vec3 N, vec3 V, vec3 F0, float NdotV) {
+    vec3 R = reflect(-V, N);
+    if (uIblOn > 0.5) {
+        vec2 ab = texture(uBrdfLut, vec2(NdotV, roughness)).rg;
+        vec3 specEnv = F0 * ab.x + ab.y;
+        vec3 kdEnv = (1.0 - specEnv) * (1.0 - metallic);
+        vec3 irradiance = iblDesaturate(texture(uIrradianceMap, N).rgb) * uIblDiffuse;
+        vec3 prefiltered = iblDesaturate(textureLod(uPrefilterMap, R, roughness * uIblMaxMip).rgb) * uIblSpecular;
+        return kdEnv * albedo * irradiance + specEnv * prefiltered;
+    }
+    // T019 的半球光（IBL 之前的过渡，D077）
+    float a = roughness * roughness;
+    vec2 ab = envBrdfApprox(roughness, NdotV);
+    vec3 specEnv = F0 * ab.x + ab.y;
+    vec3 kdEnv = (1.0 - specEnv) * (1.0 - metallic);
+    vec3 diffuseEnv = kdEnv * albedo * hemisphere(N);
+    // 镜面：沿反射方向看环境。越粗糙，反射的方向越分散，平均起来越接近「朝法线方向看到的」环境
+    vec3 Rb = normalize(mix(R, N, a));
+    return diffuseEnv + specEnv * hemisphere(Rb);
+}
+
 // 完整的着色：太阳（直射光，Cook-Torrance）+ 环境光（漫反射 + 镜面）。N、V 已归一化。
 // sunVis（T021）：太阳有多少没被挡住。影子只挡**直射**这一项：站在影子里仍看得见天空，环境光照常
 vec3 shadePbr(vec3 albedo, float roughness, float metallic, vec3 N, vec3 V, float sunVis) {
@@ -86,21 +128,10 @@ vec3 shadePbr(vec3 albedo, float roughness, float metallic, vec3 N, vec3 V, floa
     vec3 F0 = mix(vec3(0.04), albedo, metallic);
     float NdotV = max(dot(N, V), 1e-4);
 
-    // ① 太阳
+    // ① 太阳；② 环境光（T020：IBL）
     vec3 direct = directPbr(albedo, roughness, metallic, N, V, uLightDir, uSunColor) * sunVis;
 
-    // ② 环境光。漫反射：Lambert 对半球积分后 albedo/π × π·L = albedo·L
-    float a = roughness * roughness;
-    vec2 ab = envBrdfApprox(roughness, NdotV);
-    vec3 specEnv = F0 * ab.x + ab.y;
-    vec3 kdEnv = (1.0 - specEnv) * (1.0 - metallic);
-    vec3 diffuseEnv = kdEnv * albedo * hemisphere(N);
-    // 镜面：沿反射方向看环境。越粗糙，反射的方向越分散，平均起来越接近「朝法线方向看到的」环境
-    vec3 R = reflect(-V, N);
-    vec3 Rb = normalize(mix(R, N, a));
-    vec3 specularEnv = specEnv * hemisphere(Rb);
-
-    return direct + diffuseEnv + specularEnv;
+    return direct + ambientPbr(albedo, roughness, metallic, N, V, F0, NdotV);
 }
 
 // 补光灯（T021，保温箱）：摄影里的「主光 + 补光」。主光（uLightDir）投影子；补光从另一侧打一盏较弱的灯，

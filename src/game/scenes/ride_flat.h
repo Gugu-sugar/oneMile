@@ -3,10 +3,12 @@
 #include "game/rider_rig.h"
 #include "core/scene.h"
 #include "gfx/camera.h"
+#include "gfx/ibl.h"
 #include "gfx/mesh.h"
 #include "gfx/postprocess.h"
 #include "gfx/shader.h"
 #include "gfx/shadow.h"
+#include "gfx/sky.h"
 #include "ride/vehicle.h"
 #include "ui/layout.h"
 
@@ -84,7 +86,12 @@ private:
     void reset();
     ride::VehicleParams readParams() const;
     void initGL();
+    // T020：天空盒（ibl.enabled = 1）或 T019 的屏幕渐变；相机定好之后画
     void drawSky();
+    // T020：天空参数变了就重烘天空盒和 IBL（会换帧缓冲，结束后回到 HDR 画布）；设好 m_iblU
+    void updateSkyAndIbl();
+    // T020：一排测试球（ibl.test_spheres），看粗糙度 0 → 1 的反射
+    void drawTestSpheres(const glm::vec3& carPos, const glm::vec3& camFwd);
     void drawRide(const ui::Rect& r, double alpha);
     // 玩家（骑手 + 电瓶车 + 保温箱外壳），阴影 pass 和主 pass 各画一遍
     void drawPlayer(const ride::Vehicle::State& s, double alpha);
@@ -112,7 +119,11 @@ private:
 
     // GL 资源（第一次 render 时创建）
     bool m_glTried = false;
-    gfx::Shader m_sky, m_lambert, m_ground;
+    gfx::Shader m_lambert, m_ground;
+    gfx::Sky m_sky;           // T020：天空盒 + 旧的屏幕渐变（F001：和 sandbox 共用）
+    gfx::Ibl m_ibl;           // T020：城市的 IBL（从天空烘出来）
+    gfx::IblUniforms m_iblU;  // 这一帧各着色器的 IBL 参数
+    gfx::Mesh m_sphere;       // T020 测试球
     gfx::PostProcess m_post;  // T019：骑行格先画进 HDR 画布，再色调映射到左格
     gfx::ShadowMap m_shadowMap;  // T021：太阳的阴影图（shadow.size²）
     gfx::Mesh m_cube, m_plane;

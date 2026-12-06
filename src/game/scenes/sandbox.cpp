@@ -39,9 +39,7 @@ SandboxScene::SandboxScene() {
     reset();
 }
 
-SandboxScene::~SandboxScene() {
-    if (m_vao) glDeleteVertexArrays(1, &m_vao);
-}
+SandboxScene::~SandboxScene() = default;
 
 void SandboxScene::reset() {
     m_curr = State{};
@@ -97,21 +95,11 @@ void SandboxScene::writeMetrics(core::Metrics& m) const {
 }
 
 void SandboxScene::drawSky() {
-    // GL 资源懒加载：第一次画的时候才创建，这样单元测试（没有 GL 上下文）也能构造场景
-    if (!m_skyTried) {
-        m_skyTried = true;
-        m_sky.load("shaders/sky.vert", "shaders/sky.frag");
-        glCreateVertexArrays(1, &m_vao);  // core profile 画任何东西都要绑一个 VAO，哪怕不用顶点数据
-    }
-    if (!m_sky.loaded()) return;
+    // 2D 俯视场景没有 3D 相机，只画屏幕渐变（T020：画天空的代码挪进 gfx::Sky，和 ride_flat 共用，F001）。
+    // GL 资源由 gfx::Sky 在第一次画的时候懒加载，单元测试（没有 GL 上下文）也能构造场景
     const auto& t = core::Tuning::instance();
-    m_sky.use();
-    m_sky.set("uHorizon", toVec3(t.color("sky.horizon")));
-    m_sky.set("uZenith", toVec3(t.color("sky.zenith")));
-    m_sky.set("uVignette", static_cast<float>(t.f("sky.vignette")));
-    glBindVertexArray(m_vao);
-    glDisable(GL_DEPTH_TEST);
-    glDrawArrays(GL_TRIANGLES, 0, 3);  // 全屏三角形，顶点由 sky.vert 用 gl_VertexID 生成
+    m_sky.drawGradient(toVec3(t.color("sky.horizon")), toVec3(t.color("sky.zenith")),
+                       static_cast<float>(t.f("sky.vignette")), 1.0f);
 }
 
 void SandboxScene::render(const core::RenderContext& ctx, double alpha) {
