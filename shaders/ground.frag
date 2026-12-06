@@ -3,6 +3,7 @@
 // 每米一条细线，每 10 米一条粗线，便于用眼睛估计车速和距离。T019 起光照是 PBR（common/pbr.glsl）。
 #include "common/color.glsl"
 #include "common/pbr.glsl"
+#include "common/shadow.glsl"
 
 in vec3 vWorldPos;
 in vec3 vNormal;
@@ -20,6 +21,7 @@ float gridLine(vec2 p, float spacing) {
 }
 
 void main() {
+    if (uShadowPass > 0.5) return;  // T021（地面平时不画进阴影图，这里只是保险）
     vec2 p = vWorldPos.xz;
     float minor = gridLine(p, 1.0) * 0.35;
     float major = gridLine(p, 10.0);
@@ -27,6 +29,6 @@ void main() {
 
     vec3 n = normalize(vNormal);
     vec3 v = normalize(uCamPos - vWorldPos);
-    vec3 color = shadePbr(albedo, uRoughness, uMetallic, n, v);
+    vec3 color = shadePbr(albedo, uRoughness, uMetallic, n, v, sunShadow(vWorldPos, n, uLightDir));
     fragColor = vec4(applyFog(color, vWorldPos), 1.0);
 }

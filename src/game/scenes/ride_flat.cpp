@@ -53,8 +53,8 @@ RideFlatScene::RideFlatScene() {
     t.def("cam.yaw_tau", 0.35, 0.01, 2.0, "相机航向追随车头的时间常数 s（越大转弯时越能看到车的侧面）");
     t.def("cam.fov", 60.0, 30.0, 100.0, "垂直视角（度）");
     t.def("cam.height_tau", 0.3, 0.01, 2.0, "相机高度跟随车身起伏的时间常数 s（T012：越大过减速带时画面越稳）");
-    t.def("light.azimuth", 230.0, 0.0, 360.0, "太阳方位角（度，从 +X 轴逆时针，俯视）");
-    t.def("light.elevation", 35.0, 5.0, 90.0, "太阳高度角（度）");
+    t.def("light.azimuth", 219.922, 0.0, 360.0, "太阳方位角（度，从 +X 轴逆时针，俯视）");  // T021 人调：230 → 219.922
+    t.def("light.elevation", 60.564, 5.0, 90.0, "太阳高度角（度）");  // T021 人调：35 → 60.564（有了影子后街道太暗）
     t.defColor("light.sun", {1.0, 0.95, 0.85}, "太阳光颜色（sRGB；T019 起亮度由 light.sun_intensity 决定）");
     t.defColor("light.ambient_sky", {0.35, 0.42, 0.55}, "环境光：朝上的面（sRGB；T019 起再乘 light.ambient_intensity）");
     t.defColor("light.ambient_ground", {0.18, 0.16, 0.14}, "环境光：朝下的面（sRGB；T019 起再乘 light.ambient_intensity）");
@@ -70,6 +70,16 @@ RideFlatScene::RideFlatScene() {
     t.def("mat.frame_rough", 0.35, 0.045, 1.0, "玩家电瓶车车架的粗糙度（T019）");
     t.def("mat.frame_metal", 0.8, 0.0, 1.0, "玩家电瓶车车架的金属度（T019）");
     t.def("mat.helmet_rough", 0.3, 0.045, 1.0, "玩家头盔、保温箱外壳的粗糙度（T019，塑料壳）");
+    // T021 阴影（tech-spec §6：一张方向光阴影图，正交投影跟随玩家，带 PCF）
+    // size、radius、ahead、depth_extra、pcf 的默认值是人 12/6 手调的（tuning.json 里 _owner = human）
+    t.def("shadow.enabled", 1.0, 0.0, 1.0, "1 = 太阳投影子（T021）；0 = 关掉，画面和 T019 一样");
+    t.def("shadow.size", 5980.638, 512.0, 8192.0, "阴影图边长（纹素，T021）：越大影子边缘越细，显存 = 边长² × 4 字节");
+    t.def("shadow.radius", 68.794, 20.0, 400.0, "阴影图覆盖的半宽 m（T021，在太阳的视角里量）：越大影子画得越远，但每个纹素越粗");
+    t.def("shadow.ahead", 0.502, 0.0, 1.0, "阴影图中心放在玩家前方 ahead × radius 处（T021）：相机看的是前方，身后不用覆盖那么多");
+    t.def("shadow.depth_extra", 252.918, 0.0, 1000.0, "阴影图往太阳方向额外留的深度 m（T021）：要大于最高的楼，否则远处高楼的影子会缺一截");
+    t.def("shadow.normal_offset", 1.5, 0.0, 8.0, "法线偏移（纹素，T021）：采样点沿法线往外推多少。太小受光面出条纹（acne），太大影子和物体脱开");
+    t.def("shadow.bias_cm", 2.0, 0.0, 50.0, "深度偏移 cm（T021）：比较深度时再让一点，吃掉浮点误差");
+    t.def("shadow.pcf", 0.949, 0.0, 4.0, "PCF 采样间距（纹素，T021）：3×3 次采样之间隔多远。越大影子边越软；0 = 只有硬件的 2×2");
     t.defColor("ground.color", {0.32, 0.34, 0.33}, "地面底色");
     t.defColor("ground.line", {0.55, 0.58, 0.56}, "地面网格线颜色");
     t.def("fog.density", 0.006, 0.0, 0.05, "雾的浓度 1/m（雾色 = sky.horizon）");
@@ -308,13 +318,64 @@ void RideFlatScene::drawRide(const ui::Rect& r, double alpha) {
     const double az = glm::radians(t.f("light.azimuth")), el = glm::radians(t.f("light.elevation"));
     m_frame.lightDir = glm::vec3(static_cast<float>(std::cos(el) * std::cos(az)), static_cast<float>(std::sin(el)),
                                  static_cast<float>(-std::cos(el) * std::sin(az)));
+    m_frame.shadowPass = false;
+    m_frame.cullViewProj = m_frame.rideViewProj;
     adjustView(m_frame, r.aspect());  // T010：子类可以换相机（俯视调试视图）
+
+    // T021：先站在太阳的位置画一遍深度（阴影图），主 pass 里每个像素拿自己去比
+    m_frame.shadow.on = false;
+    if (t.f("shadow.enabled") > 0.5) renderShadowMap(carPos, camFwd, s, alpha);
 
     glEnable(GL_DEPTH_TEST);  // 课上的 Z-buffer：每个像素只保留离相机最近的那个片元
 
     drawGround();
     drawWorld();
+    drawPlayer(s, alpha);
+    glDisable(GL_DEPTH_TEST);  // 交还给 ImGui（它自己也会设置，这里只是保持状态整洁）
+}
 
+void RideFlatScene::renderShadowMap(const glm::vec3& carPos, const glm::vec3& camFwd, const ride::Vehicle::State& s,
+                                    double alpha) {
+    const auto& t = core::Tuning::instance();
+    // ---- 太阳的正交投影：中心在玩家前方，覆盖 ±radius（在太阳的视角里量） ----
+    // 深度范围：地面上离中心 radius 的点，沿光线方向前后差 radius / tan(高度角)（太阳越低，地面越「斜」）；
+    // 往太阳那边再多留 depth_extra（最高的楼顶），往背光那边留一点余量
+    const float radius = static_cast<float>(t.f("shadow.radius"));
+    const int size = static_cast<int>(std::lround(t.f("shadow.size")));
+    const glm::vec3 center = carPos + camFwd * (static_cast<float>(t.f("shadow.ahead")) * radius);
+    const float sinEl = std::max(m_frame.lightDir.y, 0.087f);  // 高度角至少按 5° 算
+    const float spread = radius * std::sqrt(1.0f - sinEl * sinEl) / sinEl;
+    const float extra = static_cast<float>(t.f("shadow.depth_extra"));
+    const gfx::ShadowFrustum f = gfx::directionalShadow(m_frame.lightDir, center, radius, size, spread + extra, spread + 20.0f);
+    if (!m_shadowMap.begin(size)) {
+        m_post.rebind();
+        return;
+    }
+
+    // ---- 阴影 pass：同一套 drawWorld / drawPlayer，只是相机换成太阳、剔除按太阳的视锥、片元着色器直接返回 ----
+    // 地面块不画进阴影图：它们只接收影子（路缘 15 cm 的影子可以忽略），还顺带免掉了面积最大的一片自阴影条纹
+    const ViewFrame saved = m_frame;
+    m_frame.viewProj = f.viewProj;
+    m_frame.cullViewProj = f.viewProj;
+    m_frame.shadowPass = true;
+    glEnable(GL_DEPTH_TEST);
+    drawWorld();
+    drawPlayer(s, alpha);
+    m_frame = saved;
+
+    // ---- 主 pass 用的参数 ----
+    m_frame.shadow.on = true;
+    m_frame.shadow.viewProj = f.viewProj;
+    m_frame.shadow.texelWorld = f.texelWorld;
+    m_frame.shadow.normalOffset = static_cast<float>(t.f("shadow.normal_offset"));
+    m_frame.shadow.biasDepth = static_cast<float>(t.f("shadow.bias_cm") * 0.01) / f.depthRange;  // m → [0,1] 深度值
+    m_frame.shadow.pcf = static_cast<float>(t.f("shadow.pcf"));
+    m_post.rebind();  // 回到 HDR 画布（天空已经画好了，不清屏）
+}
+
+void RideFlatScene::drawPlayer(const ride::Vehicle::State& s, double alpha) {
+    const auto& t = core::Tuning::instance();
+    const glm::vec3 carPos(s.pos);
     // ---- 骑手 + 电瓶车（T018：零件树）：每个零件的模型矩阵 = 车身变换（平移 · 航向 · 倾斜 · 俯仰）
     //      × 一路连乘下来的节点矩阵（bike → pelvis → thigh → shin → foot …）× 零件自己的平移 · 缩放 ----
     if (m_lambert.loaded()) {
@@ -364,7 +425,6 @@ void RideFlatScene::drawRide(const ui::Rect& r, double alpha) {
                 kBoxSize, kBoxColor);
         m_lambert.set("uRoughness", rough);
     }
-    glDisable(GL_DEPTH_TEST);  // 交还给 ImGui（它自己也会设置，这里只是保持状态整洁）
 }
 
 void RideFlatScene::applyFrameUniforms(gfx::Shader& sh) const {
@@ -386,6 +446,9 @@ void RideFlatScene::applyFrameUniforms(gfx::Shader& sh) const {
     sh.set("uRoughness", static_cast<float>(t.f("mat.rough")));
     sh.set("uMetallic", 0.0f);
     sh.set("uEmissive", static_cast<float>(t.f("post.emissive")));
+    // T021 阴影：主 pass 采样阴影图；阴影 pass 里片元着色器直接返回，阴影图也不能同时绑在采样单元上
+    gfx::setShadowUniforms(sh, m_frame.shadow, m_frame.shadowPass);
+    gfx::bindShadowTexture(m_frame.shadow.on && !m_frame.shadowPass ? m_shadowMap.texture() : 0);
 }
 
 void RideFlatScene::drawGroundPlane(float y) {

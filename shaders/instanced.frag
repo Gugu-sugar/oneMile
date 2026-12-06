@@ -5,6 +5,7 @@
 // uUnlit > 0.5 时是自发光（T015 亮着的灯格、T016 刹车灯）：不算光照、不加雾。
 #include "common/color.glsl"
 #include "common/pbr.glsl"
+#include "common/shadow.glsl"
 
 in vec3 vWorldPos;
 in vec3 vNormal;
@@ -22,6 +23,7 @@ uniform float uEmissive;
 uniform float uTwoSided;
 
 void main() {
+    if (uShadowPass > 0.5) return;  // T021：画阴影图时只要深度
     if (uUnlit > 0.5) {
         fragColor = vec4(vColor * uEmissive, 1.0);
         return;
@@ -30,6 +32,6 @@ void main() {
     vec3 v = normalize(uCamPos - vWorldPos);
     if (uTwoSided > 0.5 && dot(n, v) < 0.0) n = -n;
     vec3 albedo = uOverrideAlpha > 0.0 ? srgbToLinear(uOverrideColor) : vColor;
-    vec3 color = shadePbr(albedo, uRoughness, uMetallic, n, v);
+    vec3 color = shadePbr(albedo, uRoughness, uMetallic, n, v, sunShadow(vWorldPos, n, uLightDir));
     fragColor = vec4(applyFog(color, vWorldPos), uOverrideAlpha > 0.0 ? uOverrideAlpha : 1.0);
 }

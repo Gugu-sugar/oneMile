@@ -20,7 +20,7 @@
 - [ ] liquid-shading.md —— 液体表面着色（Fresnel、折射、Beer–Lambert）
 - [x] [pbr-tonemap.md](pbr-tonemap.md) —— 线性空间与 sRGB、Cook-Torrance（GGX + Smith + Schlick）、半球环境光 + 环境 BRDF 拟合、HDR 画布、ACES 色调映射（T019）
 - [ ] pbr-ibl.md —— IBL：天空 cubemap、辐照度图、预滤波环境图、BRDF LUT（T020）
-- [ ] shadows.md —— 阴影映射
+- [x] [shadow-mapping.md](shadow-mapping.md) —— 阴影映射：方向光正交投影、自阴影与法线 / 深度偏移、PCF、纹素对齐防闪、只挡直射项；城市一张跟随玩家的 4096² 图、箱内一张 2048² 图（T021）
 - [x] [collision.md](collision.md) —— 车的碰撞：分离轴测试、推出、判轻重、冲击脉冲、推车挪位（T011）；和汽车相撞的冲量法、切向摩擦、滑行（T016）
 - [x] [car-following.md](car-following.md) —— 车流：车道图、IDM 跟车、黄灯决策、路口避让、对玩家的反应（T016）；骑手和汽车谁让谁（T018 §10）
 - [x] [city-procedural.md](city-procedural.md) —— 程序化城市（PCG32、点线面体布局）、实例化、视锥剔除、地面的深度冲突（T010）

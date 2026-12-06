@@ -32,6 +32,14 @@ glm::vec3 toVec3(const std::array<double, 3>& c) {
     return {static_cast<float>(c[0]), static_cast<float>(c[1]), static_cast<float>(c[2])};
 }
 
+// 箱口上方两盏灯的方向（箱子坐标系，指向灯）= normalize(x, 1, z)。
+// T019 以前只有一盏，写死成 (0.3, 1, 0.5)：在箱子后上方偏右。T021 改成「主光 + 补光」：
+// 主光（light_*）在左后上方、投影子；补光（fill_*）在右后上方（就是原来那盏的位置）、较弱、不投影子，只把影子里提亮
+glm::vec3 boxLightDir(const char* xKey = "boxview.light_x", const char* zKey = "boxview.light_z") {
+    const auto& tu = core::Tuning::instance();
+    return glm::normalize(glm::vec3(static_cast<float>(tu.f(xKey)), 1.0f, static_cast<float>(tu.f(zKey))));
+}
+
 // 旋转体（lathe）：给一条剖面曲线 profile(s) → (r, y, 法线的 r 分量, 法线的 y 分量)，
 // 绕 y 轴转一圈生成网格。碗的内壁、外壁、碗沿都是这样生成的。
 using Profile = std::function<glm::vec4(float s)>;
@@ -138,11 +146,23 @@ BoxScene::BoxScene() {
     tu.def("boxview.near_wall_alpha", 0.25, 0.0, 1.0, "靠相机那面箱壁的不透明度：1 = 实心，0 = 不画");
     tu.defColor("boxview.clear", {0.10, 0.10, 0.12}, "箱子视口背景色");
     // T019：箱内灯光和材质。以前写死在代码里（0.75、0.40、0.20，那时是 sRGB 下的数），现在是线性值
-    tu.def("boxview.light_sun", 2.8, 0.0, 10.0, "箱口上方那盏灯的辐照度（T019，线性）：按截图把箱内亮度对到改前");
+    tu.def("boxview.light_sun", 2.8, 0.0, 10.0, "箱内主光的辐照度（T019，线性）：按截图把箱内亮度对到改前。T021 起它投影子，另有一盏补光（fill_sun）");
     tu.def("boxview.light_sky", 0.22, 0.0, 2.0, "箱内环境光：朝上的面（T019，线性）");
     tu.def("boxview.light_ground", 0.056, 0.0, 2.0, "箱内环境光：朝下的面（T019，线性）");
     tu.def("boxview.rough", 0.6, 0.045, 1.0, "箱壁、箱底（干）、纸盒、薯条的粗糙度（T019；铝箔等写实材质留给材质卡）");
     tu.def("boxview.bowl_rough", 0.25, 0.045, 1.0, "白瓷碗的粗糙度（T019）：釉面比较光滑");
+    // T021 箱内阴影：主光（方向光）配一张独立的阴影图，正交投影罩住整个箱子；补光不投影子
+    tu.def("boxview.shadow_enabled", 1.0, 0.0, 1.0, "1 = 箱内的灯投影子（T021）：碗、纸盒、薯条、箱壁投在箱底、碗和汤面上");
+    tu.def("boxview.shadow_size", 2048.0, 256.0, 4096.0, "箱内阴影图边长（纹素，T021）。箱子约 0.75 m 见方，2048 时一个纹素约 0.4 mm");
+    tu.def("boxview.shadow_normal_offset", 1.5, 0.0, 8.0, "箱内阴影的法线偏移（纹素，T021），含义同 shadow.normal_offset");
+    tu.def("boxview.shadow_bias_mm", 0.3, 0.0, 5.0, "箱内阴影的深度偏移 mm（T021）");
+    tu.def("boxview.shadow_pcf", 1.5, 0.0, 4.0, "箱内阴影的 PCF 采样间距（纹素，T021）：越大影子边越软");
+    tu.def("boxview.light_x", -0.3, -2.0, 2.0, "箱内主光的方向（T021 挪进 tuning）：灯 = normalize(x, 1, z)。x < 0 灯偏左，影子往右落；T019 是 0.3（偏右），T021 改到左边，纸盒和薯条才不在右壁的影子里");
+    tu.def("boxview.light_z", 0.5, -2.0, 2.0, "箱内主光的方向：z > 0 灯偏后（靠相机），影子往前（车头方向）落");
+    tu.def("boxview.fill_sun", 0.8, 0.0, 10.0, "箱内补光的辐照度（T021，线性）：不投影子，只把主光的影子和背光面提亮。0 = 没有补光（和 T019 一样只有一盏灯）");
+    tu.def("boxview.fill_x", 0.3, -2.0, 2.0, "箱内补光的方向（T021）：灯 = normalize(x, 1, z)，默认在主光的另一侧（就是 T019 那盏灯的位置）");
+    tu.def("boxview.fill_z", 0.5, -2.0, 2.0, "箱内补光的方向：z > 0 灯偏后（靠相机）");
+    tu.def("boxview.shadow_back_wall", 0.0, 0.0, 1.0, "靠相机的后壁投不投影子（T021）：它是剖开给人看的那面（半透明）。1 = 投：灯在后上方，影子会盖住近处半个箱子和薯条");
     const FriesParams fp;
     const FriesLayout fl;
     tu.def("fries.count", fp.count, 1.0, 40.0, "薯条根数（按 R 复位后生效）");
@@ -433,14 +453,93 @@ void BoxScene::drawWarningBorder(int x, int y, int w, int h, double alpha) {
 
 void BoxScene::setBoxLights(gfx::Shader& sh, const glm::vec3& eye) const {
     const auto& tu = core::Tuning::instance();
-    sh.set("uLightDir", glm::normalize(glm::vec3(0.3f, 1.0f, 0.5f)));  // 箱口上方的光
+    sh.set("uLightDir", boxLightDir());  // 主光（投影子）
     sh.set("uSunColor", glm::vec3(static_cast<float>(tu.f("boxview.light_sun"))));
+    // T021：补光（pbr.glsl / soup.frag 的 uFill*），不投影子；辐照度为 0 时着色器整个跳过
+    sh.set("uFillDir", boxLightDir("boxview.fill_x", "boxview.fill_z"));
+    sh.set("uFillColor", glm::vec3(static_cast<float>(tu.f("boxview.fill_sun"))));
     sh.set("uAmbientSky", glm::vec3(static_cast<float>(tu.f("boxview.light_sky"))));
     sh.set("uAmbientGround", glm::vec3(static_cast<float>(tu.f("boxview.light_ground"))));
     sh.set("uCamPos", eye);
     sh.set("uFogDensity", 0.0f);
     sh.set("uRoughness", static_cast<float>(tu.f("boxview.rough")));
     sh.set("uMetallic", 0.0f);
+    // T021：采样箱内的阴影图（这一帧 renderTo 开头画好的）
+    gfx::setShadowUniforms(sh, m_shadowU, false);
+    gfx::bindShadowTexture(m_shadowU.on ? m_shadowMap.texture() : 0);
+}
+
+void BoxScene::drawSolids(const BoxGeometry& g, double alpha, bool shadowPass) {
+    // 调用前 m_lambert 已经 use()、设好 uViewProj（主 pass 还设好了灯光）
+    const auto& tu = core::Tuning::instance();
+    auto box = [&](const glm::vec3& c, const glm::vec3& s, const glm::vec3& color) {
+        m_lambert.set("uModel", glm::translate(glm::mat4(1.0f), c) * glm::scale(glm::mat4(1.0f), s));
+        m_lambert.set("uColor", color);
+        m_cube.draw();
+    };
+    // ---- 箱壁（没有盖子）。靠相机的后壁在主 pass 里最后半透明地画（剖开给人看的那面）；
+    //      阴影 pass 里默认也不画它：灯在后上方，它的影子会盖住靠近相机的半个箱子（boxview.shadow_back_wall）----
+    const float W = g.innerWidth, H = g.innerHeight, T = kWallThickness;
+    const float hw = 0.5f * W;
+    box({-hw - 0.5f * T, 0.0f, 0.0f}, {T, H, W + 2 * T}, kWallColor);  // 左
+    box({hw + 0.5f * T, 0.0f, 0.0f}, {T, H, W + 2 * T}, kWallColor);   // 右
+    box({0.0f, 0.0f, -hw - 0.5f * T}, {W, H, T}, kWallColor);          // 前（车头方向）
+    if (shadowPass && tu.f("boxview.shadow_back_wall") > 0.5) box({0.0f, 0.0f, hw + 0.5f * T}, {W, H, T}, kWallColor);  // 后
+
+    // ---- 碗 ----
+    m_lambert.set("uModel", glm::mat4(1.0f));
+    m_lambert.set("uColor", kBowlColor);
+    m_lambert.set("uRoughness", static_cast<float>(tu.f("boxview.bowl_rough")));
+    m_bowl.draw();
+    m_lambert.set("uRoughness", static_cast<float>(tu.f("boxview.rough")));
+
+    // ---- 纸盒和薯条（T007）：都是不透明的，在半透明的汤和后壁之前画 ----
+    const glm::vec3 trayColor = toVec3(tu.color("fries.tray_color"));
+    for (const FriesAabb& a : friesTrayPieces(m_fries.layout()))
+        box(glm::vec3(0.5 * (a.min + a.max)), glm::vec3(a.max - a.min), trayColor);
+    if (!m_capsule.valid() || m_capsuleRadius != m_fries.radius() || m_capsuleHalfLen != m_fries.halfLength()) {
+        std::vector<gfx::Vertex> v;
+        std::vector<uint32_t> i;
+        capsuleMeshData(static_cast<float>(m_fries.radius()), static_cast<float>(m_fries.halfLength()), 10, 18, v, i);
+        m_capsule.create(v, i);
+        m_capsuleRadius = m_fries.radius();
+        m_capsuleHalfLen = m_fries.halfLength();
+    }
+    m_lambert.set("uColor", toVec3(tu.color("fries.color")));
+    const auto& curr = m_fries.bodies();
+    const auto& prev = m_fries.prevBodies();
+    for (size_t k = 0; k < curr.size(); ++k) {
+        // 渲染插值：在上一个物理步和这一个物理步之间取 alpha
+        const FriesBody& b1 = curr[k];
+        const FriesBody& b0 = k < prev.size() ? prev[k] : b1;
+        const glm::vec3 pos(glm::mix(b0.pos, b1.pos, alpha));
+        const glm::quat rot(glm::slerp(b0.rot, b1.rot, alpha));
+        m_lambert.set("uModel", glm::translate(glm::mat4(1.0f), pos) * glm::toMat4(rot));
+        m_capsule.draw();
+    }
+}
+
+void BoxScene::renderShadowMap(const BoxGeometry& g, double alpha) {
+    const auto& tu = core::Tuning::instance();
+    // 正交投影罩住整个箱子：中心 = 箱子中心（箱子坐标系原点），半宽 = 外壳对角线的一半再留 2 cm
+    const float outer = g.innerWidth + 2.0f * kWallThickness;
+    const float radius = 0.5f * std::sqrt(2.0f * outer * outer + (g.innerHeight + 2.0f * kWallThickness) * (g.innerHeight + 2.0f * kWallThickness)) + 0.02f;
+    const int size = static_cast<int>(std::lround(tu.f("boxview.shadow_size")));
+    // 只有主光投影子：站在主光的方向上看箱子，只写深度
+    const gfx::ShadowFrustum f = gfx::directionalShadow(boxLightDir(), glm::vec3(0.0f), radius, size, radius + 0.1f, radius + 0.1f);
+    if (!m_shadowMap.begin(size)) return;
+    m_lambert.use();
+    m_lambert.set("uViewProj", f.viewProj);
+    gfx::setShadowUniforms(m_lambert, m_shadowU, true);  // 片元着色器直接返回，只写深度
+    glEnable(GL_DEPTH_TEST);
+    drawSolids(g, alpha, true);  // 汤是半透明的，不画进阴影图
+
+    m_shadowU.on = true;
+    m_shadowU.viewProj = f.viewProj;
+    m_shadowU.texelWorld = f.texelWorld;
+    m_shadowU.normalOffset = static_cast<float>(tu.f("boxview.shadow_normal_offset"));
+    m_shadowU.biasDepth = static_cast<float>(tu.f("boxview.shadow_bias_mm") * 1e-3) / f.depthRange;
+    m_shadowU.pcf = static_cast<float>(tu.f("boxview.shadow_pcf"));
 }
 
 void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
@@ -459,6 +558,10 @@ void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
         m_bowl.create(v, i);
         m_bowlBuiltFor = g;
     }
+
+    // T021：先站在主光的位置画一遍深度（箱内阴影图），主 pass 的每个着色器拿自己去比（setBoxLights 里设参数）
+    m_shadowU.on = false;
+    if (tu.f("boxview.shadow_enabled") > 0.5 && m_lambert.loaded()) renderShadowMap(g, alpha);
 
     // T019：画进 HDR 画布（清屏色是 sRGB，解码成线性），最后统一色调映射到右下格
     const glm::vec3 clear = gfx::srgbToLinear(toVec3(tu.color("boxview.clear")));
@@ -515,41 +618,7 @@ void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
         } else {
             box(floorCenter, floorSize, kFloorColor);
         }
-        box({-hw - 0.5f * T, 0.0f, 0.0f}, {T, H, W + 2 * T}, kWallColor);  // 左
-        box({hw + 0.5f * T, 0.0f, 0.0f}, {T, H, W + 2 * T}, kWallColor);   // 右
-        box({0.0f, 0.0f, -hw - 0.5f * T}, {W, H, T}, kWallColor);          // 前（车头方向）
-
-        // ---- 碗 ----
-        m_lambert.set("uModel", glm::mat4(1.0f));
-        m_lambert.set("uColor", kBowlColor);
-        m_lambert.set("uRoughness", static_cast<float>(tu.f("boxview.bowl_rough")));
-        m_bowl.draw();
-        m_lambert.set("uRoughness", static_cast<float>(tu.f("boxview.rough")));
-
-        // ---- 纸盒和薯条（T007）：都是不透明的，在半透明的汤和后壁之前画 ----
-        const glm::vec3 trayColor = toVec3(tu.color("fries.tray_color"));
-        for (const FriesAabb& a : friesTrayPieces(m_fries.layout()))
-            box(glm::vec3(0.5 * (a.min + a.max)), glm::vec3(a.max - a.min), trayColor);
-        if (!m_capsule.valid() || m_capsuleRadius != m_fries.radius() || m_capsuleHalfLen != m_fries.halfLength()) {
-            std::vector<gfx::Vertex> v;
-            std::vector<uint32_t> i;
-            capsuleMeshData(static_cast<float>(m_fries.radius()), static_cast<float>(m_fries.halfLength()), 10, 18, v, i);
-            m_capsule.create(v, i);
-            m_capsuleRadius = m_fries.radius();
-            m_capsuleHalfLen = m_fries.halfLength();
-        }
-        m_lambert.set("uColor", toVec3(tu.color("fries.color")));
-        const auto& curr = m_fries.bodies();
-        const auto& prev = m_fries.prevBodies();
-        for (size_t k = 0; k < curr.size(); ++k) {
-            // 渲染插值：在上一个物理步和这一个物理步之间取 alpha
-            const FriesBody& b1 = curr[k];
-            const FriesBody& b0 = k < prev.size() ? prev[k] : b1;
-            const glm::vec3 pos(glm::mix(b0.pos, b1.pos, alpha));
-            const glm::quat rot(glm::slerp(b0.rot, b1.rot, alpha));
-            m_lambert.set("uModel", glm::translate(glm::mat4(1.0f), pos) * glm::toMat4(rot));
-            m_capsule.draw();
-        }
+        drawSolids(g, alpha, false);  // 左右前三面箱壁、碗、纸盒、薯条（T021：和阴影 pass 共用）
 
         // ---- 汤面（T005）：单位圆盘 → 交线圆上的平面，用一个仿射矩阵完成 ----
         //   交线圆（水平投影）圆心 c = m/(2a)、半径 ρ；平面 y = 碗底 + m·(x,z) + c₀。

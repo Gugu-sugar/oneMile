@@ -6,6 +6,7 @@
 #include "gfx/mesh.h"
 #include "gfx/postprocess.h"
 #include "gfx/shader.h"
+#include "gfx/shadow.h"
 #include "ride/vehicle.h"
 #include "ui/layout.h"
 
@@ -34,12 +35,17 @@ protected:
 
     // T010：城市场景在骑行画面里加东西用的钩子。画面顺序：天空 → adjustView → drawGround → drawWorld → 车。
     struct ViewFrame {
-        glm::mat4 rideViewProj{1.0f};  // 骑行相机的 proj · view（视锥剔除永远按它算）
+        glm::mat4 rideViewProj{1.0f};  // 骑行相机的 proj · view（主 pass 的视锥剔除按它算，调试视图也不换）
         glm::mat4 viewProj{1.0f};      // 这一帧实际用来画的 proj · view（调试视图可以换掉）
         glm::vec3 eye{0.0f};           // 实际相机位置（雾按它算距离）
         glm::vec3 rideEye{0.0f};       // 骑行相机的位置（T018：LOD 选档永远按它算，和 rideViewProj 一样不被调试视图换掉）
         glm::vec3 lightDir{0.0f, 1.0f, 0.0f};
         float fogDensity = 0.0f;
+        // T021 阴影：同一套 drawWorld 画两遍。第一遍 shadowPass = true，viewProj 换成光的正交投影、只写深度；
+        // 剔除改按 cullViewProj（主 pass = rideViewProj，阴影 pass = 光的视锥：相机背后的高楼也要投影进画面）
+        bool shadowPass = false;
+        glm::mat4 cullViewProj{1.0f};
+        gfx::ShadowUniforms shadow;  // 主 pass 里各着色器采样阴影图用的参数
     };
     // 画之前改相机（默认不改）：俯视调试视图在这里换 viewProj / eye / 雾
     virtual void adjustView(ViewFrame&, float /*aspect*/) {}
@@ -80,6 +86,10 @@ private:
     void initGL();
     void drawSky();
     void drawRide(const ui::Rect& r, double alpha);
+    // 玩家（骑手 + 电瓶车 + 保温箱外壳），阴影 pass 和主 pass 各画一遍
+    void drawPlayer(const ride::Vehicle::State& s, double alpha);
+    // T021：以玩家前方为中心算太阳的正交投影，画阴影图；结束后回到 HDR 画布
+    void renderShadowMap(const glm::vec3& carPos, const glm::vec3& camFwd, const ride::Vehicle::State& s, double alpha);
     void drawPhonePanel(const ui::Rect& r, int windowHeight);
 
     ride::Vehicle m_vehicle;
@@ -104,6 +114,7 @@ private:
     bool m_glTried = false;
     gfx::Shader m_sky, m_lambert, m_ground;
     gfx::PostProcess m_post;  // T019：骑行格先画进 HDR 画布，再色调映射到左格
+    gfx::ShadowMap m_shadowMap;  // T021：太阳的阴影图（shadow.size²）
     gfx::Mesh m_cube, m_plane;
     unsigned m_emptyVao = 0;
     // T018：玩家骑手换成零件树（game/rider_rig）。下面三个只给画面用，不进 CSV

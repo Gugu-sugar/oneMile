@@ -145,7 +145,7 @@ design.md 把餐品分成三类，和下面各节的对应关系：
 > **画面风格已定（D012）**：城市低多边形 + 明快色块（仍用同一套 PBR，只是城市物体不用贴图、粗糙度偏高），箱内餐品用写实 PBR 材质。
 
 - **PBR【T019 实现】**：Cook-Torrance（GGX + Smith + Schlick），金属度-粗糙度工作流，公式在 `shaders/common/pbr.glsl`（着色器支持一层 `#include`）。线性工作流：tuning 和代码里的颜色都当 sRGB，进着色器前解码（D077）。材质按 draw call 用 uniform 给（`mat.*`），不改实例数据。环境光在 IBL 之前用半球光 + Karis 的环境 BRDF 解析拟合过渡（D077）。IBL（T020）：启动时预计算辐照度图、预滤波环境图、BRDF LUT，只替换 `pbr.glsl` 里的环境光部分。详见 `docs/algorithms/pbr-tonemap.md`。
-- **阴影**：城市用一张方向光阴影图（4096²，正交投影跟随玩家，带 PCF）；箱内用一盏灯配独立的阴影图。
+- **阴影【T021 实现】**：城市用一张方向光阴影图（正交投影跟随玩家，带 PCF；人手调后 5980²、半宽 68.8 m，D079）；箱内用一盏主光配独立的阴影图（2048²，罩住整个箱子），另加一盏不投影子的补光（D080）。实现：光的矩阵只取旋转，中心放在玩家前方 `shadow.ahead × radius`、按纹素取整（防闪）；阴影 pass 调用同一套 `drawWorld()` / `drawPlayer()`，`ViewFrame.shadowPass` 时片元着色器直接返回、剔除按光的视锥（`cullViewProj`），地面块不进阴影图；采样在 `shaders/common/shadow.glsl`（法线偏移 + 深度偏移、3×3 硬件 PCF、边缘 10% 渐隐），`sunVis` 只乘 PBR 的直射项。阴影图固定在纹理单元 5。参数 `shadow.*`、`boxview.shadow_*`。详见 `docs/algorithms/shadow-mapping.md`。
 - **实例化（T010，D043）**：每种形状一个 draw call（T010 是楼房一次、路面 + 人行道 + 地块一次，共用立方体）。每个实例存模型矩阵 + 颜色（19 个 float），着色器 `instanced.vert` 用矩阵左上 3 × 3 的逆转置变换法线。实例缓冲每帧按剔除结果重新上传。楼房外观的随机（程序化窗户等）以后在实例数据里加字段。
 - **视锥剔除【定，D040；T010 实现】**：每帧在 CPU 上从 proj·view 提取 6 个平面（Gribb–Hartmann，`gfx/frustum`），用包围球做保守测试（球心到某平面的有符号距离 < −r 才剔除），只把可见实例写进实例缓冲。剔除永远按骑行相机算；F2（或 `city.debug_view`）切换到地图中心正上方的俯视调试视图，被剔除的楼房画成半透明红色，车的位置有品红标记柱。
 - **层级模型 + 关键帧（T018）**：`gfx/hier`：节点数组（父在前），`world = 父 × T·Ry·Rz·Rx`；关键帧轨道用 Catmull-Rom（非等间距时斜率取差商），可循环；片段 = 多通道 + 相位。骑手和玩家共用 `game/rider_rig` 的零件树，零件的模型矩阵直接作为实例数据；蹬车按骑过的距离驱动（和帧率无关）。详见 `docs/algorithms/hierarchical-animation.md`。

@@ -230,6 +230,7 @@ void DeliveryScene::writeMetrics(core::Metrics& m) const {
 
 void DeliveryScene::drawWorld() {
     CityScene::drawWorld();
+    if (viewFrame().shadowPass) return;  // T021：光圈和光柱是发光的路标，不投影子
     if (!m_glTried) {
         m_glTried = true;
         m_shader.load("shaders/instanced.vert", "shaders/instanced.frag");

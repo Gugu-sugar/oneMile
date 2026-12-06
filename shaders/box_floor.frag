@@ -5,6 +5,7 @@
 // T019 起直接改 PBR 的两个参数：albedo 和 roughness，高光由 Cook-Torrance 自然算出来。
 #include "common/color.glsl"
 #include "common/pbr.glsl"
+#include "common/shadow.glsl"
 
 in vec3 vWorldPos;
 in vec3 vNormal;
@@ -44,6 +45,9 @@ void main() {
     float rough = mix(uRoughness, uWetRough, wet);
 
     vec3 v = normalize(uCamPos - vWorldPos);
-    vec3 color = shadePbr(srgbToLinear(albedo), rough, uMetallic, n, v);
+    // T021：碗、纸盒、薯条、箱壁投在箱底的影子（主灯）；补光灯不投影子，把影子里提亮一点
+    vec3 lin = srgbToLinear(albedo);
+    vec3 color = shadePbr(lin, rough, uMetallic, n, v, sunShadow(vWorldPos, n, uLightDir));
+    if (hasFill()) color += fillPbr(lin, rough, uMetallic, n, v);
     fragColor = vec4(applyFog(color, vWorldPos), 1.0);
 }

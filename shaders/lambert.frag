@@ -4,6 +4,7 @@
 // 见 shaders/common/pbr.glsl 和 docs/algorithms/pbr-tonemap.md。
 #include "common/color.glsl"
 #include "common/pbr.glsl"
+#include "common/shadow.glsl"
 
 in vec3 vWorldPos;
 in vec3 vNormal;
@@ -12,8 +13,12 @@ out vec4 fragColor;
 uniform vec3 uColor;  // 物体颜色（反照率，sRGB，D077：在这里解码成线性）
 
 void main() {
+    if (uShadowPass > 0.5) return;  // T021：画阴影图时只要深度
     vec3 n = normalize(vNormal);  // 插值后的法线长度不再是 1，要重新归一化
     vec3 v = normalize(uCamPos - vWorldPos);
-    vec3 color = shadePbr(srgbToLinear(uColor), uRoughness, uMetallic, n, v);
+    vec3 albedo = srgbToLinear(uColor);
+    vec3 color = shadePbr(albedo, uRoughness, uMetallic, n, v, sunShadow(vWorldPos, n, uLightDir));
+    // T021：保温箱里另有一盏补光灯（不投影子）；城市里没有，这一句整个跳过
+    if (hasFill()) color += fillPbr(albedo, uRoughness, uMetallic, n, v);
     fragColor = vec4(applyFog(color, vWorldPos), 1.0);
 }

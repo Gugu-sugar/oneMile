@@ -495,7 +495,7 @@ void CityScene::render(const core::RenderContext& ctx, double alpha) {
 void CityScene::adjustView(ViewFrame& f, float aspect) {
     if (!debugView()) return;
     // 俯视调试相机：在地图中心的正上方往下看，整座城都在画面里，屏幕上方是 -Z（出生时的车头方向）。
-    // 只换「画面用的」矩阵，f.rideViewProj 不动，所以剔除结果和骑行视角完全一样
+    // 只换「画面用的」矩阵，f.rideViewProj / f.cullViewProj 不动，所以剔除结果和骑行视角完全一样
     const auto& t = core::Tuning::instance();
     const glm::dvec2 c = (m_layout.mapMin + m_layout.mapMax) * 0.5;
     const glm::vec3 center(static_cast<float>(c.x), 0.0f, static_cast<float>(c.y));
@@ -519,7 +519,7 @@ void CityScene::drawGround() {
     drawGroundPlane(kFallbackPlaneY);
     glDisable(GL_POLYGON_OFFSET_FILL);
     if (!m_instShader.loaded()) return;
-    m_ground.cull(viewFrame().rideViewProj, false);
+    m_ground.cull(viewFrame().cullViewProj, false);
     m_groundMesh.setInstances(m_ground.visible);
     applyFrameUniforms(m_instShader);
     m_instShader.set("uOverrideAlpha", 0.0f);
@@ -528,16 +528,21 @@ void CityScene::drawGround() {
 
 void CityScene::drawWorld() {
     if (!m_instShader.loaded()) return;
-    const bool dbg = debugView();
-    m_buildings.cull(viewFrame().rideViewProj, dbg);
+    // T021：drawWorld 每帧画两遍。阴影 pass（shadow = true）只画会投影子的实体：剔除按太阳的视锥，
+    // 不画调试叠加层，不记统计（LOD 换档次数例外，见骑手群那里）
+    const bool shadow = viewFrame().shadowPass;
+    const bool dbg = debugView() && !shadow;
+    m_buildings.cull(viewFrame().cullViewProj, dbg);
     m_buildingMesh.setInstances(m_buildings.visible);
     applyFrameUniforms(m_instShader);
     m_instShader.set("uOverrideAlpha", 0.0f);
     const long long before = m_buildingMesh.drawCalls();
     m_buildingMesh.draw();  // 所有看得见的楼房：一次 draw call
-    m_buildingDrawsLastFrame = m_buildingMesh.drawCalls() - before;
-    ++m_statFrames;
-    m_statSubmitted += static_cast<long long>(m_buildings.visible.size());
+    if (!shadow) {
+        m_buildingDrawsLastFrame = m_buildingMesh.drawCalls() - before;
+        ++m_statFrames;
+        m_statSubmitted += static_cast<long long>(m_buildings.visible.size());
+    }
 
     // T012 路面事件：总共几百个实例，不做剔除，一次 draw call。关掉 city.road_events 时不画
     const bool events = road() != nullptr;
@@ -562,8 +567,10 @@ void CityScene::drawWorld() {
 
     // T016 车流：dream car 的三份网格 + 尾灯，每份一次实例化 draw call；包围球视锥剔除（按骑行相机）
     if (!m_cars.cars().empty()) {
-        m_carRenderer.draw(m_instShader, m_cars, m_carPrev, m_alpha, viewFrame().rideViewProj, viewFrame().rideEye);
-        if (!dbg && m_carRenderer.lastVisible() > 0) {
+        m_carRenderer.draw(m_instShader, m_cars, m_carPrev, m_alpha, viewFrame().cullViewProj, viewFrame().rideEye);
+        // LOD 按骑行相机的距离选档，两遍距离相同：换档只会发生在先画的阴影 pass 里，所以换档次数两遍都加
+        if (shadow && !debugView()) m_lodCarSwitches += m_carRenderer.lastSwitches();
+        if (!shadow && !dbg && m_carRenderer.lastVisible() > 0) {
             ++m_lodCarFrames;
             for (int l = 0; l < 2; ++l) m_lodCar[l] += m_carRenderer.lastLevelCount(l);
             m_lodCarTris += m_carRenderer.lastTriangles();
@@ -576,7 +583,7 @@ void CityScene::drawWorld() {
     // 150 m 距离剔除 + 包围球视锥剔除（按骑行相机）。俯视图里不剔除，每组再画一块彩色标记
     if (!m_clutter.bodies().empty() || !m_clutter.layout().stalls.empty()) {
         const auto& rs = rideState();
-        m_clutterRenderer.draw(m_instShader, m_clutter, m_road, m_alpha, viewFrame().rideViewProj, {rs.pos.x, rs.pos.z},
+        m_clutterRenderer.draw(m_instShader, m_clutter, m_road, m_alpha, viewFrame().cullViewProj, {rs.pos.x, rs.pos.z},
                                core::Tuning::instance().f("clutter.draw_dist"), dbg);
     }
 
@@ -586,10 +593,11 @@ void CityScene::drawWorld() {
         const glm::dvec2 heading(-std::sin(rs.heading), -std::cos(rs.heading));
         const glm::dvec2 center = glm::dvec2(rs.pos.x, rs.pos.z) + heading * 0.6;  // 后轮着地点往前半个轴距
         const double simNow = m_simTime - (1.0 - m_alpha) * core::kPhysicsDt;  // 两步之间插值
-        m_swarmRenderer.draw(m_instShader, m_swarm, m_riderPrev, m_alpha, &m_road, viewFrame().rideViewProj, dbg,
+        m_swarmRenderer.draw(m_instShader, m_swarm, m_riderPrev, m_alpha, &m_road, viewFrame().cullViewProj, dbg,
                              center, simNow, viewFrame().rideEye);
         const SwarmRenderer& sr = m_swarmRenderer;
-        if (!dbg && sr.lastVisible() > 0) {
+        if (shadow && !debugView()) m_lodRiderSwitches += sr.lastSwitches();  // 同汽车
+        if (!shadow && !dbg && sr.lastVisible() > 0) {
             ++m_lodRiderFrames;
             for (int l = 0; l < 3; ++l) m_lodRider[l] += sr.lastLevelCount(l);
             m_lodRiderTris += sr.lastTriangles();

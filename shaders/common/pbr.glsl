@@ -3,7 +3,9 @@
 // 原理、公式推导、每个符号的含义见 docs/algorithms/pbr-tonemap.md。
 //
 // 用法：#include "common/pbr.glsl"（放在 #version 之后），然后
-//   vec3 c = shadePbr(albedo, roughness, metallic, N, V);   // 太阳 + 环境光
+//   vec3 c = shadePbr(albedo, roughness, metallic, N, V, sunVis);   // 太阳 + 环境光
+//   补光灯（T021，只有保温箱）：if (hasFill()) c += fillPbr(albedo, roughness, metallic, N, V);
+//   sunVis：太阳可见度 0..1（T021：common/shadow.glsl 的 sunShadow()；不做阴影时传 1.0）
 //   c = applyFog(c, worldPos);
 // 下面这些 uniform 由 C++ 统一设置（RideFlatScene::applyFrameUniforms、BoxScene::renderTo），已经是线性值。
 
@@ -16,6 +18,8 @@ uniform vec3 uFogColor;       // 雾色（线性）
 uniform float uFogDensity;    // 指数雾浓度 1/m
 uniform float uRoughness;     // 粗糙度 0（镜面）..1（完全哑光），这一次 draw call 的材质
 uniform float uMetallic;      // 金属度 0（塑料、漆、石头）..1（金属）
+uniform vec3 uFillDir;       // T021：补光灯（只有保温箱用）指向灯的单位向量。补光不投影子，只把主灯的影子照亮一些
+uniform vec3 uFillColor;     // 它的辐照度 E（线性）。城市里不设，恒为 0 → hasFill() 为假，什么都不算
 
 const float PI = 3.14159265358979;
 
@@ -59,14 +63,11 @@ vec2 envBrdfApprox(float roughness, float NdotV) {
     return vec2(-1.04, 1.04) * a004 + r.zw;
 }
 
-// 完整的着色：太阳（直射光，Cook-Torrance）+ 环境光（漫反射 + 镜面）。N、V 已归一化。
-vec3 shadePbr(vec3 albedo, float roughness, float metallic, vec3 N, vec3 V) {
-    roughness = clamp(roughness, 0.045, 1.0);  // 太小时 GGX 的尖峰比一个像素还细，会闪
+// 一盏直射光的贡献（Cook-Torrance）：Lo = (kd·albedo/π + D·G·F / (4·N·L·N·V)) · E · N·L。
+// L：指向灯的单位向量，E：灯垂直入射时给的辐照度。roughness 要先 clamp 过。
+vec3 directPbr(vec3 albedo, float roughness, float metallic, vec3 N, vec3 V, vec3 L, vec3 E) {
     vec3 F0 = mix(vec3(0.04), albedo, metallic);
     float NdotV = max(dot(N, V), 1e-4);
-
-    // ① 太阳：Lo = (kd·albedo/π + D·G·F / (4·N·L·N·V)) · E · N·L
-    vec3 L = uLightDir;
     vec3 H = normalize(V + L);
     float NdotL = max(dot(N, L), 0.0);
     float NdotH = max(dot(N, H), 0.0);
@@ -75,9 +76,21 @@ vec3 shadePbr(vec3 albedo, float roughness, float metallic, vec3 N, vec3 V) {
     vec3 spec = distributionGGX(NdotH, a) * geometrySmith(NdotV, NdotL, roughness) * F / (4.0 * NdotV * NdotL + 1e-4);
     // 被镜面反射掉的那部分（F）不再进入材质做漫反射；金属没有漫反射（光进去就被吸收了）
     vec3 kd = (1.0 - F) * (1.0 - metallic);
-    vec3 direct = (kd * albedo / PI + spec) * uSunColor * NdotL;
+    return (kd * albedo / PI + spec) * E * NdotL;
+}
+
+// 完整的着色：太阳（直射光，Cook-Torrance）+ 环境光（漫反射 + 镜面）。N、V 已归一化。
+// sunVis（T021）：太阳有多少没被挡住。影子只挡**直射**这一项：站在影子里仍看得见天空，环境光照常
+vec3 shadePbr(vec3 albedo, float roughness, float metallic, vec3 N, vec3 V, float sunVis) {
+    roughness = clamp(roughness, 0.045, 1.0);  // 太小时 GGX 的尖峰比一个像素还细，会闪
+    vec3 F0 = mix(vec3(0.04), albedo, metallic);
+    float NdotV = max(dot(N, V), 1e-4);
+
+    // ① 太阳
+    vec3 direct = directPbr(albedo, roughness, metallic, N, V, uLightDir, uSunColor) * sunVis;
 
     // ② 环境光。漫反射：Lambert 对半球积分后 albedo/π × π·L = albedo·L
+    float a = roughness * roughness;
     vec2 ab = envBrdfApprox(roughness, NdotV);
     vec3 specEnv = F0 * ab.x + ab.y;
     vec3 kdEnv = (1.0 - specEnv) * (1.0 - metallic);
@@ -88,6 +101,14 @@ vec3 shadePbr(vec3 albedo, float roughness, float metallic, vec3 N, vec3 V) {
     vec3 specularEnv = specEnv * hemisphere(Rb);
 
     return direct + diffuseEnv + specularEnv;
+}
+
+// 补光灯（T021，保温箱）：摄影里的「主光 + 补光」。主光（uLightDir）投影子；补光从另一侧打一盏较弱的灯，
+// **不投影子**，作用是把主光照不到的那一侧和影子里提亮一点，影子还是只有一层（主光的）。
+// 只有直射项；环境光已经在 shadePbr 里算过一次，不再重复。
+bool hasFill() { return dot(uFillColor, vec3(1.0)) > 0.0; }
+vec3 fillPbr(vec3 albedo, float roughness, float metallic, vec3 N, vec3 V) {
+    return directPbr(albedo, clamp(roughness, 0.045, 1.0), metallic, N, V, uFillDir, uFillColor);
 }
 
 // 指数雾：离相机越远越接近雾色（在线性空间里混合）

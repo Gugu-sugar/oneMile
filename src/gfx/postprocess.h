@@ -25,6 +25,8 @@ public:
 
     // clearLinear：画布的清屏颜色（线性）。返回 false 时画布不可用（尺寸为 0 或 FBO 不完整），调用方应跳过这一格
     bool begin(int w, int h, const glm::vec3& clearLinear = glm::vec3(0.0f));
+    // T021：中途画了别的帧缓冲（阴影图）之后回到画布继续画：重新绑定、视口设回整张画布，不清屏
+    void rebind() const { m_hdr.bind(); }
     void resolveTo(int x, int y, int w, int h);
 
 private:

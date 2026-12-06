@@ -13,6 +13,7 @@
 #include "gfx/postprocess.h"
 #include "gfx/mesh.h"
 #include "gfx/shader.h"
+#include "gfx/shadow.h"
 
 namespace core {
 class Metrics;
@@ -85,8 +86,12 @@ private:
     void resetStain();
     // T019：画在窗口上（色调映射之后，界面颜色不受曝光影响），(x, y) 是格子在窗口里的左下角
     void drawWarningBorder(int x, int y, int w, int h, double alpha);
-    // T019：箱内灯光（tuning boxview.light_*，线性）设到着色器上；三个着色器共用
+    // T019：箱内灯光（tuning boxview.light_*，线性；T021 起主光 + 补光）设到着色器上；三个着色器共用
     void setBoxLights(gfx::Shader& sh, const glm::vec3& eye) const;
+    // T021：不透明的实体（箱壁、碗、纸盒、薯条），主 pass 和阴影 pass 共用；阴影 pass 里可选多画一面后壁
+    void drawSolids(const BoxGeometry& g, double alpha, bool shadowPass);
+    // T021：箱内主光的阴影图（正交投影罩住整个箱子），画完设好 m_shadowU
+    void renderShadowMap(const BoxGeometry& g, double alpha);
 
     BoxInput m_in;
     glm::vec3 m_geffPrev{0.0f, -9.81f, 0.0f}, m_geffCurr{0.0f, -9.81f, 0.0f};  // 渲染插值用
@@ -115,6 +120,8 @@ private:
     double m_capsuleRadius = 0.0, m_capsuleHalfLen = 0.0;  // 胶囊网格按哪组尺寸生成的
     BoxGeometry m_bowlBuiltFor;  // 碗的网格按哪组参数生成的（参数变了就重建）
     gfx::PostProcess m_post;  // T019：HDR 画布 + 色调映射（取代原来的 8 位 FBO + blit）
+    gfx::ShadowMap m_shadowMap;   // T021：箱内主光的阴影图（补光不投影子）
+    gfx::ShadowUniforms m_shadowU;  // 这一帧主 pass 采样阴影图的参数
     gfx::Camera m_camera;
 };
 
