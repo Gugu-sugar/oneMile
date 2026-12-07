@@ -28,3 +28,5 @@
 - [x] [hierarchical-animation.md](hierarchical-animation.md) —— 层级模型（矩阵连乘）、Catmull-Rom 关键帧、按骑过的距离驱动蹬车、两段式 IK 生成关键帧、扭头、撑地伸腿（T018）
 - [x] [lod.md](lod.md) —— 细节层次：透视下像素大小 ∝ 1/d、骑手三档 / 汽车两档、迟滞选档、实例化下 draw call 不变多、dream car 粗档（T018 阶段 ③）
 - [x] [navigation.md](navigation.md) —— 导航：路网上的距离场（反向 Dijkstra）、掉头惩罚、转向分类、抽起点和目的地（T013）
+
+- [x] [splash-aplus.md](splash-aplus.md) —— 连续采样、质量加权邻域与 SSFR 管线、实测限制（T022a）。

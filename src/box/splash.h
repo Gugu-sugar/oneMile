@@ -28,6 +28,15 @@ namespace box {
 //   洒出的总体积 = 还在扇区里攒着的 + 空中的 + 落到箱底的 + 落进纸盒的 + 粒子满了退回 T008 解析落点的
 
 struct SplashParams {
+    // A+：连续出流 + 有界、质量加权的邻域作用，场景显式开启。
+    bool continuous = false;
+    double particleVolume = 0.027e-6;  // m³，约 3 mm 采样间距
+    double sourceWidth = 0.0027;       // 单条溢流事件对应弧长 m
+    double neighborRadius = 0.006;     // 邻域/空间哈希单元边长 m
+    double cohesion = 1.0;             // 内聚加速度尺度 m/s²
+    double repulsion = 12.0;           // 短程排斥加速度尺度 m/s²
+    double xsphRate = 8.0;             // 平滑率 s⁻¹
+    double maxNeighborDv = 0.06;       // 120 Hz 下修正速度上限 m/s
     // ---- 液团（D085）----
     double blobMin = 0.3e-6;       // 液团体积的下限 m³（0.3 mL，等效半径约 4.2 mm）
     double blobMax = 2.0e-6;       // 上限 m³（2 mL，约 7.8 mm）。每团在两者之间按对数均匀随机：小团多、大团少
@@ -109,6 +118,7 @@ public:
 
     // 一滴从 p0 以速度 v0 在恒定加速度 g 下飞 t 秒（精确的抛体公式，不是欧拉法）
     static void ballistic(glm::dvec3& pos, glm::dvec3& vel, const glm::dvec3& g, double t);
+    static void relaxVelocities(std::vector<SplashParticle>& particles, const SplashParams& p, double dt);
     // 液团砸到地面后摊开的最大直径 m。Clanet 等（2004）：D_max / D₀ ≈ 0.9·We^¼，We = ρ·v²·D₀ / σ 是韦伯数
     // （惯性和表面张力之比）。D₀ 是体积等效球的直径，v 是落地的竖直速度
     static double spreadDiameter(double volume, double vDown, double surfaceTension);

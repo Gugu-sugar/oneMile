@@ -193,3 +193,7 @@ out/       自测产物（截图、CSV），不进 git
 | 物理数值 | `--replay` + `--log`，检查曲线（例如“急刹回放：汤量损失在 X–Y 之间”） |
 | 纯逻辑 | doctest 单元测试（计分、星级、计时、红绿灯周期） |
 | 手感 | 🎮 人试玩，调参面板调节，结果写回 tuning.json |
+
+### T022a 增量：A+ 出流与 SSFR（草稿 PR，观感待验收）
+
+碗内 SWE 保持不变；新增连续出流采样、弱内聚/排斥/XSPH 类动量交换、统一高度场和粒子的 SSFR。旧模式可用 splash.aplus=0 与 splash.ssfr=0 恢复。算法和边界见 [splash-aplus](algorithms/splash-aplus.md)，检查与性能见 [T022a](tasks/T022a-splash-aplus.md)。不属于不可压缩三维求解，地面仍是湿痕。

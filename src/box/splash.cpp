@@ -188,8 +188,8 @@ void Splash::land(const SplashParticle& q, const glm::dvec3& landPos, const glm:
             c.pos = glm::dvec3(landPos.x, w.floorY + kChildLift, landPos.z);
             c.prevPos = c.pos;
             // 水平：顺着原来的方向带走一半，再加上往四周散开的速度；竖直：往上弹
-            const double out = 0.5 * up * (0.7 + 0.3 * uniform());
-            c.vel = glm::dvec3(0.5 * velH.x + out * std::cos(th), up * (0.8 + 0.2 * uniform()),
+            const double out = (p.continuous ? 1.4 : 0.5) * up * (0.7 + 0.3 * uniform());
+            c.vel = glm::dvec3(0.5 * velH.x + out * std::cos(th), up * (p.continuous ? 0.45 : 1.0) * (0.8 + 0.2 * uniform()),
                                0.5 * velH.y + out * std::sin(th));
             ++m_spawned;
             glm::dvec3 lp, lv;
@@ -217,6 +217,7 @@ void Splash::step(const std::vector<SoupSwe::SpillEvent>& events, const glm::dve
                   const SplashParams& p, const SplashWorld& w, Stain& stain, const StainParams& sp, bool toStain) {
     m_lastDt = dt;
     std::vector<SplashParticle> born;
+    if (p.continuous) relaxVelocities(m_parts, p, dt);
     // ---- ① 推进已有的液团、液滴 ----
     size_t keepN = 0;
     for (size_t k = 0; k < m_parts.size(); ++k) {
@@ -236,6 +237,58 @@ void Splash::step(const std::vector<SoupSwe::SpillEvent>& events, const glm::dve
         }
     }
     m_parts.resize(keepN);
+
+    if (p.continuous) {
+        // 连续采样实际溢流弧，体积全部分配；保持上游 SWE 求解不变。
+        for (const auto& e : events) {
+            if (e.volume <= 0.0) continue;
+            m_emitted += e.volume;
+            const double angle = std::atan2(e.pos.y, e.pos.x);
+            const int requested = static_cast<int>(std::min(4096.0, std::ceil(e.volume / std::max(p.particleVolume, 1e-12))));
+            const int room = std::max(0, p.maxParticles - static_cast<int>(m_parts.size() + born.size()));
+            if (room == 0) {
+                m_fallback += e.volume;
+                if (toStain) stain.deposit(e, gEff, sp);
+                continue;
+            }
+            const int n = std::min(std::max(requested, 1), room);
+            for (int k = 0; k < n; ++k) {
+                // 极端低碗沿时，前一个样本可能立即落地并生成二次液滴，占用原先预留的空间。
+                if (static_cast<int>(m_parts.size() + born.size()) >= p.maxParticles) {
+                    auto tail = e; tail.volume = e.volume * (n-k) / n;
+                    m_fallback += tail.volume;
+                    if (toStain) stain.deposit(tail, gEff, sp);
+                    break;
+                }
+                const double phase = (k + 0.5) / n;
+                const double a = angle + (phase - 0.5) * p.sourceWidth / std::max(w.lipRadius, 1e-6);
+                const glm::dvec2 radial(std::cos(a), std::sin(a)), tangent(-radial.y, radial.x);
+                SplashParticle q;
+                q.volume = e.volume / n;
+                q.seed = static_cast<float>(0.5 * (uniform() + 1.0));
+                q.pos = glm::dvec3(w.lipRadius * radial.x, w.rimTopY, w.lipRadius * radial.y);
+                q.prevPos = q.pos;
+                const glm::dvec2 vh = radial * e.speed + tangent * (0.05 * e.speed * uniform());
+                q.vel = glm::dvec3(vh.x, p.upSpeed * 0.3, vh.y);
+                ++m_spawned;
+                ++m_blobs;
+                glm::dvec3 lp, lv;
+                const double flyTime = dt * phase;
+                const Fate f = advance(q, gEff, flyTime, w, lp, lv);
+                if (f == Fate::Flying) born.push_back(q);
+                else if (f == Fate::Tray) m_tray += q.volume;
+                else {
+                    const double tf = timeToFloor(q.prevPos.y, p.upSpeed * 0.3, gEff.y, w.floorY, flyTime);
+                    land(q, lp, lv, gEff, std::max(0.0, flyTime - tf), p, w, stain, sp, toStain, born);
+                }
+            }
+        }
+        m_parts.insert(m_parts.end(), born.begin(), born.end());
+        reindex();
+        ++m_row;
+        m_peak = std::max(m_peak, static_cast<int>(m_parts.size()));
+        return;
+    }
 
     // ---- ② 这一步的溢出事件 → 按碗沿的扇区汇总 ----
     // 汤往往同时从一整段碗沿流出去：几十个网格管道各流一点点（常常不到 0.05 mL）。所以把碗沿分成 kSectors 个

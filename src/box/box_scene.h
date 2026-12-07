@@ -10,6 +10,7 @@
 #include "box/soup_swe.h"
 #include "box/splash.h"
 #include "box/splash_gl.h"
+#include "box/fluid_surface_gl.h"
 #include "box/stain.h"
 #include "box/stain_gl.h"
 #include "gfx/camera.h"
@@ -91,6 +92,7 @@ public:
     static SpillWarningParams readWarningParams();
 
 private:
+    FluidSurfaceGL m_fluidSurface;
     void initGL();
     void resetStain();
     // T019：画在窗口上（色调映射之后，界面颜色不受曝光影响），(x, y) 是格子在窗口里的左下角
