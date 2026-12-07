@@ -214,11 +214,18 @@ BoxScene::BoxScene() {
     tu.def("splash.cohesion", sh.cohesion, 0.0, 8.0, "A+ 弱内聚加速度 m/s²；0 关闭内聚");
     tu.def("splash.repulsion", sh.repulsion, 0.0, 40.0, "A+ 短程排斥加速度 m/s²，防止聚成一个点");
     tu.def("splash.xsph_rate", sh.xsphRate, 0.0, 30.0, "A+ 速度平滑率 s⁻¹；0 关闭速度平滑");
-    tu.def("splash.neighbor_dv", sh.maxNeighborDv, 0.0, 0.2, "A+ 每 1/120 秒邻域修正速度上限 m/s，统一缩放保持成对动量");
+    tu.def("splash.neighbor_dv", sh.maxNeighborDv, 0.0, 0.2, "A+ 每个点每 1/120 秒邻域修正的总和上限 m/s（逐对限制，每对仍守恒动量；挤得太近的点不会把别的点一起压住）");
+    tu.def("splash.aplus_up_ms", sh.sourceUp, 0.0, 0.5, "A+ 采样点越过碗沿时向上的初速 m/s：越大弧线越高");
+    tu.def("splash.aplus_jitter", sh.sourceJitter, 0.0, 0.5, "A+ 采样点出射速度的随机扰动（相对流速）：径向、切向、向上各 ±它；0 = 完全规整（会排成弧带）");
+    tu.def("splash.aplus_crown_spread", sh.crownSpread, 0.0, 3.0, "A+ 溅起的小液滴往四周散开的水平速度 = 弹起速度 × 它：越大溅得越开");
+    tu.def("splash.aplus_crown_up", sh.crownUp, 0.0, 1.5, "A+ 溅起的小液滴的竖直速度 = 弹起速度 × 它：越小越贴地（1 = 旧模式，竖直的一根根）");
     tu.def("splash.ssfr", 1.0, 0.0, 1.0, "高度场和飞溅共用屏幕空间液体材质；0 回到旧着色");
     tu.def("splash.ssfr_radius", 1.5, 1.0, 2.5, "SSFR 球核放大倍数，光学厚度按体积归一");
     tu.def("splash.ssfr_iterations", 2.0, 0.0, 4.0, "窄深度范围滤波次数，0 显示原始粒子球面");
     tu.def("splash.ssfr_filter_mm", 3.0, 0.5, 8.0, "SSFR 世界空间滤波半径 mm");
+    tu.def("splash.ssfr_scatter", 0.35, 0.0, 1.0, "SSFR 汤自身颜色的强度：被汤吸收掉的那部分光，有多少按汤的颜色散射回来（0 = 只剩透过去的背景和反光）");
+    tu.def("splash.ssfr_refract", 0.7, 0.0, 3.0, "SSFR 折射偏移 = 厚度 × 它（屏幕空间近似）：越大透过汤看到的碗底越歪");
+    tu.def("splash.ssfr_refract_max_mm", 12.0, 0.0, 40.0, "SSFR 折射偏移的上限 mm（厚的地方不至于歪得离谱）");
     tu.def("splash.enabled", 1.0, 0.0, 1.0, "飞溅粒子（T022）：1 = 洒出的汤变成液滴飞出去；0 = 和 T008 一样直接按平抛落点画湿痕（旧回放逐字节相同）");
     tu.def("splash.stain_from_drops", 1.0, 0.0, 1.0, "1 = 湿痕由液滴落地时画（D084，落点、时刻和液滴一致）；0 = 湿痕照 T008 直接算，液滴只是画面（对比用）");
     tu.def("splash.blob_min_ml", sh.blobMin * 1e6, 0.01, 5.0, "液团（D085）最小多大 mL：每团在 blob_min_ml 和 blob_max_ml 之间按对数均匀随机（小团多、大团少）");
@@ -249,7 +256,7 @@ BoxScene::BoxScene() {
 BoxScene::~BoxScene() {
     if (m_emptyVao) glDeleteVertexArrays(1, &m_emptyVao);
     if (m_splashSteps > 0 && m_splash.spawned() > 0)
-        std::fprintf(stderr, "[INFO] 飞溅粒子统计：共生成 %lld 团液团（或液膜上的点）、%lld 颗溅起的液滴，液膜撕开 %lld 处，同时最多 %d 颗；模拟平均 %.1f µs/步、最慢 %.1f µs\n",
+        std::fprintf(stderr, "[INFO] 飞溅粒子统计：从碗沿共出 %lld 个（液团、液膜上的点或 A+ 采样点）、%lld 颗溅起的液滴，液膜撕开 %lld 处，同时最多 %d 颗；模拟平均 %.1f µs/步、最慢 %.1f µs\n",
                      m_splash.blobsSpawned(), m_splash.spawned() - m_splash.blobsSpawned(), m_splash.tears(), m_splash.peakAlive(), m_splashUs / static_cast<double>(m_splashSteps),
                      m_splashUsMax);
 }
@@ -355,6 +362,8 @@ SplashParams BoxScene::readSplashParams() {
         p.neighborRadius = tu.f("splash.neighbor_mm") * 1e-3;
         p.cohesion = tu.f("splash.cohesion"); p.repulsion = tu.f("splash.repulsion");
         p.xsphRate = tu.f("splash.xsph_rate"); p.maxNeighborDv = tu.f("splash.neighbor_dv");
+        p.sourceUp = tu.f("splash.aplus_up_ms"); p.sourceJitter = tu.f("splash.aplus_jitter");
+        p.crownSpread = tu.f("splash.aplus_crown_spread"); p.crownUp = tu.f("splash.aplus_crown_up");
     }
     return p;
 }
@@ -814,7 +823,12 @@ void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
                 static_cast<int>(std::lround(tu.f("splash.ssfr_iterations"))),
                 static_cast<float>(tu.f("splash.ssfr_filter_mm") * 1e-3),
                 [&](gfx::Shader& sh) { sh.set("uRimRadius", g.bowlRadius + g.bowlThickness); m_soupMesh.draw(); },
-                [&](gfx::Shader& sh) { setBoxLights(sh, m_camera.eye); });
+                [&](gfx::Shader& sh) {
+                    setBoxLights(sh, m_camera.eye);
+                    sh.set("uScatter", static_cast<float>(tu.f("splash.ssfr_scatter")));
+                    sh.set("uRefract", static_cast<float>(tu.f("splash.ssfr_refract")));
+                    sh.set("uRefractMax", static_cast<float>(tu.f("splash.ssfr_refract_max_mm") * 1e-3));
+                });
             m_lambert.use();
         }
         if (!fluidDrawn) {

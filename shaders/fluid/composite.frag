@@ -10,6 +10,9 @@ uniform mat4 uInvProj, uInvView, uProj;
 uniform vec2 uSize;
 uniform vec3 uColor;
 uniform float uClarity;
+uniform float uScatter;     // splash.ssfr_scatter：被吸收的光里按汤的颜色散射回来的比例
+uniform float uRefract;     // splash.ssfr_refract：折射偏移 = 厚度 × 它
+uniform float uRefractMax;  // splash.ssfr_refract_max_mm：折射偏移上限 m
 in vec2 vUV;
 out vec4 fragColor;
 vec3 eyePoint(vec2 uv, float z) {
@@ -58,7 +61,7 @@ void main() {
     thickness/=max(tw,1e-8);
     if (thickness<=1e-7) discard;
     // 折射是受遮挡约束的屏幕空间近似；偏移落到前景时退回原像素。
-    vec2 refractUV=clamp(vUV+ne.xy*min(thickness*0.7,0.012)/max(z,0.05),vec2(0.001),vec2(0.999));
+    vec2 refractUV=clamp(vUV+ne.xy*min(thickness*uRefract,uRefractMax)/max(z,0.05),vec2(0.001),vec2(0.999));
     if (texture(uSceneDepth,refractUV).r<depth) refractUV=vUV;
     vec3 bg=texture(uBackground,refractUV).rgb;
     vec3 albedo=srgbToLinear(uColor);
@@ -69,7 +72,7 @@ void main() {
     vec3 illumination=uIblOn>0.5 ? iblDesaturate(texture(uIrradianceMap,n).rgb)*uIblDiffuse : hemisphere(n);
     float vis=sunShadow(world,n,uLightDir);
     illumination+=(uSunColor*max(dot(n,uLightDir),0.0)*vis+uFillColor*max(dot(n,uFillDir),0.0))/PI;
-    vec3 body=bg*trans+albedo*illumination*(1.0-trans)*0.35;
+    vec3 body=bg*trans+albedo*illumination*(1.0-trans)*uScatter;
     vec3 reflection=ambientPbr(vec3(0.0),rough,0.0,n,v,vec3(0.02),nv);
     reflection+=liquidSpec(n,v,uLightDir,uSunColor,rough)*vis;
     if (hasFill()) reflection+=liquidSpec(n,v,uFillDir,uFillColor,rough);

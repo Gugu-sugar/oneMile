@@ -165,12 +165,25 @@ void Splash::land(const SplashParticle& q, const glm::dvec3& landPos, const glm:
     // 颗数跟着团的体积走：大团溅得多，小团溅得少
     const int room = p.maxParticles - static_cast<int>(m_parts.size() + born.size());
     int n = 0;
+    double crownVol = 0.0;
     if (q.generation == 0 && p.crownMax > 0 && vDown > p.crownSpeed && p.crownFraction > 0.0) {
-        n = static_cast<int>(std::lround(p.crownFraction * q.volume / std::max(p.crownDrop, 1e-12)));
-        n = std::min({std::max(n, 1), p.crownMax, room});
+        const double expected = p.crownFraction * q.volume / std::max(p.crownDrop, 1e-12);
+        if (p.continuous) {
+            // A+（D087）：采样点只有 0.027 mL，期望颗数常常不到 1。按期望值随机取整（0.3 → 30% 的概率溅 1 颗），
+            // 每颗约 crownDrop：单个点溅起的体积有涨有落，但平均仍是 crownFraction，crown_drop_ml / crown_max 照样起作用。
+            // 一颗最多拿走这个点的 kCrownTake，剩下的照常画湿痕
+            constexpr double kCrownTake = 0.9;
+            n = static_cast<int>(std::floor(expected));
+            if (0.5 * (uniform() + 1.0) < expected - n) ++n;
+            n = std::min({n, p.crownMax, room, 64});  // 64 = 下面权重数组的大小
+            crownVol = std::min(n * p.crownDrop, kCrownTake * q.volume);
+        } else {
+            n = static_cast<int>(std::lround(expected));
+            n = std::min({std::max(n, 1), p.crownMax, room});
+            crownVol = q.volume * p.crownFraction;
+        }
     }
     if (n > 0) {
-        const double crownVol = q.volume * p.crownFraction;
         keep = q.volume - crownVol;
         // 每颗的体积随机（0.5–1.5 的权重再归一化），总和正好是 crownVol
         std::array<double, 64> wts{};
@@ -188,8 +201,9 @@ void Splash::land(const SplashParticle& q, const glm::dvec3& landPos, const glm:
             c.pos = glm::dvec3(landPos.x, w.floorY + kChildLift, landPos.z);
             c.prevPos = c.pos;
             // 水平：顺着原来的方向带走一半，再加上往四周散开的速度；竖直：往上弹
-            const double out = (p.continuous ? 1.4 : 0.5) * up * (0.7 + 0.3 * uniform());
-            c.vel = glm::dvec3(0.5 * velH.x + out * std::cos(th), up * (p.continuous ? 0.45 : 1.0) * (0.8 + 0.2 * uniform()),
+            // A+ 的两个比例走 tuning（splash.aplus_crown_spread / aplus_crown_up）：更斜、更往四周散，不再是竖直的一根根
+            const double out = (p.continuous ? p.crownSpread : 0.5) * up * (0.7 + 0.3 * uniform());
+            c.vel = glm::dvec3(0.5 * velH.x + out * std::cos(th), up * (p.continuous ? p.crownUp : 1.0) * (0.8 + 0.2 * uniform()),
                                0.5 * velH.y + out * std::sin(th));
             ++m_spawned;
             glm::dvec3 lp, lv;
@@ -239,7 +253,7 @@ void Splash::step(const std::vector<SoupSwe::SpillEvent>& events, const glm::dve
     m_parts.resize(keepN);
 
     if (p.continuous) {
-        // 连续采样实际溢流弧，体积全部分配；保持上游 SWE 求解不变。
+        // ---- A+（D087）：每条溢出事件就地拆成小采样点，不再攒进 32 个扇区；体积全部分配，SWE 不变 ----
         for (const auto& e : events) {
             if (e.volume <= 0.0) continue;
             m_emitted += e.volume;
@@ -260,7 +274,10 @@ void Splash::step(const std::vector<SoupSwe::SpillEvent>& events, const glm::dve
                     if (toStain) stain.deposit(tail, gEff, sp);
                     break;
                 }
-                const double phase = (k + 0.5) / n;
+                // 位置：把这段弧分成 n 份，每个点落在自己那一份里的随机处（分层抽样：不扎堆、也不排成等距的一排）。
+                // 出发时刻：在这一步里另外独立随机。旧版两者用同一个数（第 k 个点既在弧上第 k 份、又第 k 个出发），
+                // 每一步出的点排成一条斜线，一步接一步就成了一道道规则的弧带
+                const double phase = (k + 0.5 + 0.5 * uniform()) / n;
                 const double a = angle + (phase - 0.5) * p.sourceWidth / std::max(w.lipRadius, 1e-6);
                 const glm::dvec2 radial(std::cos(a), std::sin(a)), tangent(-radial.y, radial.x);
                 SplashParticle q;
@@ -268,17 +285,19 @@ void Splash::step(const std::vector<SoupSwe::SpillEvent>& events, const glm::dve
                 q.seed = static_cast<float>(0.5 * (uniform() + 1.0));
                 q.pos = glm::dvec3(w.lipRadius * radial.x, w.rimTopY, w.lipRadius * radial.y);
                 q.prevPos = q.pos;
-                const glm::dvec2 vh = radial * e.speed + tangent * (0.05 * e.speed * uniform());
-                q.vel = glm::dvec3(vh.x, p.upSpeed * 0.3, vh.y);
+                const double j = p.sourceJitter;
+                const glm::dvec2 vh = radial * (e.speed * (1.0 + j * uniform())) + tangent * (j * e.speed * uniform());
+                const double vUp = p.sourceUp * (1.0 + j * uniform());
+                q.vel = glm::dvec3(vh.x, vUp, vh.y);
                 ++m_spawned;
                 ++m_blobs;
                 glm::dvec3 lp, lv;
-                const double flyTime = dt * phase;
+                const double flyTime = dt * 0.5 * (uniform() + 1.0);
                 const Fate f = advance(q, gEff, flyTime, w, lp, lv);
                 if (f == Fate::Flying) born.push_back(q);
                 else if (f == Fate::Tray) m_tray += q.volume;
                 else {
-                    const double tf = timeToFloor(q.prevPos.y, p.upSpeed * 0.3, gEff.y, w.floorY, flyTime);
+                    const double tf = timeToFloor(q.prevPos.y, vUp, gEff.y, w.floorY, flyTime);
                     land(q, lp, lv, gEff, std::max(0.0, flyTime - tf), p, w, stain, sp, toStain, born);
                 }
             }
