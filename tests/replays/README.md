@@ -33,6 +33,7 @@ $E --scene <场景> --replay tests/replays/<回放>.txt --fast --hidden --log ou
 | 汤的颠簸（T006 起） | `box_test` | `soup_bump`，对照 `soup_bump_ref` | 波纹 `soup.ripple_mm`，离碗沿多远 `soup.rim_gap_mm` |
 | 薯条（T007 起） | `box_test` | `fries_jolt`、`fries_rest`、`fries_jolt_vertical` | Tab 猛颠，`fries.in_count`、`fries.ke_mj` |
 | 预警和湿痕（T008 起） | `ride_flat` | `stain_brake`、`stain_brake_hold`（结束时红框亮着）、`stain_reset` | `warn.active`、`warn.gap_mm`、`stain.volume_ml`、`stain.cz_cm` |
+| 飞溅粒子（T022 起） | `ride_flat`、`box_test` | `stain_brake`（第 1105–1144 步：57 团液团 + 368 颗溅起的液滴，同时最多 270 颗）、`soup_brake_hard` | `splash.alive`（空中颗数）、`splash.spawned`（累计，液团 + 溅起的液滴）、`splash.air_ml`、`splash.landed_ml`、`splash.tray_ml`（落进纸盒）、`splash.fallback_ml`（粒子满了退回解析落点）；账本：洒出量 = 扇区里攒着的 + air + landed + tray + fallback。退出日志有一行「飞溅粒子统计」（液团、液滴各多少，模拟耗时）。D084 起湿痕由落地的液团、液滴画：洒了汤的回放 `stain.*` 和 T020 不同，其余列逐字节相同；`--set splash.enabled=0` 时全部旧列和 T020 逐字节相同 |
 | 湿痕（T008 起） | `box_test` | `stain_left` | `stain.cx_cm`（右侧湿痕会被纸盒挡住，看 CSV） |
 | 试玩计分（T009 起） | `playtest` | `playtest_rounds`（完成一局、未完成一局、第三局原地不动） | `playtest.round`、`playtest.time_s`、`playtest.distance_m`、`playtest.finished`、`playtest.archived` |
 | 城市（T010 起） | `city` | `city_ride`（沿中间大路往北骑，文件头 `"seed":1`，结束时还在骑） | `city.seed`、`city.buildings`；剔除统计在退出日志 `[INFO] city 剔除统计`；确定性：`--fps-cap 30` 和 `--fast` 的 CSV 必须相同 |

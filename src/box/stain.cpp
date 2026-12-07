@@ -55,17 +55,22 @@ Stain::Landing Stain::landing(const glm::dvec2& rimPos, double speed, const glm:
 void Stain::deposit(const SoupSwe::SpillEvent& e, const glm::dvec3& gEff, const StainParams& p) {
     if (e.volume <= 0.0) return;
     const Landing l = landing(e.pos, e.speed, gEff, m_fallHeight, m_halfWidth, m_keepOut);
-    const double v = glm::length(l.vel);
+    depositAt(l.pos, l.vel, e.volume, p);
+}
+
+void Stain::depositAt(const glm::dvec2& pos, const glm::dvec2& vel, double volume, const StainParams& p) {
+    if (volume <= 0.0) return;
+    const double v = glm::length(vel);
 
     StainSplat s;
-    s.pos = glm::vec2(l.pos);
-    s.dir = v > 1e-6 ? glm::vec2(l.vel / v) : glm::vec2(1.0f, 0.0f);
+    s.pos = glm::vec2(pos);
+    s.dir = v > 1e-6 ? glm::vec2(vel / v) : glm::vec2(1.0f, 0.0f);
     s.sigmaAcross = static_cast<float>(p.sigma);
     s.sigmaAlong = static_cast<float>(p.sigma * (1.0 + p.stretch * v));
-    s.volume = static_cast<float>(e.volume);
+    s.volume = static_cast<float>(volume);
 
-    m_volume += e.volume;
-    m_moment += l.pos * e.volume;
+    m_volume += volume;
+    m_moment += pos * volume;
     addToGrid(s);
     enqueue(s);
 }

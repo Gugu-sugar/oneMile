@@ -37,7 +37,10 @@ public:
 
     // halfWidth：箱底半宽；keepOut：碗外壁半径（落点不会落进碗脚里）；fallHeight：碗沿到箱底的高度
     void reset(double halfWidth, double keepOut, double fallHeight);
+    // 溢出事件按解析平抛直接算落点（T008）。等于 landing() + depositAt()
     void deposit(const SoupSwe::SpillEvent& e, const glm::dvec3& gEff, const StainParams& p);
+    // 已知落点和落地时的水平速度，画一块斑点（T022：液滴落地时调用；斑点的大小、拉长公式和 T008 相同）
+    void depositAt(const glm::dvec2& pos, const glm::dvec2& vel, double volume, const StainParams& p);
 
     // 从碗沿平抛到箱底的落点。纯函数。
     static Landing landing(const glm::dvec2& rimPos, double speed, const glm::dvec3& gEff, double fallHeight,

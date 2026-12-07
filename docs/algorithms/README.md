@@ -15,6 +15,7 @@
 - [x] [soup-v0.md](soup-v0.md) —— 汤 v0：平面汤面、阻尼弹簧晃动、体积闭式解与堰流溢出（T005）
 - [x] [soup-shallow-water.md](soup-shallow-water.md) —— 汤 v1：高度场、虚拟管道法浅水方程、稳定条件、溢出、解析解对照（T006）
 - [x] [stain.md](stain.md) —— 湿痕：落点、高斯斑点、累积纹理；溢出预警的迟滞（T008）
+- [x] [splash.md](splash.md) —— 飞溅粒子：为什么空中是液团（Rayleigh–Plateau 量级估算）、非惯性系里的精确抛体、落地时刻的稳定求根、碰撞、落地摊开（Clanet）和按体积溅起、按碗沿扇区攒额度出团（对数均匀的大小）、体积账本、实例化公告板上抠出会晃的液团轮廓（Rayleigh 振动模态）（T022、D085）
 - [ ] box-frame-gravity.md —— 非惯性系与等效重力
 - [ ] fries-rigid-body.md —— 胶囊刚体与序列冲量
 - [ ] liquid-shading.md —— 液体表面着色（Fresnel、折射、Beer–Lambert）
@@ -27,3 +28,5 @@
 - [x] [hierarchical-animation.md](hierarchical-animation.md) —— 层级模型（矩阵连乘）、Catmull-Rom 关键帧、按骑过的距离驱动蹬车、两段式 IK 生成关键帧、扭头、撑地伸腿（T018）
 - [x] [lod.md](lod.md) —— 细节层次：透视下像素大小 ∝ 1/d、骑手三档 / 汽车两档、迟滞选档、实例化下 draw call 不变多、dream car 粗档（T018 阶段 ③）
 - [x] [navigation.md](navigation.md) —— 导航：路网上的距离场（反向 Dijkstra）、掉头惩罚、转向分类、抽起点和目的地（T013）
+
+- [x] [splash-aplus.md](splash-aplus.md) —— 连续采样、质量加权邻域与 SSFR 管线、实测限制（T022a）。
