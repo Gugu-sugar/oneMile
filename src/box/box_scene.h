@@ -8,6 +8,8 @@
 #include "box/soup.h"
 #include "box/soup_surface.h"
 #include "box/soup_swe.h"
+#include "box/splash.h"
+#include "box/splash_gl.h"
 #include "box/stain.h"
 #include "box/stain_gl.h"
 #include "gfx/camera.h"
@@ -69,7 +71,8 @@ public:
     // CSV：soup.volume_ml / soup.fraction / soup.slope_x / soup.slope_z / soup.ripple_mm / soup.rim_gap_mm /
     //      fries.in_count / fries.fraction / fries.ke_mj / fries.awake /
     //      warn.gap_mm / warn.active / warn.level /
-    //      stain.volume_ml / stain.wet_area_cm2 / stain.peak_mm / stain.cx_cm / stain.cz_cm
+    //      stain.volume_ml / stain.wet_area_cm2 / stain.peak_mm / stain.cx_cm / stain.cz_cm /
+    //      splash.alive / splash.spawned / splash.air_ml / splash.landed_ml / splash.tray_ml / splash.fallback_ml（T022）
     void registerMetrics(core::Metrics& m);
     void writeMetrics(core::Metrics& m) const;
 
@@ -82,6 +85,9 @@ public:
     static FriesParams readFriesParams();
     static FriesLayout readFriesLayout();
     static StainParams readStainParams();
+    static SplashParams readSplashParams();
+    SplashWorld splashWorld() const;  // 液滴能碰到的箱壁、碗、纸盒（T022）
+    const Splash& splash() const { return m_splash; }
     static SpillWarningParams readWarningParams();
 
 private:
@@ -108,11 +114,16 @@ private:
     Fries m_fries;
     Stain m_stain;
     SpillWarning m_warning;
+    Splash m_splash;     // T022：飞溅的液滴
+    SplashGL m_splashGL;
+    double m_splashUs = 0.0, m_splashUsMax = 0.0;  // 液滴模拟的耗时（微秒，只用来打日志，不进模拟）
+    long long m_splashSteps = 0;
     struct Cols {
         int volume = -1, fraction = -1, slopeX = -1, slopeZ = -1, ripple = -1, rimGap = -1;
         int friesIn = -1, friesFraction = -1, friesKe = -1, friesAwake = -1;
         int warnGap = -1, warnActive = -1, warnLevel = -1;
         int stainVolume = -1, stainArea = -1, stainPeak = -1, stainCx = -1, stainCz = -1;
+        int splashAlive = -1, splashSpawned = -1, splashAir = -1, splashLanded = -1, splashTray = -1, splashFallback = -1;
     } m_cols;
 
     bool m_glTried = false;

@@ -15,6 +15,7 @@
 - [x] [soup-v0.md](soup-v0.md) —— 汤 v0：平面汤面、阻尼弹簧晃动、体积闭式解与堰流溢出（T005）
 - [x] [soup-shallow-water.md](soup-shallow-water.md) —— 汤 v1：高度场、虚拟管道法浅水方程、稳定条件、溢出、解析解对照（T006）
 - [x] [stain.md](stain.md) —— 湿痕：落点、高斯斑点、累积纹理；溢出预警的迟滞（T008）
+- [x] [splash.md](splash.md) —— 飞溅粒子：为什么空中是液团（Rayleigh–Plateau 量级估算）、非惯性系里的精确抛体、落地时刻的稳定求根、碰撞、落地摊开（Clanet）和按体积溅起、按碗沿扇区攒额度出团（对数均匀的大小）、体积账本、实例化公告板上抠出会晃的液团轮廓（Rayleigh 振动模态）（T022、D085）
 - [ ] box-frame-gravity.md —— 非惯性系与等效重力
 - [ ] fries-rigid-body.md —— 胶囊刚体与序列冲量
 - [ ] liquid-shading.md —— 液体表面着色（Fresnel、折射、Beer–Lambert）
