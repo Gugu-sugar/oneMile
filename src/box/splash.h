@@ -6,6 +6,7 @@
 
 #include <glm/glm.hpp>
 
+#include "box/containers.h"
 #include "box/soup_swe.h"
 #include "box/stain.h"
 
@@ -22,7 +23,8 @@ namespace box {
 //         每个扇区攒够一团的汤（每团大小随机）才出一团（这段碗沿停了就把零头一次放完）；
 //   更新：每团在箱子坐标系里受等效重力 g_eff 做抛体运动（箱子跟着车加减速、转弯，这个坐标系不是惯性系，
 //         但惯性力已经包含在 g_eff 里了，和汤、薯条一样）；撞上箱壁、碗外壁、纸盒时处理碰撞；
-//   死亡：落到箱底 → 摊开成一块湿痕（D084），砸得够快时按体积溅起一圈小液滴；落进纸盒 → 直接消失。
+//   死亡：落到箱底 → 摊开成一块湿痕（D084），砸得够快时按体积溅起一圈小液滴；落进纸盒 → 直接消失
+//         （T024：落进薯条桶、落到盖子或盘子上也一样）。
 //
 // 体积账本（每一项只增不减，任何时刻都满足）：
 //   洒出的总体积 = 还在扇区里攒着的 + 空中的 + 落到箱底的 + 落进纸盒的 + 粒子满了退回 T008 解析落点的
@@ -76,6 +78,10 @@ struct SplashWorld {
     double lipRadius = 0.086; // 碗沿外缘的半径：液滴从这里出发；低于碗沿时不能进到这个半径里面（碗外壁）
     bool hasTray = true;
     glm::dvec3 trayMin{0.0}, trayMax{0.0};  // 纸盒的外包围盒
+    // T024（box.layout = 1）：薯条桶（非空时 hasTray 为假）和可乐杯、塑料盒、盘子。落进桶里、从上面落到盖子或盘子上的
+    // 都算「落进纸盒」（被容器接住，trayVolume）；撞到侧面的贴住往下滑到箱底
+    const FryBucket* bucket = nullptr;
+    std::vector<Frustum> solids;
 };
 
 struct SplashParticle {

@@ -5,7 +5,11 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <memory>
+#include <random>
+
 #include "box/box_input.h"
+#include "box/containers.h"
 
 namespace box {
 
@@ -14,7 +18,7 @@ namespace box {
 // 胶囊的长轴是本体坐标系的 +y。
 
 struct FriesParams {
-    int count = 20;              // 根数（reset 时生效）
+    int count = 20;              // 根数（reset 时生效）。只用于旧纸盒；有薯条桶时是 bucketStand + looseCount
     double radius = 0.004;       // 胶囊半径 m（reset 时生效）
     double halfLength = 0.036;   // 中段长度的一半 m：总长 = 2·(halfLength + radius) = 8 cm（reset 时生效）
     double mass = 0.004;         // 每根质量 kg（reset 时生效）
@@ -35,6 +39,10 @@ struct FriesParams {
     int seed = 7;                // 撒薯条的随机种子（reset 时生效）
     double settleTime = 2.0;     // 开局前预先落定的时长 s（reset 时生效）
     double variation = 0.0;      // 每根薯条恢复系数、摩擦的随机差异 ±比例（reset 时生效；0 = 20 根完全一样）
+    int bucketStand = 29;        // T024 修订：薯条桶里竖着插几根（默认尺寸下桶底正好 29 个格子 = 插满；多出来的横搭在上面；reset 时生效）
+    int bucketUpper = 40;        // T024 修订：第 2 层（站在第 1 层顶上、往外张开成一簇）几根；超过格子数的横搭在上面（reset 时生效）
+    double fanDeg = 18.0;        // T024 修订：第 2 层最外圈往外张开的角度（度；越靠里越小，碰到桶壁会自动收回）
+    int looseCount = 12;         // T024 修订：最上面再杂乱地斜插几根，最容易掉（reset 时生效）。有桶时 count 不用
 };
 
 // 静态碰撞体的摆放（由 BoxGeometry 和 fries.tray_* 得到）
@@ -51,13 +59,16 @@ struct FriesLayout {
     double trayLength = 0.11;   // 内长（z）
     double trayHeight = 0.05;   // 内高（从盒底上表面算起）
     double trayWall = 0.003;    // 纸板厚度
+    // T024（box.layout = 1）：非空时用 B 样条薯条桶代替上面的方纸盒（tray* 不再起作用），薯条竖着插在桶里（D091）
+    std::shared_ptr<const FryBucket> bucket;
+    std::vector<Frustum> extraSolids;  // T024：可乐杯、塑料盒、盘子（固定不动的锥台）
 };
 
 struct FriesAabb {
     glm::dvec3 min{0.0}, max{0.0};
 };
 
-// 纸盒的 5 块板：[0] 盒底，[1..4] 四壁。渲染和碰撞用同一份数据
+// 纸盒的 5 块板：[0] 盒底，[1..4] 四壁。渲染和碰撞用同一份数据。T024 的薯条桶布局（l.bucket 非空）返回空
 std::vector<FriesAabb> friesTrayPieces(const FriesLayout& l);
 
 struct FriesBody {
@@ -92,7 +103,7 @@ public:
     double radius() const { return m_radius; }
     double halfLength() const { return m_halfLen; }
 
-    bool isInTray(const FriesBody& b) const;  // P6：质心的水平位置在纸盒内底范围内
+    bool isInTray(const FriesBody& b) const;  // P6：质心的水平位置在纸盒内底范围内（T024：在桶的截面里）
     int inTrayCount() const;
     double fraction() const;       // 完好度 = 盒内根数 / 总数
     double kineticEnergy() const;  // 总动能 J（箱子坐标系里）
@@ -129,11 +140,18 @@ private:
         glm::dvec3 jt{0.0}, jr{0.0};
     };
     struct Solid {
-        bool cylinder = false;
+        // 静态碰撞体的种类：AABB（箱壁、旧纸盒）、竖直圆柱（碗）、T024 的桶壁、桶底、锥台（杯、盒、盘）
+        enum Kind { kBox, kCylinder, kBucketWall, kBucketBottom, kFrustum } kind = kBox;
         FriesAabb box;
         double cx = 0.0, cz = 0.0, radius = 0.0, y0 = 0.0, y1 = 0.0;
+        Frustum frustum;
     };
 
+    // T024（D091 及修订）：薯条竖着插进桶里——第 1 层在桶底排成六角格子，每根按离中心的远近往外张开一点（顺着桶壁的斜度）；
+    // 第 2 层站在第 1 层顶上（错开半格），越靠外张得越开，伸出桶沿散成一簇；
+    // 格子放不下的横搭在上面；最后再杂乱地插 looseCount 根（人：「实际薯条会在这些上面杂乱地再插一把」）。
+    // 之后照常预先落定
+    void placeInBucket(const FriesParams& p, std::mt19937& gen);
     void substep(const BoxInput& in, const FriesParams& p, double h);
     void collide(const FriesParams& p, double h);
     void collideSolid(int i, int solidIndex, const Solid& s, double margin);

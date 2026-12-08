@@ -16,6 +16,48 @@ bool insideTrayXZ(const SplashWorld& w, const glm::dvec3& p) {
 bool insideTray(const SplashWorld& w, const glm::dvec3& p) {
     return insideTrayXZ(w, p) && p.y > w.trayMin.y && p.y < w.trayMax.y;
 }
+
+// 贴住一个面：挪回表面，去掉朝里的速度（和箱壁一样，之后顺着面往下滑）
+void slideOff(SplashParticle& q, const glm::dvec3& n, double depth) {
+    q.pos += n * depth;
+    const double vn = glm::dot(q.vel, n);
+    if (vn < 0.0) q.vel -= vn * n;
+}
+
+// 薯条桶：true = 落进桶里（被接住）。撞在外壁上的就地贴住
+bool hitBucket(const FryBucket& b, const glm::dvec3& before, SplashParticle& q) {
+    const glm::dvec3 c = b.toBox(glm::dvec3(0.0));
+    if (std::hypot(q.pos.x - c.x, q.pos.z - c.z) > b.maxRadius() + 0.002 || q.pos.y > c.y + b.height() + 0.002)
+        return false;  // 粗检测：离桶远
+    glm::dvec3 n;
+    const double d = b.outerDistance(q.pos, n);
+    const glm::dvec3 L = b.toLocal(q.pos);
+    if (d >= 0.0 || L.y >= b.rimHeight(std::atan2(L.z, L.x))) return false;
+    // 进到外壁以内、桶沿以下：上一步在桶外侧（外壁外面、低于桶沿）→ 撞在外壁上；否则是从上面落进来的
+    glm::dvec3 n0;
+    const glm::dvec3 L0 = b.toLocal(before);
+    const bool wasOutside = b.outerDistance(before, n0) >= 0.0 && L0.y < b.rimHeight(std::atan2(L0.z, L0.x));
+    if (!wasOutside) return true;
+    slideOff(q, n, -d);
+    return false;
+}
+
+// T024：液滴和箱内容器（薯条桶、可乐杯、塑料盒、盘子）。before 是这一步开始时的位置。
+// 返回 true = 被容器接住（落进桶里，或从上面落到盖子、盘子上），调用方把它记进「落进纸盒」那一项；
+// 侧面撞上的就地贴住、往下滑，返回 false
+bool hitContainers(const SplashWorld& w, const glm::dvec3& before, SplashParticle& q) {
+    if (w.bucket && hitBucket(*w.bucket, before, q)) return true;
+    for (const Frustum& f : w.solids) {
+        if (!f.contains(q.pos)) continue;
+        if (before.y >= f.y1) return true;  // 从顶上落下来：落在盖子 / 盘子上
+        // 侧面：水平推回到这个高度的半径上
+        const glm::dvec2 rel(q.pos.x - f.cx, q.pos.z - f.cz);
+        const double rho = glm::length(rel);
+        const glm::dvec2 er = rho > 1e-12 ? rel / rho : glm::dvec2(1.0, 0.0);
+        slideOff(q, glm::dvec3(er.x, 0.0, er.y), f.radiusAt(q.pos.y) - rho);
+    }
+    return false;
+}
 }  // namespace
 
 void Splash::reset() {
@@ -97,6 +139,7 @@ double Splash::spreadDiameter(double volume, double vDown, double surfaceTension
 Splash::Fate Splash::advance(SplashParticle& q, const glm::dvec3& g, double t, const SplashWorld& w,
                              glm::dvec3& landPos, glm::dvec3& landVel) const {
     q.age += t;
+    const glm::dvec3 before = q.pos;  // T024：判断从哪边撞上容器
     // ① 这一步里会不会落到箱底：会的话停在落地那一刻
     const double tf = timeToFloor(q.pos.y, q.vel.y, g.y, w.floorY, t);
     if (tf >= 0.0) {
@@ -114,6 +157,7 @@ Splash::Fate Splash::advance(SplashParticle& q, const glm::dvec3& g, double t, c
         }
         q.pos = landPos;
         q.vel = landVel;
+        if (w.bucket) return w.bucket->inOutline(landPos) ? Fate::Tray : Fate::Landed;
         return insideTrayXZ(w, landPos) ? Fate::Tray : Fate::Landed;
     }
     // ② 没落地：飞完整个 t，再处理碰撞（一步最多飞 1 cm，比箱壁、纸盒都小得多，用「结束时在不在里面」判断就够）
@@ -145,6 +189,12 @@ Splash::Fate Splash::advance(SplashParticle& q, const glm::dvec3& g, double t, c
             q.vel.x -= vn * n.x;
             q.vel.z -= vn * n.y;
         }
+    }
+    // T024：薯条桶和三个容器
+    if (hitContainers(w, before, q)) {
+        landPos = q.pos;
+        landVel = q.vel;
+        return Fate::Tray;
     }
     // 纸盒：进去就消失（F007：汤落进纸盒还没建模）
     if (insideTray(w, q.pos)) {

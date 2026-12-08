@@ -86,7 +86,8 @@ public:
     static BowlShape readBowlShape();
     static SoupParams readSoupParams();
     static FriesParams readFriesParams();
-    static FriesLayout readFriesLayout();
+    static FriesLayout readFriesLayout();  // T024：box.layout = 1 时带上薯条桶和三个容器
+    static ContainerParams readContainerParams();
     static StainParams readStainParams();
     static SplashParams readSplashParams();
     SplashWorld splashWorld() const;  // 液滴能碰到的箱壁、碗、纸盒（T022）
@@ -137,7 +138,7 @@ private:
     SoupSurfaceGL m_soupMesh;
     std::vector<SoupVertex> m_soupVerts;  // 每帧重算的汤面顶点（留着内存反复用）
     gfx::Mesh m_cube, m_bowl, m_disc, m_capsule;
-    double m_capsuleRadius = 0.0, m_capsuleHalfLen = 0.0;  // 胶囊网格按哪组尺寸生成的
+    std::array<double, 6> m_fryMeshKey{};  // 薯条网格按哪组尺寸、形状生成的（半径、半长、形状、边长比、圆角比、端头比）
     BoxGeometry m_bowlBuiltFor;  // 碗的网格按哪组参数生成的（参数变了就重建）
     gfx::PostProcess m_post;  // T019：HDR 画布 + 色调映射（取代原来的 8 位 FBO + blit）
     gfx::ShadowMap m_shadowMap;   // T021：箱内主光的阴影图（补光不投影子）
@@ -171,9 +172,19 @@ private:
     void loadCc0(MatKind kind, const std::string& name);  // 读 assets/textures/<name>/ 的三张图
     bool matOn() const;  // boxmat.enabled 且着色器、贴图都就绪
     gfx::Shader& solidShader() { return matOn() ? m_matShader : m_lambert; }
+    // ---- T024：箱内容器（薯条桶、可乐杯、塑料盒、盘子）的网格。参数在复位时定下来，变了才重建 ----
+    ContainerParams m_cont, m_contBuilt;
+    bool m_contValid = false;
+    gfx::Mesh m_bucketMesh, m_cupBody, m_cupLid, m_straw, m_tubBody, m_tubLid, m_plateMesh;
+    void updateContainerMeshes();
+    void drawContainers(gfx::Shader& sh, bool mat);
     // 绑定一种材质的贴图（单元 1–3）并设好它的参数（uMaterial、uColor、uTile……）
     void bindMaterial(gfx::Shader& sh, MatKind kind) const;
 };
+
+// T024 修订：方条薯条（圆角长方体，长轴 +y；半边长 halfSide、圆角半径 corner、半长 halfLen）。纯 CPU，可单元测试。
+void fryMeshData(float halfSide, float corner, float halfLen, int cornerSegs, std::vector<gfx::Vertex>& v,
+                 std::vector<uint32_t>& idx);
 
 // 碗的网格（抛物面旋转体：内壁 + 外壁 + 碗沿），法线解析计算。纯 CPU，可单元测试。
 void bowlMeshData(const BoxGeometry& g, int segments, int rings, std::vector<gfx::Vertex>& v,

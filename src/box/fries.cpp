@@ -66,6 +66,7 @@ uint64_t contactKey(int a, int b, int feature) {
 }  // namespace
 
 std::vector<FriesAabb> friesTrayPieces(const FriesLayout& l) {
+    if (l.bucket) return {};  // T024：薯条桶不是几块板
     const double hx = 0.5 * l.trayWidth, hz = 0.5 * l.trayLength, t = l.trayWall;
     const double cx = l.trayCenterX, cz = l.trayCenterZ;
     const double y0 = l.floorY, yIn = y0 + t, yTop = yIn + l.trayHeight;
@@ -141,7 +142,13 @@ double signedDistanceAabb(const FriesAabb& box, const glm::dvec3& p, glm::dvec3&
 }
 
 double Fries::solidDistance(const Solid& s, const glm::dvec3& p, glm::dvec3& q, glm::dvec3& n) const {
-    if (!s.cylinder) return signedDistanceAabb(s.box, p, q, n);
+    switch (s.kind) {
+        case Solid::kBox: return signedDistanceAabb(s.box, p, q, n);
+        case Solid::kBucketWall: return m_layout.bucket->wallDistance(p, q, n);
+        case Solid::kBucketBottom: return m_layout.bucket->bottomDistance(p, q, n);
+        case Solid::kFrustum: return s.frustum.distance(p, q, n);
+        case Solid::kCylinder: break;
+    }
     // 竖直的实心圆柱（碗，P5）
     const glm::dvec2 rel(p.x - s.cx, p.z - s.cz);
     const double rho = glm::length(rel);
@@ -215,32 +222,54 @@ void Fries::reset(const FriesLayout& layout, const FriesParams& p) {
     for (const FriesAabb& a : friesTrayPieces(layout)) addBox(a.min, a.max);
     if (layout.hasBowl) {
         Solid s;
-        s.cylinder = true;
+        s.kind = Solid::kCylinder;
         s.radius = layout.bowlRadius;
         s.y0 = layout.floorY;
         s.y1 = layout.bowlTopY;
+        m_solids.push_back(s);
+    }
+    // T024：薯条桶的壁和底是两个碰撞体（薯条一头卡在墙角时两个面各给一个接触，和旧纸盒的 5 块板一样），
+    // 再加上可乐杯、塑料盒、盘子三个锥台。旧布局时这里什么都不加，碰撞体的顺序和下标都和以前一样
+    if (layout.bucket) {
+        Solid s;
+        s.kind = Solid::kBucketWall;
+        m_solids.push_back(s);
+        s.kind = Solid::kBucketBottom;
+        m_solids.push_back(s);
+    }
+    for (const Frustum& f : layout.extraSolids) {
+        Solid s;
+        s.kind = Solid::kFrustum;
+        s.frustum = f;
         m_solids.push_back(s);
     }
 
     // ---- 在纸盒上方一层层撒下去（带种子的 PRNG，不用全局随机数）----
     std::mt19937 gen(static_cast<uint32_t>(p.seed));
     const auto uniform = [&](double lo, double hi) { return lo + (hi - lo) * (static_cast<double>(gen()) / 4294967296.0); };
-    m_bodies.assign(static_cast<size_t>(std::max(p.count, 0)), FriesBody{});
-    const double spacing = 2.0 * r + 0.002;
-    const int cols = std::max(1, static_cast<int>(std::floor(layout.trayWidth / spacing)));
-    const double colWidth = layout.trayWidth / cols;
-    const double zRange = std::max(0.0, 0.5 * layout.trayLength - p.halfLength - r - 0.002);
-    const double yStart = layout.floorY + layout.trayWall + r + 0.002;
-    for (int i = 0; i < p.count; ++i) {
-        const int col = i % cols, layer = i / cols;
-        FriesBody& b = m_bodies[static_cast<size_t>(i)];
-        b.pos.x = layout.trayCenterX - 0.5 * layout.trayWidth + (col + 0.5) * colWidth + uniform(-0.0005, 0.0005);
-        b.pos.y = yStart + layer * (2.0 * r + 0.004);
-        b.pos.z = layout.trayCenterZ + uniform(-zRange, zRange);
-        const double yaw = glm::radians(uniform(-3.0, 3.0)), pitch = glm::radians(uniform(-2.0, 2.0));
-        // 本体长轴 +y → 世界 +z（顺着纸盒的长边），再加一点随机的偏转和俯仰
-        b.rot = glm::angleAxis(yaw, glm::dvec3(0, 1, 0)) * glm::angleAxis(pitch, glm::dvec3(1, 0, 0)) *
-                glm::angleAxis(kPi / 2.0, glm::dvec3(1, 0, 0));
+    // 旧纸盒：count 根；薯条桶（T024 修订）：第 1 层 bucketStand 根 + 第 2 层（簇）bucketUpper 根 + 最上面斜插 looseCount 根
+    const int total = layout.bucket ? std::max(p.bucketStand, 0) + std::max(p.bucketUpper, 0) + std::max(p.looseCount, 0)
+                                    : std::max(p.count, 0);
+    m_bodies.assign(static_cast<size_t>(total), FriesBody{});
+    if (layout.bucket) {
+        placeInBucket(p, gen);
+    } else {
+        const double spacing = 2.0 * r + 0.002;
+        const int cols = std::max(1, static_cast<int>(std::floor(layout.trayWidth / spacing)));
+        const double colWidth = layout.trayWidth / cols;
+        const double zRange = std::max(0.0, 0.5 * layout.trayLength - p.halfLength - r - 0.002);
+        const double yStart = layout.floorY + layout.trayWall + r + 0.002;
+        for (int i = 0; i < p.count; ++i) {
+            const int col = i % cols, layer = i / cols;
+            FriesBody& b = m_bodies[static_cast<size_t>(i)];
+            b.pos.x = layout.trayCenterX - 0.5 * layout.trayWidth + (col + 0.5) * colWidth + uniform(-0.0005, 0.0005);
+            b.pos.y = yStart + layer * (2.0 * r + 0.004);
+            b.pos.z = layout.trayCenterZ + uniform(-zRange, zRange);
+            const double yaw = glm::radians(uniform(-3.0, 3.0)), pitch = glm::radians(uniform(-2.0, 2.0));
+            // 本体长轴 +y → 世界 +z（顺着纸盒的长边），再加一点随机的偏转和俯仰
+            b.rot = glm::angleAxis(yaw, glm::dvec3(0, 1, 0)) * glm::angleAxis(pitch, glm::dvec3(1, 0, 0)) *
+                    glm::angleAxis(kPi / 2.0, glm::dvec3(1, 0, 0));
+        }
     }
     // T012 修订 1：每根薯条的恢复系数、摩擦各乘 1 ± variation（另一个发生器，不改撒薯条的那串随机数）。
     // variation = 0 时两个倍数正好是 1.0，结果和以前逐位相同
@@ -259,6 +288,17 @@ void Fries::reset(const FriesLayout& layout, const FriesParams& p) {
     const BoxInput still;
     const double h0 = 1.0 / kSubstepHz;
     for (int i = 0; i < static_cast<int>(std::lround(p.settleTime * kSubstepHz)); ++i) substep(still, p, h0);
+    // T024 修订：斜插在最上面的那把，落定时偶尔有一两根顺着竖薯条的顶端滚过低口、掉到桶外
+    // （竖薯条的顶比低口高 8 mm）。像店员装袋时撒在外面的不会放进去一样，把它们拿走，
+    // 保证开局时「在桶里的 ÷ 总数」= 1。带种子、确定的；下标变了，接触缓存一起清掉
+    if (layout.bucket) {
+        const size_t before = m_bodies.size();
+        std::erase_if(m_bodies, [&](const FriesBody& b) { return !isInTray(b); });
+        if (m_bodies.size() != before) {
+            m_contacts.clear();
+            m_cache.clear();
+        }
+    }
     m_prev = m_bodies;
 }
 
@@ -663,7 +703,162 @@ void Fries::substep(const BoxInput& in, const FriesParams& p, double h) {
     }
 }
 
+void Fries::placeInBucket(const FriesParams& p, std::mt19937& gen) {
+    const auto uniform = [&](double lo, double hi) { return lo + (hi - lo) * (static_cast<double>(gen()) / 4294967296.0); };
+    const FryBucket& bk = *m_layout.bucket;
+    const BucketParams& bp = bk.params();
+    const double r = p.radius, hl = p.halfLength;
+    const glm::dvec3 up(0.0, 1.0, 0.0);
+    // ---- 六角格子（本体坐标 xz）：在高度 y 的内截面里，格点离内壁至少 r + 0.5 mm；(ox, oz) 是整体错开多少 ----
+    const double spacing = 2.0 * r + 0.0008;
+    const double rowDz = spacing * std::sqrt(3.0) / 2.0;
+    const auto makeSlots = [&](double y, double ox, double oz) {
+        std::vector<glm::dvec2> out;
+        const double ext = 0.5 * std::max(bp.topW, bp.topD) + spacing;
+        const int rows = static_cast<int>(std::ceil(ext / rowDz));
+        const int cols = static_cast<int>(std::ceil(ext / spacing)) + 1;
+        for (int row = -rows; row <= rows; ++row) {
+            const double z = oz + row * rowDz;
+            const double off = ox + ((row & 1) ? 0.5 * spacing : 0.0);
+            for (int c = -cols; c <= cols; ++c) {
+                const double x = off + c * spacing;
+                const double rho = std::hypot(x, z), th = std::atan2(z, x);
+                if (rho <= bk.radius(th, y) - bp.wall - r - 0.0005) out.push_back({x, z});
+            }
+        }
+        return out;
+    };
+    const auto maxRhoOf = [](const std::vector<glm::dvec2>& s) {
+        double m = 1e-6;
+        for (const glm::dvec2& q : s) m = std::max(m, glm::length(q));
+        return m;
+    };
+    // 轴线方向 d（单位向量）→ 姿态：先绕长轴随机转一下（只影响表面花纹朝哪），再把 +y 转到 d
+    const auto orient = [&](const glm::dvec3& d) {
+        const double spin = glm::radians(uniform(0.0, 360.0));
+        const glm::dvec3 axis = glm::cross(up, d);
+        const glm::dquat tilt = glm::length(axis) > 1e-9
+                                    ? glm::angleAxis(std::acos(glm::clamp(d.y, -1.0, 1.0)), glm::normalize(axis))
+                                    : glm::dquat(1.0, 0.0, 0.0, 0.0);
+        return tilt * glm::angleAxis(spin, up);
+    };
+    const glm::dquat yaw = glm::angleAxis(glm::radians(bp.yawDeg), up);
+    const auto put = [&](int i, const glm::dvec3& lowEnd, const glm::dvec3& d) {
+        FriesBody& b = m_bodies[static_cast<size_t>(i)];
+        b.pos = bk.toBox(lowEnd + hl * d);
+        b.rot = glm::normalize(yaw * orient(d));
+    };
+    // 轴线（下端 a、方向 d）在桶沿以下的部分都在内壁里面吗（沿轴线取 9 个点查）
+    const auto fitsWall = [&](const glm::dvec3& a, const glm::dvec3& d) {
+        for (int k = 0; k <= 8; ++k) {
+            const glm::dvec3 q = a + (2.0 * hl * k / 8.0) * d;
+            const double th = std::atan2(q.z, q.x);
+            if (q.y > bk.rimHeight(th)) continue;
+            if (std::hypot(q.x, q.z) > bk.radius(th, q.y) - bp.wall - r - 0.0003) return false;
+        }
+        return true;
+    };
+
+    // ---- 第 1 层：桶底插满，竖着，按离中心的远近顺着桶壁的斜度往外张一点 ----
+    const std::vector<glm::dvec2> slots0 = makeSlots(bp.wall, 0.0, 0.0);
+    const double maxRho0 = maxRhoOf(slots0);
+    const int n0 = std::min(p.bucketStand, static_cast<int>(slots0.size()));
+    int idx = 0;
+    double layerTop = bp.wall;  // 已放好的最高的下端以上 2(hl + r)（本体 y）
+    for (; idx < n0; ++idx) {
+        const glm::dvec2 s = slots0[static_cast<size_t>(idx)];
+        const double rho = glm::length(s), th = std::atan2(s.y, s.x);
+        const glm::dvec3 er = rho > 1e-9 ? glm::dvec3(s.x / rho, 0.0, s.y / rho) : glm::dvec3(1.0, 0.0, 0.0);
+        const double flare = (bk.radius(th, bp.backH) - bk.radius(th, 0.0)) / bp.backH;
+        const double tilt = std::atan(flare) * rho / maxRho0 + glm::radians(uniform(-0.5, 0.5));
+        const glm::dvec3 d = std::cos(tilt) * up + std::sin(tilt) * er;
+        const glm::dvec3 a(s.x, bp.wall + r + 0.0015, s.y);
+        put(idx, a, d);
+        layerTop = std::max(layerTop, a.y + 2.0 * hl * d.y + r);
+    }
+
+    // ---- 第 2 层（簇）：站在第 1 层的顶上，格子错开半格，下端落进下面三根顶端之间的窝里；
+    // 越靠外张得越开（最外圈 fan_deg），上半截伸出桶沿、散成一簇。张开的角度受桶壁限制：
+    // 桶沿以下的那段碰到内壁就一度一度往回收（人：「是那种簇状形态」）----
+    const double y1 = layerTop + 0.0005;  // 第 2 层下端半球的最低点
+    const std::vector<glm::dvec2> slots1 = makeSlots(y1 + r, 0.5 * spacing, rowDz / 3.0);
+    const double maxRho1 = maxRhoOf(slots1);
+    const int n1 = std::min(p.bucketUpper, static_cast<int>(slots1.size()));
+    double clusterTop = layerTop;
+    for (int k = 0; k < n1; ++k, ++idx) {
+        const glm::dvec2 s = slots1[static_cast<size_t>(k)];
+        const double rho = glm::length(s);
+        const double az = std::atan2(s.y, s.x) + glm::radians(uniform(-8.0, 8.0));
+        const glm::dvec3 er(std::cos(az), 0.0, std::sin(az));
+        double tilt = glm::radians(p.fanDeg) * rho / maxRho1 + glm::radians(uniform(-1.5, 1.5));
+        const glm::dvec3 a(s.x, y1 + r + uniform(0.0, 0.003), s.y);
+        glm::dvec3 d = std::cos(tilt) * up + std::sin(tilt) * er;
+        while (tilt > 0.0 && !fitsWall(a, d)) {
+            tilt = std::max(0.0, tilt - glm::radians(1.0));
+            d = std::cos(tilt) * up + std::sin(tilt) * er;
+        }
+        put(idx, a, d);
+        clusterTop = std::max(clusterTop, a.y + 2.0 * hl * d.y + r);
+    }
+
+    // ---- 放不下的（bucketStand、bucketUpper 超过格子数）横搭在最上面，落定时自己找地方 ----
+    const int extra = (p.bucketStand - n0) + (p.bucketUpper - n1);
+    for (int k = 0; k < extra; ++k, ++idx) {
+        const double ang = glm::radians(uniform(-25.0, 25.0));
+        const glm::dvec3 d(std::cos(ang), 0.0, std::sin(ang));
+        const glm::dvec3 a = glm::dvec3(uniform(-0.01, 0.01), clusterTop + r + 0.004 + k * (2.0 * r + 0.002),
+                                        uniform(-0.006, 0.006)) - hl * d;
+        put(idx, a, d);
+    }
+    const int nPlaced = idx;
+
+    // ---- 上面再杂乱地插一把（looseCount 根）----
+    // 真的薯条盒里，那一簇上面总还斜插着一把，它们最容易掉出来。做法：每根的下端放在簇的顶上
+    // （留 1 mm，开局不重叠），倾斜 15°–40°，上端倒向桶沿高的那边（本体 +z）±50°；上端必须还在桶沿那一圈里，
+    // 和已经放好的斜插薯条不能相交（两条轴线的最近距离 > 2r），不满足就重抽，挤不下就往上抬一层。
+    // 之后的 2 s 预先落定里，它们顺着簇的顶端和桶壁滑、靠成一堆；滚到桶外的落定后拿走（见 reset）
+    if (p.looseCount <= 0) return;
+    const double baseY = clusterTop;
+    std::vector<std::pair<glm::dvec3, glm::dvec3>> placed;  // 已放好的斜插薯条的轴线两端（本体坐标）
+    for (int k = 0; k < p.looseCount; ++k) {
+        glm::dvec3 a(0.0), d(0.0, 1.0, 0.0);
+        double lift = 0.0;
+        for (int tries = 0; tries < 240; ++tries) {
+            if (tries > 0 && tries % 60 == 0) lift += 2.0 * r + 0.002;  // 这一层挤不下了，往上抬一层
+            const double tilt = glm::radians(uniform(15.0, 40.0));
+            const double az = glm::radians(90.0 + uniform(-50.0, 50.0));
+            d = {std::sin(tilt) * std::cos(az), std::cos(tilt), std::sin(tilt) * std::sin(az)};
+            const double th = glm::radians(uniform(10.0, 170.0)), s = 0.7 * std::sqrt(uniform(0.0, 1.0));
+            const double yLow = baseY + r + 0.001 + lift;
+            const double rr = s * (bk.radius(th, std::min(yLow, bp.backH)) - bp.wall - r);
+            a = {rr * std::cos(th), yLow, rr * std::sin(th)};
+            const glm::dvec3 q = a + 2.0 * hl * d;
+            const double thq = std::atan2(q.z, q.x);
+            if (std::hypot(q.x, q.z) > bk.radius(thq, std::min(q.y, bk.rimHeight(thq))) - bp.wall - r - 0.0005)
+                continue;  // 上端出了桶
+            bool clear = true;
+            for (const auto& [p0, p1] : placed) {
+                double s1 = 0.0, t1 = 0.0;
+                closestSegmentSegment(a, q, p0, p1, s1, t1);
+                if (glm::length((a + s1 * (q - a)) - (p0 + t1 * (p1 - p0))) < 2.0 * r + 0.0008) {
+                    clear = false;
+                    break;
+                }
+            }
+            if (clear) break;  // 240 次都不行就用最后一次的（再往上抬过，落定时自己分开）
+        }
+        placed.emplace_back(a, a + 2.0 * hl * d);
+        const double spin = glm::radians(uniform(0.0, 360.0));
+        const glm::dquat rot = glm::angleAxis(std::acos(glm::clamp(d.y, -1.0, 1.0)), glm::normalize(glm::cross(up, d))) *
+                               glm::angleAxis(spin, up);
+        FriesBody& b = m_bodies[static_cast<size_t>(nPlaced + k)];
+        b.pos = bk.toBox(a + hl * d);
+        b.rot = glm::normalize(yaw * rot);
+    }
+}
+
 bool Fries::isInTray(const FriesBody& b) const {
+    if (m_layout.bucket) return m_layout.bucket->inOutline(b.pos);
     return std::abs(b.pos.x - m_layout.trayCenterX) <= 0.5 * m_layout.trayWidth &&
            std::abs(b.pos.z - m_layout.trayCenterZ) <= 0.5 * m_layout.trayLength;
 }
@@ -679,7 +874,7 @@ double Fries::fraction() const {
 }
 
 double Fries::topAboveTrayFloor() const {
-    const double floorTop = friesTrayPieces(m_layout)[0].max.y;
+    const double floorTop = m_layout.bucket ? m_layout.bucket->floorTopY() : friesTrayPieces(m_layout)[0].max.y;
     double top = 0;
     for (const FriesBody& b : m_bodies) top = std::max(top, b.pos.y - floorTop);
     return top;

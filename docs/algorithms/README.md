@@ -17,6 +17,7 @@
 - [x] [stain.md](stain.md) —— 湿痕：落点、高斯斑点、累积纹理；溢出预警的迟滞（T008）
 - [x] [splash.md](splash.md) —— 飞溅粒子：为什么空中是液团（Rayleigh–Plateau 量级估算）、非惯性系里的精确抛体、落地时刻的稳定求根、碰撞、落地摊开（Clanet）和按体积溅起、按碗沿扇区攒额度出团（对数均匀的大小）、体积账本、实例化公告板上抠出会晃的液团轮廓（Rayleigh 振动模态）（T022、D085）
 - [x] [materials.md](materials.md) —— 箱内材质：贴图与 sRGB / 线性格式、mipmap、周期域程序化噪声（值噪声、fBm、Voronoi 皱铝箔）、高度 → 法线、三平面映射与 whiteout 法线混合、金属 F0、湿痕汤膜（T023）
+- [x] [bspline-containers.md](bspline-containers.md) —— B 样条曲线和张量积曲面（Cox–de Boor、夹紧 / 周期节点、C² 连续、凸包）、裁出来的前低后高桶口、柱坐标半径表的一阶距离（壳 = |d + t/2| − t/2，棱上取 √(a² + b²)）、竖插摆法、B 样条剖面旋转体（拐角圆角控制点）、液滴和容器（T024）
 - [ ] box-frame-gravity.md —— 非惯性系与等效重力
 - [ ] fries-rigid-body.md —— 胶囊刚体与序列冲量
 - [ ] liquid-shading.md —— 液体表面着色（Fresnel、折射、Beer–Lambert）

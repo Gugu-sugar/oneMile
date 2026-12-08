@@ -27,6 +27,9 @@ uniform vec3 uInsideColor;
 uniform vec3 uTrayCenter;
 uniform float uStripePeriod;  // 条纹周期 m
 uniform float uStripeDuty;    // 条纹占周期的比例
+// T024：薯条桶是曲面，条纹按绕桶中轴（过 uTrayCenter 的竖线）的角度排，一圈正好 uStripeCount 条（整数，接缝对得上）
+uniform float uTrayRound;     // 1 = 薯条桶，0 = 方纸盒（按面的水平方向排）
+uniform float uStripeCount;
 // 薯条：两头炸得更深
 uniform float uHalfLen;       // 圆柱段半长 m
 uniform float uTipDark;       // 最尖端的颜色倍数
@@ -72,8 +75,17 @@ void main() {
         if (!inside && abs(nGeomWorld.y) < 0.5) {
             // 竖条纹：沿着这个面的水平方向（±x 面用 z，±z 面用 x）
             float s = abs(nGeomWorld.x) > 0.5 ? vWorldPos.z : vWorldPos.x;
+            float ds = fwidth(s / uStripePeriod);
+            if (uTrayRound > 0.5) {
+                // 角度 → 条纹坐标。atan 在 ±π 处跳变，那里的 fwidth 会很大：再算一个转了半圈的角度，取两者导数小的那个
+                vec2 d = vWorldPos.xz - uTrayCenter.xz;
+                float k = uStripeCount / 6.28318531;
+                float a1 = atan(d.y, d.x) * k, a2 = atan(-d.y, -d.x) * k;
+                s = a1 * uStripePeriod;
+                ds = min(fwidth(a1), fwidth(a2));
+            }
             float f = fract(s / uStripePeriod);
-            float aa = fwidth(s / uStripePeriod) + 1e-5;
+            float aa = ds + 1e-5;
             float stripe = smoothstep(0.0, aa, f) * (1.0 - smoothstep(uStripeDuty - aa, uStripeDuty, f));
             print = mix(print, srgbToLinear(uStripeColor), stripe);
         }

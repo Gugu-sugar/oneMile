@@ -89,6 +89,59 @@ void capsuleMeshData(float radius, float halfLen, int segments, int rings, std::
 
 }  // namespace
 
+
+// T024 修订（人：「薯条看起来偏圆」）：方条薯条的网格 = 圆角长方体（长轴 +y）。
+// 圆角长方体 = 一个小长方体（半边长 inner = 外形半边长 − 圆角半径 c）外面包一层厚 c 的「皮」，
+// 也就是小长方体和半径 c 的球的闵可夫斯基和。做法：在外形长方体的 6 个面上铺网格点 q，
+// 取 q 在小长方体上的最近点 p = clamp(q, −inner, inner)，法线 n = normalize(q − p)，顶点 = p + c·n。
+// 面的中间 q − p 就是面法线 × c，顶点不动；靠近棱的那一段按 inner + c·tan(角度) 取点，
+// 角度均匀分布，相邻两个面各管 45°，拼起来正好是 90° 的圆角（棱上的点两边算出来完全一样，网格没有缝）。
+void fryMeshData(float halfSide, float corner, float halfLen, int cornerSegs, std::vector<gfx::Vertex>& v,
+                 std::vector<uint32_t>& idx) {
+    v.clear();
+    idx.clear();
+    const glm::vec3 outer(halfSide, halfLen, halfSide);
+    const float c = std::clamp(corner, 1e-5f, 0.999f * std::min(halfSide, halfLen));
+    const glm::vec3 inner = outer - glm::vec3(c);
+    // 每根轴上的取样坐标：−outer … −inner（圆角，角度均匀）… inner（中间一段，长轴多取几段给顶点着色）… outer
+    const auto axisCoords = [&](int axis, int midSegs) {
+        std::vector<float> s;
+        const float in = inner[axis];
+        for (int k = cornerSegs; k >= 1; --k)
+            s.push_back(-(in + c * std::tan(0.25f * kPi * static_cast<float>(k) / static_cast<float>(cornerSegs))));
+        for (int k = 0; k <= midSegs; ++k) s.push_back(-in + 2.0f * in * static_cast<float>(k) / static_cast<float>(midSegs));
+        for (int k = 1; k <= cornerSegs; ++k)
+            s.push_back(in + c * std::tan(0.25f * kPi * static_cast<float>(k) / static_cast<float>(cornerSegs)));
+        return s;
+    };
+    const std::vector<float> coords[3] = {axisCoords(0, 1), axisCoords(1, 8), axisCoords(2, 1)};
+    for (int axis = 0; axis < 3; ++axis) {
+        const int a1 = (axis + 1) % 3, a2 = (axis + 2) % 3;  // (a1, a2, axis) 是右手系 ⇒ 下面的三角形朝外
+        for (int sign = -1; sign <= 1; sign += 2) {
+            const auto base = static_cast<uint32_t>(v.size());
+            const auto& u = coords[a1];
+            const auto& w = coords[a2];
+            for (float cu : u)
+                for (float cw : w) {
+                    glm::vec3 q(0.0f);
+                    q[axis] = static_cast<float>(sign) * outer[axis];
+                    q[a1] = cu;
+                    q[a2] = cw;
+                    const glm::vec3 p = glm::clamp(q, -inner, inner);
+                    const glm::vec3 n = glm::normalize(q - p);
+                    v.push_back({p + c * n, n});
+                }
+            const auto nw = static_cast<uint32_t>(w.size());
+            for (uint32_t i = 0; i + 1 < u.size(); ++i)
+                for (uint32_t j = 0; j + 1 < nw; ++j) {
+                    const uint32_t a = base + i * nw + j, b = a + nw;
+                    if (sign > 0) idx.insert(idx.end(), {a, b, a + 1, a + 1, b, b + 1});
+                    else idx.insert(idx.end(), {a, a + 1, b, a + 1, b + 1, b});
+                }
+        }
+    }
+}
+
 void bowlMeshData(const BoxGeometry& g, int segments, int rings, std::vector<gfx::Vertex>& v,
                   std::vector<uint32_t>& idx) {
     v.clear();
@@ -200,9 +253,13 @@ BoxScene::BoxScene() {
     tu.def("boxmat.paper_rough", 1.0, 0.0, 3.0, "纸粗糙度贴图的倍数");
     tu.def("boxmat.fry_variation", 0.12, 0.0, 0.5, "每根薯条颜色深浅的随机差异（±比例；按编号算，只影响画面）");
     tu.def("boxmat.fry_tip_dark", 0.72, 0.2, 1.0, "薯条两头炸得更深：最尖端的颜色倍数");
+    tu.def("boxmat.fry_shape", 1.0, 0.0, 1.0, "薯条画成什么样（只影响画面，碰撞一直是胶囊）：1 = 方条（T024 修订），0 = 胶囊（T023 以前）");
+    tu.def("boxmat.fry_side", 0.88, 0.5, 1.0, "方条薯条截面的半边长 ÷ 胶囊半径（1 = 方条和胶囊一样宽，四个棱比胶囊多出约 1.2 mm；默认 0.88 时约 0.5 mm）");
+    tu.def("boxmat.fry_corner", 0.3, 0.05, 1.0, "方条薯条棱上的圆角半径 ÷ 截面半边长（1 = 又变回圆的）");
+    tu.def("boxmat.fry_end", 0.7, 0.0, 1.0, "方条薯条两头切平的位置：比胶囊圆柱段多出去 胶囊半径 × 它");
     tu.def("boxmat.fry_tile", 0.03, 0.005, 0.5, "薯条表面贴图覆盖多少米");
     tu.def("boxmat.fry_normal", 1.0, 0.0, 4.0, "薯条表面竖纹、小坑的法线强度");
-    tu.def("boxmat.fry_rough", 1.0, 0.0, 3.0, "薯条粗糙度贴图的倍数");
+    tu.def("boxmat.fry_rough", 2.4, 0.0, 3.0, "薯条粗糙度贴图的倍数（T024 修订，人：「薯条表面是漫反射」：贴图 0.42–0.67 × 2.4 ≥ 1，到处都是最粗糙、不反光）");
     // T021 箱内阴影：主光（方向光）配一张独立的阴影图，正交投影罩住整个箱子；补光不投影子
     tu.def("boxview.shadow_enabled", 1.0, 0.0, 1.0, "1 = 箱内的灯投影子（T021）：碗、纸盒、薯条、箱壁投在箱底、碗和汤面上");
     tu.def("boxview.shadow_size", 2048.0, 256.0, 4096.0, "箱内阴影图边长（纹素，T021）。箱子约 0.75 m 见方，2048 时一个纹素约 0.4 mm");
@@ -217,7 +274,11 @@ BoxScene::BoxScene() {
     tu.def("boxview.shadow_back_wall", 0.0, 0.0, 1.0, "靠相机的后壁投不投影子（T021）：它是剖开给人看的那面（半透明）。1 = 投：灯在后上方，影子会盖住近处半个箱子和薯条");
     const FriesParams fp;
     const FriesLayout fl;
-    tu.def("fries.count", fp.count, 1.0, 40.0, "薯条根数（按 R 复位后生效）");
+    tu.def("fries.count", fp.count, 1.0, 40.0, "薯条根数（按 R 复位后生效）；只用于旧纸盒（box.layout = 0），薯条桶见 bucket_stand、bucket_upper、loose_count");
+    tu.def("fries.bucket_stand", fp.bucketStand, 0.0, 40.0, "T024：薯条桶里竖着插几根（默认尺寸下 29 = 插满桶底；多出来的横搭在上面；按 R 复位后生效）");
+    tu.def("fries.bucket_upper", fp.bucketUpper, 0.0, 80.0, "T024：薯条桶里第 2 层（站在第 1 层顶上、往外张开成一簇）几根；超过格子数的横搭在上面（按 R 复位后生效）");
+    tu.def("fries.fan_deg", fp.fanDeg, 0.0, 40.0, "T024：第 2 层最外圈往外张开的角度（度；越靠里越小，碰到桶壁会自动收回；按 R 复位后生效）");
+    tu.def("fries.loose_count", fp.looseCount, 0.0, 30.0, "T024：薯条桶里那一簇上面再杂乱地斜插几根（最容易掉；按 R 复位后生效，box.layout = 0 时不用）");
     tu.def("fries.seed", fp.seed, 0.0, 9999.0, "撒薯条的随机种子（按 R 复位后生效）");
     tu.def("fries.friction", fp.friction, 0.0, 1.5, "薯条的摩擦系数 μ：越大越不容易滑");
     tu.def("fries.restitution", fp.restitution, 0.0, 1.0, "薯条的恢复系数 e：0 = 落下不弹，1 = 弹力球");
@@ -234,6 +295,41 @@ BoxScene::BoxScene() {
     tu.def("fries.tray_height", fl.trayHeight, 0.01, 0.12, "纸盒内高 m：越低越容易颠出来（按 R 复位后生效）");
     tu.defColor("fries.color", {0.93, 0.72, 0.30}, "薯条的颜色");
     tu.defColor("fries.tray_color", {0.78, 0.26, 0.20}, "纸盒的颜色");
+    // T024 箱内容器（D088、D089、D091）：B 样条薯条桶 + 可乐杯、塑料盒、小盘子，四角各一样，固定不动
+    const ContainerParams cp;
+    tu.def("box.layout", 1.0, 0.0, 1.0, "箱内布局（T024）：1 = B 样条薯条桶 + 可乐杯、塑料盒、盘子；0 = T023 的方纸盒、没有新容器（旧回放逐字节相同）。按 R 复位后生效");
+    tu.def("cont.bucket_x", cp.bucket.cx, -0.2, 0.2, "薯条桶桶底中心的 x m（按 R 复位后生效，容器的参数都是）");
+    tu.def("cont.bucket_z", cp.bucket.cz, -0.2, 0.2, "薯条桶桶底中心的 z m（+z 是车尾、靠相机）");
+    tu.def("cont.bucket_yaw_deg", cp.bucket.yawDeg, -180.0, 180.0, "薯条桶绕竖轴转多少度：180 = 低口朝相机（默认，人定，D091 修订），0 = 低口朝车头，90 = 朝左");
+    tu.def("cont.bucket_bottom_w", cp.bucket.bottomW, 0.03, 0.15, "桶底外沿的宽（左右）m");
+    tu.def("cont.bucket_bottom_d", cp.bucket.bottomD, 0.02, 0.12, "桶底外沿的深（前后）m");
+    tu.def("cont.bucket_top_w", cp.bucket.topW, 0.03, 0.18, "背面最高处那个高度上的宽 m：比桶底大 = 上宽下窄");
+    tu.def("cont.bucket_top_d", cp.bucket.topD, 0.02, 0.14, "背面最高处那个高度上的深 m");
+    tu.def("cont.bucket_back_h", cp.bucket.backH, 0.04, 0.2, "背面（最高处）的高 m");
+    tu.def("cont.bucket_front_h", cp.bucket.frontH, 0.02, 0.2, "正面低口的高 m：越低薯条越容易颠出来（薯条全长 8 cm）");
+    tu.def("cont.bucket_wall_mm", cp.bucket.wall * 1e3, 1.0, 8.0, "桶的纸板厚 mm");
+    tu.def("cont.bucket_square_bottom", cp.bucket.squareBottom, 0.3, 1.3, "桶底截面「方」的程度：1 = 圆角矩形，越小越像椭圆");
+    tu.def("cont.bucket_square_top", cp.bucket.squareTop, 0.3, 1.3, "桶口截面「方」的程度");
+    tu.def("cont.cup_x", cp.cup.cx, -0.2, 0.2, "可乐杯中心的 x m");
+    tu.def("cont.cup_z", cp.cup.cz, -0.2, 0.2, "可乐杯中心的 z m");
+    tu.def("cont.cup_h", cp.cup.h, 0.05, 0.25, "可乐杯杯身高 m（不含盖子和吸管）");
+    tu.def("cont.cup_r0", cp.cup.r0, 0.015, 0.06, "可乐杯杯底半径 m");
+    tu.def("cont.cup_r1", cp.cup.r1, 0.015, 0.07, "可乐杯杯口半径 m");
+    tu.def("cont.tub_x", cp.tub.cx, -0.2, 0.2, "塑料盒中心的 x m");
+    tu.def("cont.tub_z", cp.tub.cz, -0.2, 0.2, "塑料盒中心的 z m");
+    tu.def("cont.tub_r", cp.tub.r, 0.02, 0.08, "塑料盒半径 m");
+    tu.def("cont.tub_h", cp.tub.h, 0.02, 0.15, "塑料盒盒身高 m（不含盖子）");
+    tu.def("cont.plate_x", cp.plate.cx, -0.2, 0.2, "盘子中心的 x m");
+    tu.def("cont.plate_z", cp.plate.cz, -0.2, 0.2, "盘子中心的 z m");
+    tu.def("cont.plate_r", cp.plate.r, 0.03, 0.09, "盘子半径 m（D089：直径约 12 cm）");
+    tu.defColor("cont.cup_color", {0.78, 0.08, 0.09}, "可乐杯杯身的颜色（不印任何标志）");
+    tu.defColor("cont.cup_band_color", {0.96, 0.96, 0.95}, "可乐杯杯身中间那道色带的颜色");
+    tu.def("cont.cup_band_mm", 18.0, 0.0, 80.0, "可乐杯色带的宽 mm（0 = 没有）");
+    tu.defColor("cont.lid_color", {0.93, 0.93, 0.91}, "可乐杯盖子的颜色");
+    tu.defColor("cont.straw_color", {0.95, 0.80, 0.18}, "吸管的颜色");
+    tu.defColor("cont.tub_color", {0.88, 0.89, 0.88}, "塑料盒盒身的颜色（磨砂白塑料，不做透明）");
+    tu.defColor("cont.tub_lid_color", {0.32, 0.52, 0.80}, "塑料盒盖子的颜色");
+    tu.def("cont.plastic_rough", 2.5, 0.0, 6.0, "塑料的粗糙度 = 瓷釉粗糙度贴图 × 它（塑料比瓷釉哑一些）");
     const SpillWarningParams wp;
     tu.def("warn.gap_mm", wp.gapOn * 1e3, 1.0, 30.0, "溢出预警：液面离碗沿小于它（mm）时边框变红。越大越早提醒，也越容易一直亮着");
     tu.def("warn.release_mm", wp.gapRelease * 1e3, 0.0, 15.0, "溢出预警的迟滞 mm：液面要退到「阈值 + 它」以上才解除，避免在阈值附近闪烁");
@@ -341,6 +437,10 @@ FriesParams BoxScene::readFriesParams() {
     const auto& tu = core::Tuning::instance();
     FriesParams p;
     p.count = static_cast<int>(std::lround(tu.f("fries.count")));
+    p.bucketStand = static_cast<int>(std::lround(tu.f("fries.bucket_stand")));
+    p.bucketUpper = static_cast<int>(std::lround(tu.f("fries.bucket_upper")));
+    p.fanDeg = tu.f("fries.fan_deg");
+    p.looseCount = static_cast<int>(std::lround(tu.f("fries.loose_count")));
     p.seed = static_cast<int>(std::lround(tu.f("fries.seed")));
     p.friction = tu.f("fries.friction");
     p.restitution = tu.f("fries.restitution");
@@ -367,7 +467,46 @@ FriesLayout BoxScene::readFriesLayout() {
     l.trayWidth = tu.f("fries.tray_width");
     l.trayLength = tu.f("fries.tray_length");
     l.trayHeight = tu.f("fries.tray_height");
+    if (tu.f("box.layout") > 0.5) {  // T024：薯条桶 + 三个容器
+        const ContainerParams cp = readContainerParams();
+        l.bucket = std::make_shared<const FryBucket>(cp.bucket);
+        l.extraSolids = cp.solids();
+    }
     return l;
+}
+
+ContainerParams BoxScene::readContainerParams() {
+    const auto& tu = core::Tuning::instance();
+    ContainerParams c;
+    c.floorY = readGeometry().floorY();
+    BucketParams& b = c.bucket;
+    b.floorY = c.floorY;
+    b.cx = tu.f("cont.bucket_x");
+    b.cz = tu.f("cont.bucket_z");
+    b.yawDeg = tu.f("cont.bucket_yaw_deg");
+    b.bottomW = tu.f("cont.bucket_bottom_w");
+    b.bottomD = tu.f("cont.bucket_bottom_d");
+    b.topW = tu.f("cont.bucket_top_w");
+    b.topD = tu.f("cont.bucket_top_d");
+    b.backH = tu.f("cont.bucket_back_h");
+    b.frontH = std::min(tu.f("cont.bucket_front_h"), b.backH);
+    b.wall = tu.f("cont.bucket_wall_mm") * 1e-3;
+    b.squareBottom = tu.f("cont.bucket_square_bottom");
+    b.squareTop = tu.f("cont.bucket_square_top");
+    c.cup.cx = tu.f("cont.cup_x");
+    c.cup.cz = tu.f("cont.cup_z");
+    c.cup.h = tu.f("cont.cup_h");
+    c.cup.r0 = tu.f("cont.cup_r0");
+    c.cup.r1 = tu.f("cont.cup_r1");
+    c.tub.cx = tu.f("cont.tub_x");
+    c.tub.cz = tu.f("cont.tub_z");
+    c.tub.r = tu.f("cont.tub_r");
+    c.tub.h = tu.f("cont.tub_h");
+    c.plate.cx = tu.f("cont.plate_x");
+    c.plate.cz = tu.f("cont.plate_z");
+    c.plate.r = tu.f("cont.plate_r");
+    c.plate.footR = 2.0 / 3.0 * c.plate.r;  // 圈足是盘子的 2/3（默认 4 cm / 6 cm）
+    return c;
 }
 
 StainParams BoxScene::readStainParams() {
@@ -421,6 +560,9 @@ SplashWorld BoxScene::splashWorld() const {
     w.topY = 0.5 * g.innerHeight;
     w.rimTopY = static_cast<double>(g.bowlBottomY()) + g.bowlDepth;  // 碗沿顶面（和 T008 的落差一致：碗深 + 壁厚）
     w.lipRadius = static_cast<double>(g.bowlRadius) + g.bowlThickness;
+    // T024：薯条桶和三个容器（旧布局时 bucket 为空、solids 为空，液滴的算法和以前完全一样）
+    w.bucket = m_fries.layout().bucket.get();
+    w.solids = m_fries.layout().extraSolids;
     // 纸盒：5 块板的外包围盒（掉进去的液滴算落进纸盒）
     const std::vector<FriesAabb> pieces = friesTrayPieces(m_fries.layout());
     w.hasTray = !pieces.empty();
@@ -475,6 +617,7 @@ void BoxScene::reset() {
     m_swe.reset(b, p, m_sweGridN);
     m_swePrev = m_swe.depths();
     m_fries.reset(readFriesLayout(), readFriesParams());
+    m_cont = readContainerParams();  // T024：画面上的容器和碰撞用同一组参数（都在复位时定下来）
     resetStain();
     m_warning.reset();
 }
@@ -868,15 +1011,27 @@ void BoxScene::drawSolids(const BoxGeometry& g, double alpha, bool shadowPass) {
         sh.set("uInsideColor", toVec3(tu.color("boxmat.tray_inside")));
         sh.set("uStripePeriod", static_cast<float>(tu.f("boxmat.stripe_mm") * 1e-3));
         sh.set("uStripeDuty", static_cast<float>(tu.f("boxmat.stripe_duty")));
+        sh.set("uTrayRound", 0.0f);
     }
     for (const FriesAabb& a : tray) box(glm::vec3(0.5 * (a.min + a.max)), glm::vec3(a.max - a.min), trayColor);
-    if (!m_capsule.valid() || m_capsuleRadius != m_fries.radius() || m_capsuleHalfLen != m_fries.halfLength()) {
+    if (m_fries.layout().bucket) drawContainers(sh, mat);  // T024
+    // 薯条的样子（只影响画面，碰撞一直是胶囊）：0 = 胶囊；1 = 方条（T024 修订，人：「薯条看起来偏圆」）。
+    // 方条的截面半边长 = 胶囊半径 × fry_side，比胶囊略细，四个圆角只比胶囊多出约 0.5 mm；
+    // 两头切平，端面在胶囊半球里面一点（半长 = 圆柱段半长 + 半径 × fry_end），看起来和碰撞对得上
+    const std::array<double, 6> fryKey = {m_fries.radius(), m_fries.halfLength(), std::round(tu.f("boxmat.fry_shape")),
+                                          tu.f("boxmat.fry_side"), tu.f("boxmat.fry_corner"), tu.f("boxmat.fry_end")};
+    if (!m_capsule.valid() || m_fryMeshKey != fryKey) {
         std::vector<gfx::Vertex> v;
         std::vector<uint32_t> i;
-        capsuleMeshData(static_cast<float>(m_fries.radius()), static_cast<float>(m_fries.halfLength()), 10, 18, v, i);
+        const float r = static_cast<float>(m_fries.radius()), hl = static_cast<float>(m_fries.halfLength());
+        if (fryKey[2] > 0.5) {
+            const float a = r * static_cast<float>(fryKey[3]);
+            fryMeshData(a, a * static_cast<float>(fryKey[4]), hl + r * static_cast<float>(fryKey[5]), 4, v, i);
+        } else {
+            capsuleMeshData(r, hl, 10, 18, v, i);
+        }
         m_capsule.create(v, i);
-        m_capsuleRadius = m_fries.radius();
-        m_capsuleHalfLen = m_fries.halfLength();
+        m_fryMeshKey = fryKey;
     }
     const glm::vec3 fryColor = toVec3(tu.color("fries.color"));
     const float variation = static_cast<float>(tu.f("boxmat.fry_variation"));
@@ -907,6 +1062,79 @@ void BoxScene::drawSolids(const BoxGeometry& g, double alpha, bool shadowPass) {
         }
         m_capsule.draw();
     }
+}
+
+void BoxScene::updateContainerMeshes() {
+    if (m_contValid && m_contBuilt == m_cont) return;
+    const auto make = [](gfx::Mesh& mesh, const MeshData& d) { mesh.create(d.v, d.i); };
+    MeshData bucket;
+    m_fries.layout().bucket->meshData(bucket.v, bucket.i);
+    make(m_bucketMesh, bucket);
+    const double y0 = m_cont.floorY;
+    make(m_cupBody, cupBodyMesh(m_cont.cup, y0));
+    make(m_cupLid, cupLidMesh(m_cont.cup, y0));
+    make(m_straw, strawMesh(m_cont.cup, y0));
+    make(m_tubBody, tubBodyMesh(m_cont.tub, y0));
+    make(m_tubLid, tubLidMesh(m_cont.tub, y0));
+    make(m_plateMesh, plateMesh(m_cont.plate, y0));
+    m_contBuilt = m_cont;
+    m_contValid = true;
+}
+
+// T024：薯条桶用纸（印花 + 竖条纹绕桶一圈，里面白纸），可乐杯、塑料盒是塑料（借瓷釉的贴图、调成塑料的颜色和粗糙度），
+// 盘子是白瓷（和碗一套，盘沿一圈色带）。全部在箱子坐标里，模型矩阵是单位阵
+void BoxScene::drawContainers(gfx::Shader& sh, bool mat) {
+    updateContainerMeshes();
+    const auto& tu = core::Tuning::instance();
+    const FryBucket& bk = *m_fries.layout().bucket;
+    sh.set("uModel", glm::mat4(1.0f));
+    constexpr float kNoBand = -100.0f;  // 色带放到箱子外面 = 没有色带
+    // ---- 薯条桶 ----
+    if (mat) {
+        bindMaterial(sh, kPaper);
+        sh.set("uTrayCenter", glm::vec3(bk.toBox({0.0, 0.5 * bk.height(), 0.0})));
+        sh.set("uStripeColor", toVec3(tu.color("boxmat.tray_stripe")));
+        sh.set("uInsideColor", toVec3(tu.color("boxmat.tray_inside")));
+        sh.set("uStripeDuty", static_cast<float>(tu.f("boxmat.stripe_duty")));
+        // 条纹绕桶一圈：取整数条，接缝处才对得上
+        const double meanR = 0.25 * (bk.params().topW + bk.params().topD);
+        const double count = std::max(1.0, std::round(2.0 * 3.14159265358979 * meanR / (tu.f("boxmat.stripe_mm") * 1e-3)));
+        sh.set("uStripePeriod", static_cast<float>(tu.f("boxmat.stripe_mm") * 1e-3));
+        sh.set("uTrayRound", 1.0f);
+        sh.set("uStripeCount", static_cast<float>(count));
+    } else {
+        sh.set("uColor", toVec3(tu.color("fries.tray_color")));
+    }
+    m_bucketMesh.draw();
+    // ---- 塑料：可乐杯（杯身 + 色带）、杯盖、吸管、塑料盒、盒盖 ----
+    const auto plastic = [&](const gfx::Mesh& mesh, const char* colorKey, float bandY, float bandHalf) {
+        if (mat) {
+            bindMaterial(sh, kPorcelain);
+            sh.set("uRoughScale", static_cast<float>(tu.f("boxmat.bowl_rough") * tu.f("cont.plastic_rough")));
+            sh.set("uBandColor", toVec3(tu.color("cont.cup_band_color")));
+            sh.set("uBandY", bandY);
+            sh.set("uBandHalf", bandHalf);
+        }
+        sh.set("uColor", toVec3(tu.color(colorKey)));
+        mesh.draw();
+    };
+    const float y0 = static_cast<float>(m_cont.floorY);
+    plastic(m_cupBody, "cont.cup_color", y0 + 0.55f * static_cast<float>(m_cont.cup.h),
+            static_cast<float>(0.5 * tu.f("cont.cup_band_mm") * 1e-3));
+    plastic(m_cupLid, "cont.lid_color", kNoBand, 0.0f);
+    plastic(m_straw, "cont.straw_color", kNoBand, 0.0f);
+    plastic(m_tubBody, "cont.tub_color", kNoBand, 0.0f);
+    plastic(m_tubLid, "cont.tub_lid_color", kNoBand, 0.0f);
+    // ---- 盘子：白瓷，盘沿一圈色带（和碗同一种颜色）----
+    if (mat) {
+        bindMaterial(sh, kPorcelain);
+        sh.set("uBandColor", toVec3(tu.color("boxmat.band_color")));
+        sh.set("uBandY", y0 + static_cast<float>(m_cont.plate.h) - 0.0015f);
+        sh.set("uBandHalf", 0.0015f);
+    } else {
+        sh.set("uColor", kBowlColor);
+    }
+    m_plateMesh.draw();
 }
 
 void BoxScene::renderShadowMap(const BoxGeometry& g, double alpha) {
