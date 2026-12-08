@@ -85,6 +85,7 @@ if(DELIVERY_PACK)
         COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:delivery>" "${PACK_DIR}/"
         COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/shaders" "${PACK_DIR}/shaders"
         COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/config" "${PACK_DIR}/config"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets" "${PACK_DIR}/assets"  # T023：CC0 贴图
         COMMAND ${CMAKE_COMMAND} -E copy ${PLAYTEST_DOCS} "${PACK_DIR}/"
         COMMAND ${CMAKE_COMMAND} -E chdir "${PACK_PARENT}" ${CMAKE_COMMAND} -E tar cf delivery_playtest.zip --format=zip delivery_playtest
         DEPENDS delivery

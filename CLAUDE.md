@@ -84,6 +84,7 @@ $E --scene city --replay tests/replays/city_crash_40.txt --fast --hidden --set c
 $E --scene city --replay tests/replays/city_clutter_bikes.txt --fast --hidden --set cars.enabled=0 --log out/bikes.csv  # 占道杂物（T017）：撞开一排单车；D075：city_clutter_barrier / light / push / squeeze、city_crash_20、delivery_full / next / detour 这 8 条回归时再带 --set swarm.enabled=0（开着骑手群会撞上骑手）；CSV 看 clutter.* 和 ride.clutter_hit，日志看「碰到杂物」「停下」两行；5 条 city_clutter_* 都要带 cars.enabled=0；tuning clutter.enabled = 0 关掉杂物
 $E --scene ride_flat --set ibl.test_spheres=1                # IBL（T020）：车前两排测试球（上金属、下非金属，粗糙度 0 → 1）；F1 切 ibl.enabled 对比半球光；日志有「天空盒烘焙」「IBL（城市 / 保温箱）预计算」和 BRDF LUT 自检
 $E --scene ride_flat --replay tests/replays/stain_brake.txt --steps 1124 --hidden --screenshot out/splash.png  # 飞溅粒子（T022）：急刹洒汤，大小不一的液团从碗沿往前飞（D085），落地摊开、溅起小液滴、留下湿痕；CSV 看 splash.*，退出日志有「飞溅粒子统计」；--set splash.enabled=0 退回 T008（旧回放逐字节相同）
+$E --scene ride_flat --set boxmat.source=1                  # 箱内材质（T023）：0 程序化贴图（默认）/ 1 CC0 素材（assets/textures/，ambientCG）；boxmat.foil_style 0 揉皱 / 1 保温袋铝膜（默认，参考图拟合，D090）、boxmat.foil_metal 金属度、boxmat.foil_set 换 CC0 铝箔、boxmat.enabled=0 退回纯色；看细节临时加 --set boxview.fov=16 --set boxview.cam_pitch=50
 $E --scene city --replay tests/replays/city_swarm_hit.txt --fast --hidden --set swarm.prob=1 --set swarm.cooldown_s=0 --set cars.enabled=0 --log out/swarm.csv  # 骑手群（T018）：离路口 45 m 掷骰（D074：每个路口都可能出）、画面外生成；这条是闯红灯撞上按灯横穿的骑手；CSV 看 swarm.* 和 ride.rider_hit；两条 city_swarm_* 都要带这三个 --set；tuning swarm.enabled = 0 关掉骑手群；--set swarm.lod_tint=1 按 LOD 档位上色（近绿、中黄、远红，汽车也是），退出日志有「骑手 / 汽车 LOD 统计」
 # 注意：回放文件头里的 scene 只用来对照报 WARN，不会自动切场景，回放别的场景时一定要带 --scene
 # 打包试玩包（产物在 out/playtest_pack/，单独的构建目录，不影响日常开发）
@@ -101,7 +102,7 @@ $E --scene city --replay tests/replays/city_swarm_hit.txt --fast --hidden --set 
 - 自测时如果临时改了 `shaders/` 或 `config/`，测完必须还原（先备份到 scratchpad，最后用 cmp 确认）。
 
 ## 代码约定（摘要，详见 tech-spec.md §代码组织）
-- 目录：`src/core` `src/gfx` `src/box` `src/ride` `src/game` `src/ui`；`shaders/`；`config/`；`third_party/`（只放 vendored 源码，不改）
+- 目录：`src/core` `src/gfx` `src/box` `src/ride` `src/game` `src/ui`；`shaders/`；`config/`；`third_party/`（只放 vendored 源码，不改）；`assets/`（第三方素材，来源和许可写在各目录的 `SOURCE.md`，T023）
 - 命名：类型 `PascalCase`，函数和变量 `camelCase`，成员变量 `m_` 前缀，常量 `kName`
 - 物理固定步长 120 Hz（箱内子步 240 Hz），渲染与物理解耦；模拟代码不依赖帧率
 - 坐标约定（T003 起）：世界 Y 向上，右手系；车头（航向 0）朝 -Z，左转航向增大；车身/箱子坐标系 x 右、y 上、z 后。BoxInput 一律在箱子坐标系里

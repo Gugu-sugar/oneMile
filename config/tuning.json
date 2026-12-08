@@ -33,6 +33,259 @@
       "desc": "保温箱内宽和内深 m"
     }
   },
+  "boxmat": {
+    "band_below_mm": {
+      "value": 7.0,
+      "min": 0.0,
+      "max": 40.0,
+      "desc": "色带中心在碗沿下方多少 mm"
+    },
+    "band_color": {
+      "value": [
+        0.16,
+        0.3,
+        0.62
+      ],
+      "desc": "碗沿下装饰色带的颜色（sRGB）"
+    },
+    "band_mm": {
+      "value": 4.0,
+      "min": 0.0,
+      "max": 20.0,
+      "desc": "色带宽度 mm（0 = 没有色带）"
+    },
+    "bowl_color": {
+      "value": [
+        0.96,
+        0.95,
+        0.92
+      ],
+      "desc": "瓷碗釉面的颜色（sRGB）"
+    },
+    "bowl_normal": {
+      "value": 1.0,
+      "min": 0.0,
+      "max": 4.0,
+      "desc": "瓷碗釉面起伏（橘皮）的法线强度"
+    },
+    "bowl_rough": {
+      "value": 1.0,
+      "min": 0.0,
+      "max": 3.0,
+      "desc": "瓷碗粗糙度贴图的倍数"
+    },
+    "bowl_tile": {
+      "value": 0.2,
+      "min": 0.02,
+      "max": 2.0,
+      "desc": "瓷碗贴图覆盖多少米"
+    },
+    "enabled": {
+      "value": 1.0,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "1 = 箱内用贴图材质（T023）；0 = 退回 T019 的纯色（boxview.rough、bowl_rough 起作用）"
+    },
+    "foil_color": {
+      "value": [
+        0.96,
+        0.96,
+        0.97
+      ],
+      "desc": "铝箔的颜色 = 金属的 F0（sRGB；铝的实测反射率约 0.91–0.92，线性）"
+    },
+    "foil_metal": {
+      "value": 0.906,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "铝箔的金属度：1 = 纯金属（只反射环境，像镜子）；小一些 = 掺进漫反射（铝膜很薄、表面有比贴图还细的起伏），金属感弱、更亮",
+      "_owner": "human"
+    },
+    "foil_normal": {
+      "value": 1.0,
+      "min": 0.0,
+      "max": 4.0,
+      "desc": "铝箔褶皱的法线强度：越大反射越碎"
+    },
+    "foil_rib_bw": {
+      "value": 0.03,
+      "min": 0.005,
+      "max": 0.5,
+      "desc": "竖肋的频率相对带宽：越小越整齐，越大越乱（参考图拟合 0.03）"
+    },
+    "foil_rib_long_mm": {
+      "value": 15.0,
+      "min": 1.0,
+      "max": 100.0,
+      "desc": "长肋沿竖直方向的相关长度 mm：一道肋大约多长开始走样（参考图 9–28）"
+    },
+    "foil_rib_long_share": {
+      "value": 0.83,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "肋纹里长肋占的比例（参考图 0.82–0.84）"
+    },
+    "foil_rib_mm": {
+      "value": 3.0,
+      "min": 0.5,
+      "max": 20.0,
+      "desc": "保温袋铝膜：竖肋的周期 mm（参考图拟合约 3）；foil_tile 只决定多大一块才重复"
+    },
+    "foil_rib_short_mm": {
+      "value": 1.0,
+      "min": 0.2,
+      "max": 10.0,
+      "desc": "短碎纹沿竖直方向的相关长度 mm（参考图 0.7–1.4）"
+    },
+    "foil_rib_slope": {
+      "value": 0.3,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "竖肋的起伏（RMS 坡度）：越大反光越碎、明暗对比越强（和麻点 1 : 1.5 时麻点占比和参考图一样）"
+    },
+    "foil_rough": {
+      "value": 1.0,
+      "min": 0.0,
+      "max": 3.0,
+      "desc": "铝箔粗糙度贴图的倍数"
+    },
+    "foil_rough_base": {
+      "value": 0.3,
+      "min": 0.02,
+      "max": 1.0,
+      "desc": "保温袋铝膜底子的粗糙度；远处按褶皱自动变粗（粗糙度 mip 链），不会远看成镜子"
+    },
+    "foil_set": {
+      "value": 0.0,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "CC0 铝箔用哪一套：0 = Foil002（褶皱细密），1 = Foil003（褶皱大而平）"
+    },
+    "foil_speck_mm": {
+      "value": 0.8,
+      "min": 0.2,
+      "max": 5.0,
+      "desc": "麻点（细碎小皱）的尺度 mm（参考图约 0.7–1.0）"
+    },
+    "foil_speck_slope": {
+      "value": 0.45,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "麻点的起伏（RMS 坡度）"
+    },
+    "foil_style": {
+      "value": 1.0,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "程序化铝箔的样式：0 = 揉皱的厨房铝箔（T023 第一版），1 = 保温袋铝膜（竖肋 + 麻点，按参考图拟合）"
+    },
+    "foil_tile": {
+      "value": 0.25,
+      "min": 0.02,
+      "max": 2.0,
+      "desc": "铝箔贴图覆盖多少米：越小褶皱越密"
+    },
+    "foil_wave_mm": {
+      "value": 12.0,
+      "min": 2.0,
+      "max": 100.0,
+      "desc": "大褶皱（横着的一条条鼓包）的尺度 mm（参考图目测，没有拟合）"
+    },
+    "foil_wave_slope": {
+      "value": 0.06,
+      "min": 0.0,
+      "max": 0.5,
+      "desc": "大褶皱的起伏（RMS 坡度）"
+    },
+    "fry_normal": {
+      "value": 1.0,
+      "min": 0.0,
+      "max": 4.0,
+      "desc": "薯条表面竖纹、小坑的法线强度"
+    },
+    "fry_rough": {
+      "value": 1.0,
+      "min": 0.0,
+      "max": 3.0,
+      "desc": "薯条粗糙度贴图的倍数"
+    },
+    "fry_tile": {
+      "value": 0.03,
+      "min": 0.005,
+      "max": 0.5,
+      "desc": "薯条表面贴图覆盖多少米"
+    },
+    "fry_tip_dark": {
+      "value": 0.72,
+      "min": 0.2,
+      "max": 1.0,
+      "desc": "薯条两头炸得更深：最尖端的颜色倍数"
+    },
+    "fry_variation": {
+      "value": 0.12,
+      "min": 0.0,
+      "max": 0.5,
+      "desc": "每根薯条颜色深浅的随机差异（±比例；按编号算，只影响画面）"
+    },
+    "paper_normal": {
+      "value": 1.0,
+      "min": 0.0,
+      "max": 4.0,
+      "desc": "纸纤维的法线强度"
+    },
+    "paper_rough": {
+      "value": 1.0,
+      "min": 0.0,
+      "max": 3.0,
+      "desc": "纸粗糙度贴图的倍数"
+    },
+    "paper_tile": {
+      "value": 0.15,
+      "min": 0.02,
+      "max": 2.0,
+      "desc": "纸贴图覆盖多少米"
+    },
+    "source": {
+      "value": 0.0,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "贴图来源（T023，D088）：0 = 程序化生成，1 = CC0 素材（ambientCG；薯条没有素材，两档都用程序化）"
+    },
+    "stripe_duty": {
+      "value": 0.35,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "条纹占一个周期的比例（0 = 没有条纹）"
+    },
+    "stripe_mm": {
+      "value": 18.0,
+      "min": 2.0,
+      "max": 100.0,
+      "desc": "纸盒竖条纹的周期 mm"
+    },
+    "tray_inside": {
+      "value": [
+        0.93,
+        0.91,
+        0.86
+      ],
+      "desc": "纸盒里面（白纸）的颜色"
+    },
+    "tray_stripe": {
+      "value": [
+        0.97,
+        0.93,
+        0.8
+      ],
+      "desc": "纸盒外面竖条纹的颜色（底色是 fries.tray_color）"
+    },
+    "wet_cover": {
+      "value": 0.85,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "全湿时汤膜盖住铝箔的程度：1 = 完全看不到金属，只剩汤膜"
+    }
+  },
   "boxtest": {
     "bump_time": {
       "value": 0.4,

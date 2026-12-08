@@ -12,7 +12,9 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtx/quaternion.hpp>
 
+#include "box/materials.h"
 #include "core/metrics.h"
+#include "core/paths.h"
 #include "core/tuning.h"
 #include "gfx/color.h"
 
@@ -158,6 +160,49 @@ BoxScene::BoxScene() {
     tu.def("boxview.env_size", 128.0, 16.0, 512.0, "箱内环境图的边长（T020）");
     tu.def("boxview.rough", 0.6, 0.045, 1.0, "箱壁、箱底（干）、纸盒、薯条的粗糙度（T019；铝箔等写实材质留给材质卡）");
     tu.def("boxview.bowl_rough", 0.25, 0.045, 1.0, "白瓷碗的粗糙度（T019）：釉面比较光滑");
+    // T023 箱内材质：颜色、粗糙度、法线逐像素从贴图读。贴图来源两种（D088）：程序化生成 / CC0 素材（assets/textures/）
+    //   每种材料都有 *_tile（一张贴图覆盖多少米）、*_normal（法线贴图强度）、*_rough（粗糙度贴图的倍数）
+    tu.def("boxmat.enabled", 1.0, 0.0, 1.0, "1 = 箱内用贴图材质（T023）；0 = 退回 T019 的纯色（boxview.rough、bowl_rough 起作用）");
+    tu.def("boxmat.source", 0.0, 0.0, 1.0, "贴图来源（T023，D088）：0 = 程序化生成，1 = CC0 素材（ambientCG；薯条没有素材，两档都用程序化）");
+    tu.def("boxmat.foil_set", 0.0, 0.0, 1.0, "CC0 铝箔用哪一套：0 = Foil002（褶皱细密），1 = Foil003（褶皱大而平）");
+    tu.defColor("boxmat.foil_color", {0.96, 0.96, 0.97}, "铝箔的颜色 = 金属的 F0（sRGB；铝的实测反射率约 0.91–0.92，线性）");
+    tu.def("boxmat.foil_tile", 0.25, 0.02, 2.0, "铝箔贴图覆盖多少米：越小褶皱越密");
+    tu.def("boxmat.foil_normal", 1.0, 0.0, 4.0, "铝箔褶皱的法线强度：越大反射越碎");
+    tu.def("boxmat.foil_rough", 1.0, 0.0, 3.0, "铝箔粗糙度贴图的倍数");
+    // T023 第二版（人看过对比图：程序化的好看，但金属感太重；给了两张保温袋参考图）：保温袋铝膜，参数从参考图的纹理分析拟合
+    tu.def("boxmat.foil_style", 1.0, 0.0, 1.0, "程序化铝箔的样式：0 = 揉皱的厨房铝箔（T023 第一版），1 = 保温袋铝膜（竖肋 + 麻点，按参考图拟合）");
+    tu.def("boxmat.foil_metal", 0.8, 0.0, 1.0, "铝箔的金属度：1 = 纯金属（只反射环境，像镜子）；小一些 = 掺进漫反射（铝膜很薄、表面有比贴图还细的起伏），金属感弱、更亮");
+    tu.def("boxmat.foil_rib_mm", 3.0, 0.5, 20.0, "保温袋铝膜：竖肋的周期 mm（参考图拟合约 3）；foil_tile 只决定多大一块才重复");
+    tu.def("boxmat.foil_rib_bw", 0.03, 0.005, 0.5, "竖肋的频率相对带宽：越小越整齐，越大越乱（参考图拟合 0.03）");
+    tu.def("boxmat.foil_rib_long_mm", 15.0, 1.0, 100.0, "长肋沿竖直方向的相关长度 mm：一道肋大约多长开始走样（参考图 9–28）");
+    tu.def("boxmat.foil_rib_short_mm", 1.0, 0.2, 10.0, "短碎纹沿竖直方向的相关长度 mm（参考图 0.7–1.4）");
+    tu.def("boxmat.foil_rib_long_share", 0.83, 0.0, 1.0, "肋纹里长肋占的比例（参考图 0.82–0.84）");
+    tu.def("boxmat.foil_rib_slope", 0.3, 0.0, 1.0, "竖肋的起伏（RMS 坡度）：越大反光越碎、明暗对比越强（和麻点 1 : 1.5 时麻点占比和参考图一样）");
+    tu.def("boxmat.foil_speck_mm", 0.8, 0.2, 5.0, "麻点（细碎小皱）的尺度 mm（参考图约 0.7–1.0）");
+    tu.def("boxmat.foil_speck_slope", 0.45, 0.0, 1.0, "麻点的起伏（RMS 坡度）");
+    tu.def("boxmat.foil_wave_mm", 12.0, 2.0, 100.0, "大褶皱（横着的一条条鼓包）的尺度 mm（参考图目测，没有拟合）");
+    tu.def("boxmat.foil_wave_slope", 0.06, 0.0, 0.5, "大褶皱的起伏（RMS 坡度）");
+    tu.def("boxmat.foil_rough_base", 0.3, 0.02, 1.0, "保温袋铝膜底子的粗糙度；远处按褶皱自动变粗（粗糙度 mip 链），不会远看成镜子");
+    tu.def("boxmat.wet_cover", 0.85, 0.0, 1.0, "全湿时汤膜盖住铝箔的程度：1 = 完全看不到金属，只剩汤膜");
+    tu.defColor("boxmat.bowl_color", {0.96, 0.95, 0.92}, "瓷碗釉面的颜色（sRGB）");
+    tu.def("boxmat.bowl_tile", 0.2, 0.02, 2.0, "瓷碗贴图覆盖多少米");
+    tu.def("boxmat.bowl_normal", 1.0, 0.0, 4.0, "瓷碗釉面起伏（橘皮）的法线强度");
+    tu.def("boxmat.bowl_rough", 1.0, 0.0, 3.0, "瓷碗粗糙度贴图的倍数");
+    tu.defColor("boxmat.band_color", {0.16, 0.30, 0.62}, "碗沿下装饰色带的颜色（sRGB）");
+    tu.def("boxmat.band_below_mm", 7.0, 0.0, 40.0, "色带中心在碗沿下方多少 mm");
+    tu.def("boxmat.band_mm", 4.0, 0.0, 20.0, "色带宽度 mm（0 = 没有色带）");
+    tu.defColor("boxmat.tray_stripe", {0.97, 0.93, 0.80}, "纸盒外面竖条纹的颜色（底色是 fries.tray_color）");
+    tu.defColor("boxmat.tray_inside", {0.93, 0.91, 0.86}, "纸盒里面（白纸）的颜色");
+    tu.def("boxmat.stripe_mm", 18.0, 2.0, 100.0, "纸盒竖条纹的周期 mm");
+    tu.def("boxmat.stripe_duty", 0.35, 0.0, 1.0, "条纹占一个周期的比例（0 = 没有条纹）");
+    tu.def("boxmat.paper_tile", 0.15, 0.02, 2.0, "纸贴图覆盖多少米");
+    tu.def("boxmat.paper_normal", 1.0, 0.0, 4.0, "纸纤维的法线强度");
+    tu.def("boxmat.paper_rough", 1.0, 0.0, 3.0, "纸粗糙度贴图的倍数");
+    tu.def("boxmat.fry_variation", 0.12, 0.0, 0.5, "每根薯条颜色深浅的随机差异（±比例；按编号算，只影响画面）");
+    tu.def("boxmat.fry_tip_dark", 0.72, 0.2, 1.0, "薯条两头炸得更深：最尖端的颜色倍数");
+    tu.def("boxmat.fry_tile", 0.03, 0.005, 0.5, "薯条表面贴图覆盖多少米");
+    tu.def("boxmat.fry_normal", 1.0, 0.0, 4.0, "薯条表面竖纹、小坑的法线强度");
+    tu.def("boxmat.fry_rough", 1.0, 0.0, 3.0, "薯条粗糙度贴图的倍数");
     // T021 箱内阴影：主光（方向光）配一张独立的阴影图，正交投影罩住整个箱子；补光不投影子
     tu.def("boxview.shadow_enabled", 1.0, 0.0, 1.0, "1 = 箱内的灯投影子（T021）：碗、纸盒、薯条、箱壁投在箱底、碗和汤面上");
     tu.def("boxview.shadow_size", 2048.0, 256.0, 4096.0, "箱内阴影图边长（纹素，T021）。箱子约 0.75 m 见方，2048 时一个纹素约 0.4 mm");
@@ -562,6 +607,8 @@ void BoxScene::initGL() {
     m_floorShader.load("shaders/lambert.vert", "shaders/box_floor.frag");  // 箱底复用 lambert 的顶点着色器
     m_borderShader.load("shaders/warn_border.vert", "shaders/warn_border.frag");
     m_envShader.load("shaders/sky.vert", "shaders/ibl/box_env.frag");  // T020
+    m_matShader.load("shaders/box_mat.vert", "shaders/box_mat.frag");  // T023
+    initMaterials();
     glCreateVertexArrays(1, &m_emptyVao);
     std::vector<gfx::Vertex> v;
     std::vector<uint32_t> i;
@@ -572,6 +619,116 @@ void BoxScene::initGL() {
     i.clear();
     addLathe([](float s) { return glm::vec4(s, 0.0f, 0.0f, 1.0f); }, 48, 1, v, i);
     m_disc.create(v, i);
+}
+
+// ---- T023：箱内材质 ----
+// 程序化贴图在 CPU 上生成一次（512²，带固定种子，每次启动都一样），CC0 素材从 assets/textures/ 读。
+// 两套都上传成 GL 纹理常驻显存，boxmat.source 切换时只是换绑哪一套，不用重新生成。
+void BoxScene::initMaterials() {
+    constexpr int kSize = 512;
+    const auto t0 = std::chrono::steady_clock::now();
+    // 铝箔单独生成（updateProcFoil：它的参数能在 F1 里改，改了要重新生成）
+    const materials::MaterialImages proc[kMatCount] = {
+        materials::MaterialImages{}, materials::makePorcelain(kSize, 23u),
+        materials::makePaper(kSize, 37u), materials::makeFries(kSize, 41u)};
+    for (int k = 0; k < kMatCount; ++k) {
+        if (!proc[k].normal.valid()) continue;
+        if (proc[k].albedo.valid()) m_procTex[k].albedo.create(proc[k].albedo, true);
+        m_procTex[k].normal.create(proc[k].normal, false);
+        m_procTex[k].rough.create(proc[k].roughness, false);
+    }
+    gfx::Image white;
+    white.width = white.height = 1;
+    white.channels = 3;
+    white.data = {255, 255, 255};
+    m_white.create(white, true);
+    updateProcFoil();
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    std::fprintf(stderr, "[INFO] 箱内材质：程序化贴图 4 种 × %d²，生成 + 上传 %.0f ms\n", kSize, ms);
+    // CC0 素材在第一次切到 boxmat.source = 1 时才读（renderTo），平时启动不多花时间；薯条没有素材
+}
+
+void BoxScene::updateProcFoil() {
+    const auto& tu = core::Tuning::instance();
+    const int style = tu.f("boxmat.foil_style") > 0.5 ? 1 : 0;
+    materials::BagFoilParams p;
+    p.texMm = static_cast<float>(tu.f("boxmat.foil_tile") * 1000.0);
+    p.ribMm = static_cast<float>(tu.f("boxmat.foil_rib_mm"));
+    p.ribBandwidth = static_cast<float>(tu.f("boxmat.foil_rib_bw"));
+    p.ribLongMm = static_cast<float>(tu.f("boxmat.foil_rib_long_mm"));
+    p.ribShortMm = static_cast<float>(tu.f("boxmat.foil_rib_short_mm"));
+    p.ribLongShare = static_cast<float>(tu.f("boxmat.foil_rib_long_share"));
+    p.ribSlope = static_cast<float>(tu.f("boxmat.foil_rib_slope"));
+    p.speckMm = static_cast<float>(tu.f("boxmat.foil_speck_mm"));
+    p.speckSlope = static_cast<float>(tu.f("boxmat.foil_speck_slope"));
+    p.waveMm = static_cast<float>(tu.f("boxmat.foil_wave_mm"));
+    p.waveSlope = static_cast<float>(tu.f("boxmat.foil_wave_slope"));
+    p.roughness = static_cast<float>(tu.f("boxmat.foil_rough_base"));
+    const float strength = static_cast<float>(tu.f("boxmat.foil_normal"));
+    if (style == m_foilStyleBuilt && (style == 0 || (p == m_foilParams && strength == m_foilStrengthBuilt))) return;
+    constexpr int kSize = 512;
+    const auto t0 = std::chrono::steady_clock::now();
+    MatTextures& t = m_procTex[kFoil];
+    if (style == 0) {
+        const materials::MaterialImages m = materials::makeFoil(kSize, 11u);
+        t.normal.create(m.normal, false);
+        t.rough.create(m.roughness, false);
+    } else {
+        const materials::MaterialImages m = materials::makeBagFoil(kSize, 11u, p);
+        t.normal.create(m.normal, false);
+        t.rough.create(m.roughness, false);
+        // 粗糙度的 mip 不让 GPU 自动平均，换成「这一级覆盖范围内褶皱的坡度方差」加进去的版本
+        const std::vector<gfx::Image> mips = materials::roughnessMips(m.normal, m.roughness, strength);
+        for (size_t k = 0; k < mips.size(); ++k) t.rough.setLevel(static_cast<int>(k) + 1, mips[k]);
+    }
+    m_foilStyleBuilt = style;
+    m_foilParams = p;
+    m_foilStrengthBuilt = strength;
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    std::fprintf(stderr, "[INFO] 箱内材质：程序化铝箔（%s）%d²，生成 %.0f ms\n", style ? "保温袋铝膜" : "揉皱铝箔", kSize, ms);
+}
+
+void BoxScene::loadCc0(MatKind kind, const std::string& name) {
+    MatTextures& t = m_cc0Tex[kind];
+    // 和 shaders/、config/ 一样相对项目根目录（--root；试玩包里是 exe 所在目录），不依赖当前工作目录
+    const std::string base = core::projectPath("assets/textures/" + name + "/" + name + "_1K-JPG_");
+    const gfx::Image color = gfx::loadImage(base + "Color.jpg", 3);
+    const gfx::Image normal = gfx::loadImage(base + "NormalGL.jpg", 3);
+    const gfx::Image rough = gfx::loadImage(base + "Roughness.jpg", 1);
+    if (!normal.valid() || !rough.valid()) {
+        t.normal.destroy();
+        t.rough.destroy();
+        std::fprintf(stderr, "[WARN] 读不到 CC0 贴图 %s*.jpg，这种材料退回程序化贴图\n", base.c_str());
+        return;
+    }
+    if (color.valid()) t.albedo.create(color, true);
+    t.normal.create(normal, false);
+    t.rough.create(rough, false);
+    std::fprintf(stderr, "[INFO] 箱内材质：读入 CC0 贴图 %s（%d×%d）\n", name.c_str(), normal.width, normal.height);
+}
+
+bool BoxScene::matOn() const {
+    return core::Tuning::instance().f("boxmat.enabled") > 0.5 && m_matShader.loaded() && m_white.valid();
+}
+
+void BoxScene::bindMaterial(gfx::Shader& sh, MatKind kind) const {
+    const auto& tu = core::Tuning::instance();
+    static const char* kPrefix[kMatCount] = {"boxmat.foil", "boxmat.bowl", "boxmat.paper", "boxmat.fry"};
+    const bool cc0 = tu.f("boxmat.source") > 0.5 && m_cc0Tex[kind].valid();
+    const MatTextures& t = cc0 ? m_cc0Tex[kind] : m_procTex[kind];
+    (t.albedo.valid() ? t.albedo : m_white).bind(1);
+    t.normal.bind(2);
+    t.rough.bind(3);
+    const std::string p = kPrefix[kind];
+    sh.set("uMaterial", static_cast<float>(kind));
+    sh.set("uObjSpace", kind == kFries ? 1.0f : 0.0f);
+    sh.set("uTile", static_cast<float>(tu.f(p + "_tile")));
+    sh.set("uNormalStrength", static_cast<float>(tu.f(p + "_normal")));
+    sh.set("uRoughScale", static_cast<float>(tu.f(p + "_rough")));
+    const char* colorKey = kind == kFoil ? "boxmat.foil_color" : kind == kPorcelain ? "boxmat.bowl_color"
+                         : kind == kPaper ? "fries.tray_color" : "fries.color";
+    sh.set("uColor", toVec3(tu.color(colorKey)));
+    if (kind == kFoil) sh.set("uFoilMetal", static_cast<float>(tu.f("boxmat.foil_metal")));
 }
 
 // 溢出预警（T008）：在箱子画面的最上层叠一圈红色边框。
@@ -661,15 +818,19 @@ void BoxScene::updateEnv(const BoxGeometry& g) {
 }
 
 void BoxScene::drawSolids(const BoxGeometry& g, double alpha, bool shadowPass) {
-    // 调用前 m_lambert 已经 use()、设好 uViewProj（主 pass 还设好了灯光）
+    // 调用前 solidShader() 已经 use()、设好 uViewProj（主 pass 还设好了灯光）。
+    // T023：boxmat.enabled 时用材质着色器 box_mat，每种东西先 bindMaterial 换贴图；关着时和 T019 一样用 lambert 纯色
     const auto& tu = core::Tuning::instance();
+    const bool mat = matOn();
+    gfx::Shader& sh = mat ? m_matShader : m_lambert;
     auto box = [&](const glm::vec3& c, const glm::vec3& s, const glm::vec3& color) {
-        m_lambert.set("uModel", glm::translate(glm::mat4(1.0f), c) * glm::scale(glm::mat4(1.0f), s));
-        m_lambert.set("uColor", color);
+        sh.set("uModel", glm::translate(glm::mat4(1.0f), c) * glm::scale(glm::mat4(1.0f), s));
+        if (!mat) sh.set("uColor", color);  // 材质着色器的颜色由 bindMaterial 给
         m_cube.draw();
     };
     // ---- 箱壁（没有盖子）。靠相机的后壁在主 pass 里最后半透明地画（剖开给人看的那面）；
     //      阴影 pass 里默认也不画它：灯在后上方，它的影子会盖住靠近相机的半个箱子（boxview.shadow_back_wall）----
+    if (mat) bindMaterial(sh, kFoil);
     const float W = g.innerWidth, H = g.innerHeight, T = kWallThickness;
     const float hw = 0.5f * W;
     box({-hw - 0.5f * T, 0.0f, 0.0f}, {T, H, W + 2 * T}, kWallColor);  // 左
@@ -678,16 +839,37 @@ void BoxScene::drawSolids(const BoxGeometry& g, double alpha, bool shadowPass) {
     if (shadowPass && tu.f("boxview.shadow_back_wall") > 0.5) box({0.0f, 0.0f, hw + 0.5f * T}, {W, H, T}, kWallColor);  // 后
 
     // ---- 碗 ----
-    m_lambert.set("uModel", glm::mat4(1.0f));
-    m_lambert.set("uColor", kBowlColor);
-    m_lambert.set("uRoughness", static_cast<float>(tu.f("boxview.bowl_rough")));
+    sh.set("uModel", glm::mat4(1.0f));
+    if (mat) {
+        bindMaterial(sh, kPorcelain);
+        // 色带：碗沿（内壁最高处 = 碗底 + 碗深）往下 band_below_mm
+        sh.set("uBandColor", toVec3(tu.color("boxmat.band_color")));
+        sh.set("uBandY", g.bowlBottomY() + g.bowlDepth - static_cast<float>(tu.f("boxmat.band_below_mm") * 1e-3));
+        sh.set("uBandHalf", static_cast<float>(0.5 * tu.f("boxmat.band_mm") * 1e-3));
+    } else {
+        sh.set("uColor", kBowlColor);
+        sh.set("uRoughness", static_cast<float>(tu.f("boxview.bowl_rough")));
+    }
     m_bowl.draw();
-    m_lambert.set("uRoughness", static_cast<float>(tu.f("boxview.rough")));
+    if (!mat) sh.set("uRoughness", static_cast<float>(tu.f("boxview.rough")));
 
     // ---- 纸盒和薯条（T007）：都是不透明的，在半透明的汤和后壁之前画 ----
     const glm::vec3 trayColor = toVec3(tu.color("fries.tray_color"));
-    for (const FriesAabb& a : friesTrayPieces(m_fries.layout()))
-        box(glm::vec3(0.5 * (a.min + a.max)), glm::vec3(a.max - a.min), trayColor);
+    const std::vector<FriesAabb> tray = friesTrayPieces(m_fries.layout());
+    if (mat && !tray.empty()) {
+        bindMaterial(sh, kPaper);
+        glm::dvec3 lo = tray[0].min, hi = tray[0].max;
+        for (const FriesAabb& a : tray) {
+            lo = glm::min(lo, a.min);
+            hi = glm::max(hi, a.max);
+        }
+        sh.set("uTrayCenter", glm::vec3(0.5 * (lo + hi)));
+        sh.set("uStripeColor", toVec3(tu.color("boxmat.tray_stripe")));
+        sh.set("uInsideColor", toVec3(tu.color("boxmat.tray_inside")));
+        sh.set("uStripePeriod", static_cast<float>(tu.f("boxmat.stripe_mm") * 1e-3));
+        sh.set("uStripeDuty", static_cast<float>(tu.f("boxmat.stripe_duty")));
+    }
+    for (const FriesAabb& a : tray) box(glm::vec3(0.5 * (a.min + a.max)), glm::vec3(a.max - a.min), trayColor);
     if (!m_capsule.valid() || m_capsuleRadius != m_fries.radius() || m_capsuleHalfLen != m_fries.halfLength()) {
         std::vector<gfx::Vertex> v;
         std::vector<uint32_t> i;
@@ -696,7 +878,15 @@ void BoxScene::drawSolids(const BoxGeometry& g, double alpha, bool shadowPass) {
         m_capsuleRadius = m_fries.radius();
         m_capsuleHalfLen = m_fries.halfLength();
     }
-    m_lambert.set("uColor", toVec3(tu.color("fries.color")));
+    const glm::vec3 fryColor = toVec3(tu.color("fries.color"));
+    const float variation = static_cast<float>(tu.f("boxmat.fry_variation"));
+    if (mat) {
+        bindMaterial(sh, kFries);
+        sh.set("uHalfLen", static_cast<float>(m_fries.halfLength()));
+        sh.set("uTipDark", static_cast<float>(tu.f("boxmat.fry_tip_dark")));
+    } else {
+        sh.set("uColor", fryColor);
+    }
     const auto& curr = m_fries.bodies();
     const auto& prev = m_fries.prevBodies();
     for (size_t k = 0; k < curr.size(); ++k) {
@@ -705,7 +895,16 @@ void BoxScene::drawSolids(const BoxGeometry& g, double alpha, bool shadowPass) {
         const FriesBody& b0 = k < prev.size() ? prev[k] : b1;
         const glm::vec3 pos(glm::mix(b0.pos, b1.pos, alpha));
         const glm::quat rot(glm::slerp(b0.rot, b1.rot, alpha));
-        m_lambert.set("uModel", glm::translate(glm::mat4(1.0f), pos) * glm::toMat4(rot));
+        const glm::mat4 r = glm::toMat4(rot);
+        sh.set("uModel", glm::translate(glm::mat4(1.0f), pos) * r);
+        if (mat) {
+            // 每根薯条深浅不一（T023）：按编号算一个 −1..1 的数（不用随机数发生器，只影响画面）。
+            // 深的那几根同时偏褐：蓝、绿分量降得更多
+            const float h = std::fmod(std::sin(static_cast<float>(k) * 12.9898f + 4.1414f) * 43758.5453f, 1.0f);
+            const float d = variation * (2.0f * std::fabs(h) - 1.0f);
+            sh.set("uColor", glm::clamp(fryColor * glm::vec3(1.0f + d, 1.0f + 1.3f * d, 1.0f + 2.0f * d), 0.0f, 1.0f));
+            sh.set("uNormalMat", r);  // 只有旋转：法线矩阵就是旋转本身
+        }
         m_capsule.draw();
     }
 }
@@ -719,9 +918,10 @@ void BoxScene::renderShadowMap(const BoxGeometry& g, double alpha) {
     // 只有主光投影子：站在主光的方向上看箱子，只写深度
     const gfx::ShadowFrustum f = gfx::directionalShadow(boxLightDir(), glm::vec3(0.0f), radius, size, radius + 0.1f, radius + 0.1f);
     if (!m_shadowMap.begin(size)) return;
-    m_lambert.use();
-    m_lambert.set("uViewProj", f.viewProj);
-    gfx::setShadowUniforms(m_lambert, m_shadowU, true);  // 片元着色器直接返回，只写深度
+    gfx::Shader& sh = solidShader();  // T023：和主 pass 用同一个着色器（材质着色器的阴影 pass 也只写深度）
+    sh.use();
+    sh.set("uViewProj", f.viewProj);
+    gfx::setShadowUniforms(sh, m_shadowU, true);  // 片元着色器直接返回，只写深度
     glEnable(GL_DEPTH_TEST);
     drawSolids(g, alpha, true);  // 汤是半透明的，不画进阴影图
 
@@ -739,6 +939,21 @@ void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
     m_stainGL.apply(m_stain);  // 先把这段时间洒的汤画进湿痕纹理（会改变绑定的帧缓冲，所以在绑定 HDR 画布之前）
     const auto& tu = core::Tuning::instance();
     const BoxGeometry g = readGeometry();
+
+    if (matOn()) updateProcFoil();  // T023：程序化铝箔的参数在 F1 里改了就重新生成
+    // T023：切到 CC0 素材时按需读图（铝箔那一套跟着 boxmat.foil_set 换）
+    if (matOn() && tu.f("boxmat.source") > 0.5) {
+        if (!m_cc0Loaded) {
+            m_cc0Loaded = true;
+            loadCc0(kPorcelain, "Porcelain001");
+            loadCc0(kPaper, "Paper001");
+        }
+        const int set = tu.f("boxmat.foil_set") > 0.5 ? 1 : 0;
+        if (set != m_foilSetLoaded) {
+            m_foilSetLoaded = set;
+            loadCc0(kFoil, set ? "Foil003" : "Foil002");
+        }
+    }
 
     // 碗的参数在面板里改了 → 重建网格（只在变化时发生）
     if (!m_bowl.valid() || g.bowlRadius != m_bowlBuiltFor.bowlRadius || g.bowlDepth != m_bowlBuiltFor.bowlDepth ||
@@ -804,13 +1019,29 @@ void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
             m_floorShader.set("uDarken", static_cast<float>(tu.f("stain.darken")));
             m_floorShader.set("uTint", static_cast<float>(tu.f("stain.tint")));
             m_floorShader.set("uWetRough", static_cast<float>(tu.f("stain.wet_rough")));
+            // T023：箱底铺铝箔，湿痕是盖在铝箔上的一层汤膜
+            const bool foil = matOn();
+            m_floorShader.set("uFoil", foil ? 1.0f : 0.0f);
+            if (foil) {
+                bindMaterial(m_floorShader, kFoil);
+                m_floorShader.set("uFoilColor", toVec3(tu.color("boxmat.foil_color")));
+                m_floorShader.set("uWetCover", static_cast<float>(tu.f("boxmat.wet_cover")));
+            }
             glBindTextureUnit(0, m_stainGL.texture());
             m_cube.draw();
             m_lambert.use();
         } else {
             box(floorCenter, floorSize, kFloorColor);
         }
-        drawSolids(g, alpha, false);  // 左右前三面箱壁、碗、纸盒、薯条（T021：和阴影 pass 共用）
+        // 左右前三面箱壁、碗、纸盒、薯条（T021：和阴影 pass 共用）。T023：材质开着时换成 box_mat，同样设好相机和灯光
+        if (matOn()) {
+            m_matShader.use();
+            m_matShader.set("uViewProj", viewProj);
+            setBoxLights(m_matShader, m_camera.eye);
+            m_matShader.set("uFogColor", clear);
+        }
+        drawSolids(g, alpha, false);
+        m_lambert.use();
 
         bool fluidDrawn = false;
         if (tu.f("splash.ssfr") > 0.5 && useShallowWater()) {
@@ -941,6 +1172,8 @@ void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
                 glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA);
                 glDepthMask(GL_FALSE);
             }
+            // T023：这面墙不换铝箔，仍是纯色。它是半透明的「剖面」，叠在整个画面上面；
+            //   换成铝箔的话，褶皱的高光会像一层划痕玻璃一样盖在碗和汤上（试过，out/t023/dbg.png）
             box({0.0f, 0.0f, hw + 0.5f * T}, {W, H, T}, kWallColor);
             if (blend) {
                 glDepthMask(GL_TRUE);

@@ -6,6 +6,8 @@
 #include "common/color.glsl"
 #include "common/pbr.glsl"
 #include "common/shadow.glsl"
+// T023：铝箔（三平面映射 + 法线贴图）
+#include "common/material.glsl"
 
 in vec3 vWorldPos;
 in vec3 vNormal;
@@ -20,6 +22,11 @@ uniform float uSaturate;    // 液膜厚度达到它时湿度约 63%（mm）
 uniform float uDarken;      // 全湿时 albedo 乘以它
 uniform float uTint;        // 全湿时混入多少汤色
 uniform float uWetRough;    // 全湿时的粗糙度（干的是 uRoughness）
+// T023：箱底铺铝箔（uFoil = 1）。湿的地方是盖在铝箔上的一层汤膜：膜越厚，越像汤（非金属、汤色）、越平（填平了褶皱）
+uniform float uFoil;
+uniform vec3 uFoilColor;    // 铝的 F0（sRGB）
+uniform float uWetCover;    // 全湿时汤膜盖住铝箔的程度 0..1
+uniform float uFoilMetal;   // 铝箔的金属度（boxmat.foil_metal）
 
 // 值噪声：让湿痕的边缘不是完美的高斯轮廓，更像液体在粗糙表面上浸开
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -45,9 +52,23 @@ void main() {
     float rough = mix(uRoughness, uWetRough, wet);
 
     vec3 v = normalize(uCamPos - vWorldPos);
-    // T021：碗、纸盒、薯条、箱壁投在箱底的影子（主灯）；补光灯不投影子，把影子里提亮一点
     vec3 lin = srgbToLinear(albedo);
-    vec3 color = shadePbr(lin, rough, uMetallic, n, v, sunShadow(vWorldPos, n, uLightDir));
-    if (hasFill()) color += fillPbr(lin, rough, uMetallic, n, v);
+    float metallic = uMetallic;
+    vec3 ns = n;  // 着色用的法线
+    if (uFoil > 0.5) {
+        // 干：铝箔（金属，F0 = 铝的颜色，粗糙度和法线来自贴图）；湿：汤膜（非金属，汤色变暗，粗糙度 stain.wet_rough）
+        vec3 w = triWeights(n);
+        vec3 nFoil = triNormal(vWorldPos, n, w);
+        float c = clamp(wet * uWetCover, 0.0, 1.0);
+        vec3 film = srgbToLinear(uSoupColor) * uDarken;  // 汤膜的颜色：汤色，按 stain.darken 压暗（膜下是暗的金属，不是白瓷）
+        lin = mix(srgbToLinear(uFoilColor), film, c);
+        metallic = (1.0 - c) * uFoilMetal;
+        rough = mix(triRough(vWorldPos, w), uWetRough, wet);
+        ns = normalize(mix(nFoil, n, wet));  // 汤膜填平了褶皱
+        if (dot(ns, v) < 0.0) ns = normalize(ns - 1.01 * dot(ns, v) * v);
+    }
+    // T021：碗、纸盒、薯条、箱壁投在箱底的影子（主灯）；补光灯不投影子，把影子里提亮一点
+    vec3 color = shadePbr(lin, rough, metallic, ns, v, sunShadow(vWorldPos, n, uLightDir));
+    if (hasFill()) color += fillPbr(lin, rough, metallic, ns, v);
     fragColor = vec4(applyFog(color, vWorldPos), 1.0);
 }

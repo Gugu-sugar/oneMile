@@ -20,6 +20,8 @@
 #include "gfx/mesh.h"
 #include "gfx/shader.h"
 #include "gfx/shadow.h"
+#include "gfx/texture.h"
+#include "box/materials.h"
 
 namespace core {
 class Metrics;
@@ -147,6 +149,30 @@ private:
     std::array<float, 8> m_envKey{};  // 上次烘焙时的参数（变了才重烘）
     unsigned m_envProgram = 0;        // 上次烘焙时 box_env 的程序号（热重载后会变）
     gfx::Camera m_camera;
+
+    // ---- T023：箱内材质 ----
+    enum MatKind { kFoil = 0, kPorcelain, kPaper, kFries, kMatCount };
+    struct MatTextures {
+        gfx::Texture2D albedo, normal, rough;
+        bool valid() const { return normal.valid() && rough.valid(); }
+    };
+    gfx::Shader m_matShader;                       // shaders/box_mat.*
+    std::array<MatTextures, kMatCount> m_procTex;  // 程序化贴图（box::materials）
+    std::array<MatTextures, kMatCount> m_cc0Tex;   // CC0 素材（assets/textures/）；读不到的那项无效，退回程序化
+    gfx::Texture2D m_white;                        // 1×1 白：没有颜色图的材质（铝箔）用
+    int m_foilSetLoaded = -1;                      // 已加载的是哪一套 CC0 铝箔（boxmat.foil_set）
+    bool m_cc0Loaded = false;                      // 瓷、纸的 CC0 素材读过没有（第一次切到 boxmat.source = 1 时才读）
+    void initMaterials();
+    // 程序化铝箔按当前 tuning 生成；参数（样式、保温袋铝膜的各项、foil_tile、foil_normal）变了才重新生成，F1 调参即时生效
+    void updateProcFoil();
+    materials::BagFoilParams m_foilParams;  // 当前的程序化铝箔是按哪组参数生成的
+    int m_foilStyleBuilt = -1;
+    float m_foilStrengthBuilt = -1.0f;
+    void loadCc0(MatKind kind, const std::string& name);  // 读 assets/textures/<name>/ 的三张图
+    bool matOn() const;  // boxmat.enabled 且着色器、贴图都就绪
+    gfx::Shader& solidShader() { return matOn() ? m_matShader : m_lambert; }
+    // 绑定一种材质的贴图（单元 1–3）并设好它的参数（uMaterial、uColor、uTile……）
+    void bindMaterial(gfx::Shader& sh, MatKind kind) const;
 };
 
 // 碗的网格（抛物面旋转体：内壁 + 外壁 + 碗沿），法线解析计算。纯 CPU，可单元测试。
