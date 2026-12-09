@@ -346,6 +346,24 @@ BoxScene::BoxScene() {
     tu.def("stain.darken", 0.55, 0.1, 1.0, "全湿时箱底颜色乘以它：越小湿痕越暗");
     tu.def("stain.tint", 0.45, 0.0, 1.0, "全湿时混入多少汤的颜色");
     tu.def("stain.wet_rough", 0.12, 0.045, 1.0, "全湿时箱底的粗糙度（T019，PBR）：越小水光越锐、越亮（取代 T008 的 gloss、shininess）");
+    // T025 B：箱底的汤会流（虚拟管道浅水 + 层流底摩擦 + 接触角滞后，D093）
+    const FloorFilmParams ffp;
+    const FloorReliefParams rp;
+    tu.def("stain.shade", 1.0, 0.0, 1.0, "1 = 湿痕画成盖在铝箔上的一层透明的汤（T025 A：液面反光、按厚度吸收染色、边缘清楚）；0 = T008–T023 的变暗 + 变光滑（对比用）");
+    tu.def("stain.film_rough", 0.06, 0.045, 0.6, "T025 A：液面的粗糙度：越小倒影越清楚、高光越尖");
+    tu.def("stain.edge_mm", 0.03, 0.005, 0.5, "T025 A：接触线：液膜厚度过了它才算盖上一层汤（mm）；越大湿痕边缘越往里缩");
+    tu.def("stain.film_flatten", 0.7, 0.0, 1.0, "T025 A：汤填平铝箔褶皱的程度：积水里看到的铝箔更平、闪点更少（0 = 和干的一样皱）");
+    tu.def("stain.residue", 0.5, 0.0, 1.0, "T025 A：只剩一层薄膜的地方留多少汤色（汤里的油和汤料）：0 = 薄膜几乎完全透明，只看得到反光");
+    tu.def("stain.flow", 1.0, 0.0, 1.0, "1 = 箱底的汤在等效重力下流动（T025）；0 = 落在哪就留在哪（T022a，旧回放的 stain.* 逐字节相同）");
+    tu.def("stain.flow_grid", 96.0, 32.0, 256.0, "箱底液膜网格每边几格（按 R 生效）：96 约 4 mm 一格；128 更细，但大片积水流动时每步约 0.6 ms（96 约 0.26 ms）");
+    tu.def("stain.viscosity", ffp.nu * 1e6, 0.5, 50.0, "汤的运动粘度 mm²/s（水 1，清汤 1.5–3）：越大流得越慢、流过的地方留的膜越厚");
+    tu.def("stain.pin_mm", ffp.hPin * 1e3, 0.01, 1.0, "后退门槛 mm：汤流走后原地至少留这么厚的一层（湿痕不会消失）");
+    tu.def("stain.advance_mm", ffp.hAdv * 1e3, 0.1, 6.0, "前进门槛 mm：往干的地方爬，前沿要攒到这么厚。一摊汤停下时平均约它的一半厚：越大一摊越小越厚");
+    tu.def("stain.relief_mm", rp.rms * 1e3, 0.0, 5.0, "箱底起伏（软袋底凹凸不平）的均方根 mm，按 R 生效；0 = 平地");
+    tu.def("stain.relief_cm", rp.scale * 100.0, 1.0, 20.0, "箱底起伏的尺度 cm（一个鼓包大概多宽），按 R 生效");
+    tu.def("stain.relief_sag_mm", rp.sag * 1e3, -5.0, 5.0, "箱底中间比四角低多少 mm（正 = 中间下凹，汤往中间流），按 R 生效");
+    tu.def("stain.pin_var", rp.pinVar, 0.0, 1.5, "表面不均匀：各处前进门槛的相对起伏（0 = 处处一样，边缘会沿网格方向变方；越大边缘越弯曲），按 R 生效");
+    tu.def("stain.pin_cm", rp.pinScale * 100.0, 0.3, 5.0, "表面不均匀的尺度 cm，按 R 生效");
     // T022 飞溅粒子：汤从碗沿洒出去时是大小不一的液团（D085），在等效重力下飞出去，落到箱底摊开成湿痕（D084）、溅起小液滴
     const SplashParams sh;
     tu.def("splash.aplus", 1.0, 0.0, 1.0, "A+ 连续出流与弱邻域相互作用；0 保留 D085/D086 旧模拟（切换后 R 重置）");
@@ -400,6 +418,10 @@ BoxScene::~BoxScene() {
         std::fprintf(stderr, "[INFO] 飞溅粒子统计：从碗沿共出 %lld 个（液团、液膜上的点或 A+ 采样点）、%lld 颗溅起的液滴，液膜撕开 %lld 处，同时最多 %d 颗；模拟平均 %.1f µs/步、最慢 %.1f µs\n",
                      m_splash.blobsSpawned(), m_splash.spawned() - m_splash.blobsSpawned(), m_splash.tears(), m_splash.peakAlive(), m_splashUs / static_cast<double>(m_splashSteps),
                      m_splashUsMax);
+    if (m_filmSteps > 0)
+        std::fprintf(stderr, "[INFO] 箱底液膜统计：%d² 格，湿面积 %.1f cm²，体积 %.2f mL；模拟平均 %.1f µs/步、最慢 %.1f µs（%lld 步，平均每步 %.2f 个小步）\n",
+                     m_film.size(), m_film.wetArea() * 1e4, m_film.volume() * 1e6, m_filmUs / static_cast<double>(m_filmSteps),
+                     m_filmUsMax, m_filmSteps, static_cast<double>(m_filmSubsteps) / static_cast<double>(m_filmSteps));
 }
 
 BoxGeometry BoxScene::readGeometry() {
@@ -509,6 +531,28 @@ ContainerParams BoxScene::readContainerParams() {
     return c;
 }
 
+FloorFilmParams BoxScene::readFilmParams() {
+    const auto& tu = core::Tuning::instance();
+    FloorFilmParams p;
+    p.nu = tu.f("stain.viscosity") * 1e-6;  // mm²/s → m²/s
+    p.hPin = tu.f("stain.pin_mm") * 1e-3;
+    p.hAdv = tu.f("stain.advance_mm") * 1e-3;
+    return p;
+}
+
+FloorReliefParams BoxScene::readReliefParams() {
+    const auto& tu = core::Tuning::instance();
+    FloorReliefParams r;
+    r.rms = tu.f("stain.relief_mm") * 1e-3;
+    r.scale = tu.f("stain.relief_cm") * 1e-2;
+    r.sag = tu.f("stain.relief_sag_mm") * 1e-3;
+    r.pinVar = tu.f("stain.pin_var");
+    r.pinScale = tu.f("stain.pin_cm") * 1e-2;
+    return r;
+}
+
+bool BoxScene::flowOn() { return core::Tuning::instance().f("stain.flow") > 0.5; }
+
 StainParams BoxScene::readStainParams() {
     const auto& tu = core::Tuning::instance();
     StainParams p;
@@ -595,6 +639,33 @@ void BoxScene::resetStain() {
     // 汤从碗沿（碗内壁最低点之上 D）落到箱底（碗内壁最低点之下一个壁厚）
     m_stain.reset(0.5 * g.innerWidth, g.bowlRadius + g.bowlThickness, g.bowlDepth + g.bowlThickness);
     m_splash.reset();  // T022：空中的液滴跟着湿痕一起清掉（R 重来、面板里改了箱子尺寸）
+    resetFilm();
+}
+
+// T025：箱底液膜网格。挡住的格子 = 碗脚（和 T008 落点一样按碗口外沿半径）+ 薯条桶、三个容器、旧纸盒在箱底的占地
+void BoxScene::resetFilm() {
+    if (!flowOn()) {
+        m_film = FloorFilm{};
+        return;
+    }
+    const BoxGeometry g = readGeometry();
+    const FriesLayout& lay = m_fries.layout();
+    const std::vector<FriesAabb> tray = friesTrayPieces(lay);
+    const double keepOut = static_cast<double>(g.bowlRadius) + g.bowlThickness;
+    const double y = static_cast<double>(g.floorY()) + 1e-3;  // 箱底往上 1 mm 那一层的截面
+    const auto solid = [&](double x, double z) {
+        if (x * x + z * z < keepOut * keepOut) return true;
+        const glm::dvec3 p(x, y, z);
+        glm::dvec3 n;
+        if (lay.bucket && lay.bucket->outerDistance(p, n) < 0.0) return true;
+        for (const Frustum& f : lay.extraSolids)
+            if (f.contains(p)) return true;
+        for (const FriesAabb& a : tray)
+            if (a.min.y <= y && x >= a.min.x && x <= a.max.x && z >= a.min.z && z <= a.max.z) return true;
+        return false;
+    };
+    const int n = static_cast<int>(std::lround(core::Tuning::instance().f("stain.flow_grid")));
+    m_film.reset(n, 0.5 * g.innerWidth, readReliefParams(), solid);
 }
 
 double BoxScene::warningGap() const {
@@ -667,6 +738,21 @@ void BoxScene::step(const BoxInput& in, double dt) {
         m_splashUsMax = std::max(m_splashUsMax, us);
         ++m_splashSteps;
     }
+    // T025：这一步落到箱底的汤铺进液膜网格，再让液膜流一步。关着时照样清空「本步新斑点」
+    if (flowOn()) {
+        if (m_film.empty()) resetFilm();  // F1 里刚打开：从现在起开始流（之前落的不在网格里）
+        const auto t0 = std::chrono::steady_clock::now();
+        for (const StainSplat& s : m_stain.recent()) m_film.addSplat(s);
+        m_film.step(g, dt, readFilmParams());
+        const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+        if (m_film.lastSubsteps() > 0) {
+            m_filmUs += us;
+            m_filmUsMax = std::max(m_filmUsMax, us);
+            ++m_filmSteps;
+            m_filmSubsteps += m_film.lastSubsteps();
+        }
+    }
+    m_stain.clearRecent();
     m_warning.update(warningGap(), readWarningParams(), dt);
 }
 
@@ -695,6 +781,12 @@ void BoxScene::registerMetrics(core::Metrics& m) {
     m_cols.stainPeak = m.column("stain.peak_mm");
     m_cols.stainCx = m.column("stain.cx_cm");
     m_cols.stainCz = m.column("stain.cz_cm");
+    if (flowOn()) {  // 关着时不加列：旧回放的 CSV 逐字节相同
+        m_cols.stainMobile = m.column("stain.mobile_ml");
+        m_cols.stainSpeed = m.column("stain.speed_mm_s");
+        m_cols.stainSub = m.column("stain.substeps");
+        m_cols.stainMaxU = m.column("stain.max_speed_mm_s");
+    }
     m_cols.splashAlive = m.column("splash.alive");
     m_cols.splashSpawned = m.column("splash.spawned");
     m_cols.splashAir = m.column("splash.air_ml");
@@ -713,11 +805,23 @@ void BoxScene::writeMetrics(core::Metrics& m) const {
     m.set(m_cols.warnGap, warningGap() * 1e3);
     m.set(m_cols.warnActive, m_warning.active() ? 1.0 : 0.0);
     m.set(m_cols.warnLevel, m_warning.level());
-    m.set(m_cols.stainVolume, m_stain.volume() * 1e6);  // m³ → mL
-    m.set(m_cols.stainArea, m_stain.wetArea() * 1e4);   // m² → cm²
-    m.set(m_cols.stainPeak, m_stain.peak() * 1e3);      // m → mm
-    m.set(m_cols.stainCx, m_stain.centroid().x * 100.0);  // m → cm
-    m.set(m_cols.stainCz, m_stain.centroid().y * 100.0);
+    m.set(m_cols.stainVolume, m_stain.volume() * 1e6);  // m³ → mL（流动开着时和液膜网格的体积相等：落下来的都铺进去了）
+    if (flowOn() && !m_film.empty()) {
+        // T025：湿面积（湿过的格子，只增不减）、最厚处（现在的，不再只增不减）、重心都按流动之后的液膜算
+        m.set(m_cols.stainArea, m_film.wetArea() * 1e4);
+        m.set(m_cols.stainPeak, m_film.peak() * 1e3);
+        m.set(m_cols.stainCx, m_film.centroid().x * 100.0);
+        m.set(m_cols.stainCz, m_film.centroid().y * 100.0);
+        m.set(m_cols.stainMobile, m_film.mobileVolume(readFilmParams()) * 1e6);
+        m.set(m_cols.stainSpeed, m_film.meanSpeed() * 1e3);  // m/s → mm/s
+        m.set(m_cols.stainSub, m_film.lastSubsteps());
+        m.set(m_cols.stainMaxU, m_film.maxSpeed() * 1e3);
+    } else {
+        m.set(m_cols.stainArea, m_stain.wetArea() * 1e4);   // m² → cm²
+        m.set(m_cols.stainPeak, m_stain.peak() * 1e3);      // m → mm
+        m.set(m_cols.stainCx, m_stain.centroid().x * 100.0);  // m → cm
+        m.set(m_cols.stainCz, m_stain.centroid().y * 100.0);
+    }
     m.set(m_cols.splashAlive, m_splash.alive());
     m.set(m_cols.splashSpawned, static_cast<double>(m_splash.spawned()));
     m.set(m_cols.splashAir, m_splash.airVolume() * 1e6);  // m³ → mL
@@ -1165,6 +1269,7 @@ void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
     if (w <= 0 || h <= 0) return;
     if (!m_glTried) initGL();
     m_stainGL.apply(m_stain);  // 先把这段时间洒的汤画进湿痕纹理（会改变绑定的帧缓冲，所以在绑定 HDR 画布之前）
+    if (flowOn() && !m_film.empty()) m_stainGL.uploadFlow(m_film);  // T025
     const auto& tu = core::Tuning::instance();
     const BoxGeometry g = readGeometry();
 
@@ -1247,6 +1352,14 @@ void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
             m_floorShader.set("uDarken", static_cast<float>(tu.f("stain.darken")));
             m_floorShader.set("uTint", static_cast<float>(tu.f("stain.tint")));
             m_floorShader.set("uWetRough", static_cast<float>(tu.f("stain.wet_rough")));
+            // T025 A：液膜着色，汤色、清澈度、散射和碗里的 SSFR 用同一组参数
+            m_floorShader.set("uShade", tu.f("stain.shade") > 0.5 ? 1.0f : 0.0f);
+            m_floorShader.set("uClarity", static_cast<float>(tu.f("soup.clarity_mm") * 1e-3));
+            m_floorShader.set("uScatter", static_cast<float>(tu.f("splash.ssfr_scatter")));
+            m_floorShader.set("uFilmRough", static_cast<float>(tu.f("stain.film_rough")));
+            m_floorShader.set("uEdgeMm", static_cast<float>(tu.f("stain.edge_mm")));
+            m_floorShader.set("uResidue", static_cast<float>(tu.f("stain.residue")));
+            m_floorShader.set("uFlatten", static_cast<float>(tu.f("stain.film_flatten")));
             // T023：箱底铺铝箔，湿痕是盖在铝箔上的一层汤膜
             const bool foil = matOn();
             m_floorShader.set("uFoil", foil ? 1.0f : 0.0f);
@@ -1256,6 +1369,10 @@ void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
                 m_floorShader.set("uWetCover", static_cast<float>(tu.f("boxmat.wet_cover")));
             }
             glBindTextureUnit(0, m_stainGL.texture());
+            // T025：流动开着时，液膜厚度改读流动网格（单元 4）
+            const bool flow = flowOn() && !m_film.empty() && m_stainGL.flowTexture();
+            m_floorShader.set("uFlowOn", flow ? 1.0f : 0.0f);
+            if (flow) glBindTextureUnit(4, m_stainGL.flowTexture());
             m_cube.draw();
             m_lambert.use();
         } else {

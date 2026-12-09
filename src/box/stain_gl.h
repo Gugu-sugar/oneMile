@@ -1,4 +1,5 @@
 #pragma once
+#include "box/floor_film.h"
 #include "box/stain.h"
 #include "gfx/shader.h"
 
@@ -20,6 +21,9 @@ public:
     // 把 Stain 排队的斑点画进纹理，并清空队列。调用后绑定的帧缓冲和视口都变了，调用方要自己重新绑定
     void apply(Stain& stain);
     unsigned texture() const { return m_tex; }
+    // T025：箱底液膜流动网格的水深（mm）上传成一张 N×N 的 R32F 纹理；液膜没变就不传
+    void uploadFlow(const FloorFilm& film);
+    unsigned flowTexture() const { return m_flowTex; }
 
     static constexpr int kSize = 512;
 
@@ -28,6 +32,10 @@ private:
 
     gfx::Shader m_splat;
     unsigned m_tex = 0, m_fbo = 0, m_vao = 0;
+    unsigned m_flowTex = 0;
+    int m_flowSize = 0;
+    unsigned m_flowVersion = ~0u;
+    std::vector<float> m_flowBuf;
     unsigned m_generation = 0;
     bool m_tried = false;
 };

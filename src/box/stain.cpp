@@ -23,6 +23,7 @@ void Stain::reset(double halfWidth, double keepOut, double fallHeight) {
     m_binToPending.assign(static_cast<size_t>(m_bins) * m_bins, -1);
     m_usedBins.clear();
     m_pending.clear();
+    m_recent.clear();
     ++m_generation;
 }
 
@@ -73,6 +74,7 @@ void Stain::depositAt(const glm::dvec2& pos, const glm::dvec2& vel, double volum
     m_moment += pos * volume;
     addToGrid(s);
     enqueue(s);
+    m_recent.push_back(s);
 }
 
 // 二维高斯斑点：厚度 w(a, b) = V / (2π·σ_沿·σ_横) · exp(−a²/(2σ_沿²) − b²/(2σ_横²))

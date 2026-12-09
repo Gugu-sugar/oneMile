@@ -11,6 +11,7 @@
 #include "box/splash.h"
 #include "box/splash_gl.h"
 #include "box/fluid_surface_gl.h"
+#include "box/floor_film.h"
 #include "box/stain.h"
 #include "box/stain_gl.h"
 #include "gfx/camera.h"
@@ -89,6 +90,10 @@ public:
     static FriesLayout readFriesLayout();  // T024：box.layout = 1 时带上薯条桶和三个容器
     static ContainerParams readContainerParams();
     static StainParams readStainParams();
+    static FloorFilmParams readFilmParams();      // T025：箱底液膜的流动
+    static FloorReliefParams readReliefParams();  // T025：箱底起伏
+    static bool flowOn();                         // stain.flow
+    const FloorFilm& floorFilm() const { return m_film; }
     static SplashParams readSplashParams();
     SplashWorld splashWorld() const;  // 液滴能碰到的箱壁、碗、纸盒（T022）
     const Splash& splash() const { return m_splash; }
@@ -98,6 +103,7 @@ private:
     FluidSurfaceGL m_fluidSurface;
     void initGL();
     void resetStain();
+    void resetFilm();  // T025：按当前的箱子、容器、起伏参数重建箱底液膜网格（清空）
     // T019：画在窗口上（色调映射之后，界面颜色不受曝光影响），(x, y) 是格子在窗口里的左下角
     void drawWarningBorder(int x, int y, int w, int h, double alpha);
     // T019：箱内灯光（tuning boxview.light_*，线性；T021 起主光 + 补光）设到着色器上；三个着色器共用
@@ -118,6 +124,9 @@ private:
     int m_sweGridN = 0;             // m_swe 是按多大的网格建的（soup.grid_n 变了就重建）
     Fries m_fries;
     Stain m_stain;
+    FloorFilm m_film;  // T025：箱底液膜的流动（stain.flow = 1 时才用）
+    double m_filmUs = 0.0, m_filmUsMax = 0.0;  // 流动模拟的耗时（微秒，只打日志）
+    long long m_filmSteps = 0, m_filmSubsteps = 0;
     SpillWarning m_warning;
     Splash m_splash;     // T022：飞溅的液滴
     SplashGL m_splashGL;
@@ -128,6 +137,7 @@ private:
         int friesIn = -1, friesFraction = -1, friesKe = -1, friesAwake = -1;
         int warnGap = -1, warnActive = -1, warnLevel = -1;
         int stainVolume = -1, stainArea = -1, stainPeak = -1, stainCx = -1, stainCz = -1;
+        int stainMobile = -1, stainSpeed = -1, stainSub = -1, stainMaxU = -1;  // T025：只在 stain.flow = 1 时登记
         int splashAlive = -1, splashSpawned = -1, splashAir = -1, splashLanded = -1, splashTray = -1, splashFallback = -1;
     } m_cols;
 

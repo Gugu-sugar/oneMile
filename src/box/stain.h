@@ -55,6 +55,9 @@ public:
     // ---- 给渲染用 ----
     const std::vector<StainSplat>& pending() const { return m_pending; }
     void clearPending();
+    // T025：这一步新画的斑点（箱底液膜的流动从这里取，每步取完清空）
+    const std::vector<StainSplat>& recent() const { return m_recent; }
+    void clearRecent() { m_recent.clear(); }
     unsigned generation() const { return m_generation; }  // 每次 reset 加一：渲染端据此清空纹理
     double halfWidth() const { return m_halfWidth; }
     double keepOut() const { return m_keepOut; }
@@ -81,6 +84,7 @@ private:
 
     // 渲染可能比物理慢得多：同一个小格子里的斑点合并成一块，队列长度就有上限
     std::vector<StainSplat> m_pending;
+    std::vector<StainSplat> m_recent;  // T025：本步新斑点（不合并）
     std::vector<int> m_binToPending;  // 合并格 → m_pending 的下标（-1 表示空）
     std::vector<int> m_usedBins;
     int m_bins = 0;

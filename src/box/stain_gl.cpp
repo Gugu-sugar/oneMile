@@ -10,6 +10,7 @@ constexpr float kPi = 3.14159265358979f;
 StainGL::~StainGL() {
     if (m_fbo) glDeleteFramebuffers(1, &m_fbo);
     if (m_tex) glDeleteTextures(1, &m_tex);
+    if (m_flowTex) glDeleteTextures(1, &m_flowTex);
     if (m_vao) glDeleteVertexArrays(1, &m_vao);
 }
 
@@ -70,6 +71,38 @@ void StainGL::apply(Stain& stain) {
     }
     glDisable(GL_BLEND);
     stain.clearPending();
+}
+
+// T025：流动网格很小（默认 96²），每帧整张重传也只有 72 KB；液膜没变（版本号相同）就跳过。
+// RG32F + 线性过滤：r = 水深 mm，g = 箱底起伏 b mm（A 着色用 b + h 的梯度算液面法线）；着色器里双线性插值
+void StainGL::uploadFlow(const FloorFilm& film) {
+    const int n = film.size();
+    if (n <= 0) return;
+    if (m_flowTex && m_flowSize != n) {
+        glDeleteTextures(1, &m_flowTex);
+        m_flowTex = 0;
+    }
+    if (!m_flowTex) {
+        glCreateTextures(GL_TEXTURE_2D, 1, &m_flowTex);
+        glTextureStorage2D(m_flowTex, 1, GL_RG32F, n, n);
+        glTextureParameteri(m_flowTex, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTextureParameteri(m_flowTex, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTextureParameteri(m_flowTex, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTextureParameteri(m_flowTex, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        m_flowSize = n;
+        m_flowVersion = ~0u;
+    }
+    if (film.version() == m_flowVersion) return;
+    m_flowVersion = film.version();
+    const std::vector<double>& h = film.depth();
+    const std::vector<double>& b = film.ground();
+    m_flowBuf.resize(2 * h.size());
+    for (size_t i = 0; i < h.size(); ++i) {
+        m_flowBuf[2 * i] = static_cast<float>(h[i] * 1e3);  // m → mm，和落点纹理同一个单位
+        m_flowBuf[2 * i + 1] = static_cast<float>(i < b.size() ? b[i] * 1e3 : 0.0);
+    }
+    // 第 j 行是 z = (j + ½)Δx − 半宽：纹理的 v 朝 +z，和落点纹理（斑点画在 NDC 里，y = z / 半宽）一致
+    glTextureSubImage2D(m_flowTex, 0, 0, 0, n, n, GL_RG, GL_FLOAT, m_flowBuf.data());
 }
 
 }  // namespace box

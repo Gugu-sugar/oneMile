@@ -94,6 +94,8 @@ design.md 把餐品分成三类，和下面各节的对应关系：
 - 箱底着色器：湿度越高，albedo 越暗、粗糙度越低，并带一点汤的颜色。
 - T008 实现（详见 [algorithms/stain.md](algorithms/stain.md)）：落点按等效重力下的平抛计算；另有一张 64² 的 CPU 统计网格累积同一组斑点，供 CSV 和单元测试使用，因为 GPU 纹理的更新时机取决于帧率。
 - T022 起（D084）：湿痕由飞溅液滴落地时画（落点、时刻都按液滴，见 4.3b）；`splash.enabled = 0` 时退回上面的解析平抛。
+- **T025 B 起（D093）：箱底的汤会流**。落点斑点另外铺进一张 CPU 上的 96² 液膜网格（`box::FloorFilm`），120 Hz 固定步长、按 CFL 自动分小步：和碗里的汤同一套虚拟管道浅水方程（管道里存流速），加层流薄膜的底摩擦（3ν/h²，按边界层取 h ≤ 1.5 mm，隐式）、接触角滞后（后退留 h_pin 薄膜——湿痕不会消失；往干处前进要攒到 h_adv，每格门槛带噪声）、箱底起伏 b(x, z)；碗脚和容器底面挡住。每帧把水深上传成 R32F 纹理给 `box_floor.frag`。`stain.flow = 0` 退回只增不减，旧回放逐字节相同。详见 [algorithms/stain.md](algorithms/stain.md) §7。
+- **T025 A 起：湿痕画成盖在铝箔上的一层透明的汤**（`box_floor.frag` 的 `shadeFilm`）：液面 Fresnel 反射（F0 0.02，箱内 IBL + 主灯 + 补光）+ 透过液膜按 Beer–Lambert 吸收看到铝箔 + 按汤色散射；液面法线来自 η = b + h 的梯度，薄膜贴着铝箔褶皱；吸收和高光函数抽进 `shaders/common/liquid.glsl`，和碗里的 SSFR 共用同一组参数（`soup.color`、`soup.clarity_mm`、`splash.ssfr_scatter`）。`stain.shade = 0` 退回 T023 的变暗 + 变光滑。详见 stain.md §8。
 
 ### 4.3b 飞溅粒子【定，T022，D084、D085；T022a 起默认 A+，D087】
 - **A+（D087，默认）**：上面 32 个扇区攒液团的做法只在 `splash.aplus = 0` 时用。A+ 里每条溢出事件就地拆成约 0.027 mL 的采样点（沿事件那一格碗沿分层摆、出发时刻独立随机），主体粒子之间做质量加权的弱邻域作用（推开 / 内聚 / XSPH 速度平滑，成对动量守恒、逐对限速；邻居用「格子键排序 + 二分」找）；溅起的小液滴按期望值随机取整。碗里的浅水高度场和飞出去的粒子一起走屏幕空间液体渲染（`FluidSurfaceGL`：前层深度、厚度、窄范围滤波、Beer–Lambert + Fresnel + 箱内 IBL + 屏幕空间折射），`splash.ssfr = 0` 退回各自的旧画法。不是不可压缩求解，地面仍是湿痕。详见 [algorithms/splash-aplus.md](algorithms/splash-aplus.md)。

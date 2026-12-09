@@ -2,6 +2,8 @@
 #include "common/color.glsl"
 #include "common/pbr.glsl"
 #include "common/shadow.glsl"
+// T025：liquidSpec、liquidAbsorption 和箱底液膜共用
+#include "common/liquid.glsl"
 layout(binding=0) uniform sampler2D uDepth;
 layout(binding=1) uniform sampler2D uThickness;
 layout(binding=2) uniform sampler2D uBackground;
@@ -24,15 +26,6 @@ vec3 adjacent(vec2 offset, float z) {
     float other = texture(uDepth, uv).r;
     if (other <= 0.0 || abs(other-z) > 0.015) other = z;
     return eyePoint(uv, other);
-}
-vec3 liquidSpec(vec3 n, vec3 v, vec3 l, vec3 energy, float rough) {
-    vec3 halfV = normalize(v+l);
-    float nv=max(dot(n,v),1e-4), nl=max(dot(n,l),0.0);
-    float nh=max(dot(n,halfV),0.0), hv=max(dot(halfV,v),0.0);
-    vec3 f=vec3(0.02)+(1.0-0.02)*pow(1.0-hv,5.0);
-    float k=(rough+1.0)*(rough+1.0)/8.0;
-    float geom=nv/(nv*(1.0-k)+k)*nl/max(nl*(1.0-k)+k,1e-4);
-    return energy*f*distributionGGX(nh,rough*rough)*geom/(4.0*nv);
 }
 void main() {
     float z=texture(uDepth,vUV).r;
@@ -65,7 +58,7 @@ void main() {
     if (texture(uSceneDepth,refractUV).r<depth) refractUV=vUV;
     vec3 bg=texture(uBackground,refractUV).rgb;
     vec3 albedo=srgbToLinear(uColor);
-    vec3 absorption=(-log(max(albedo,vec3(0.04)))+0.1)/max(uClarity,0.001);
+    vec3 absorption=liquidAbsorption(albedo,uClarity);
     vec3 trans=exp(-absorption*thickness);
     float nv=max(dot(n,v),1e-4), rough=clamp(uRoughness,0.045,1.0);
     float fresnel=0.02+0.98*pow(1.0-nv,5.0);
