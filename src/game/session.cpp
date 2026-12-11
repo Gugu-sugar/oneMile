@@ -24,13 +24,17 @@ void Session::step(const SessionRules& rules, const SessionSample& s, double dt)
             const bool stopped = std::abs(s.speed) * 3.6 < rules.stopKmh;
             // 「停稳」要连续保持：出了光圈或者又动起来，就从头计
             m_hold = (s.inRing && stopped) ? m_hold + dt : 0.0;
-            if (m_hold >= rules.stopHoldS - 1e-9) {
+            const bool delivered = m_hold >= rules.stopHoldS - 1e-9;
+            // T026：超时满 cancelS 秒订单取消（同一步里刚好停稳的，算送达）
+            const bool canceled = !delivered && m_time >= m_limit + rules.cancelS - 1e-9;
+            if (delivered || canceled) {
                 m_phase = Phase::Settled;
                 m_result.timeS = m_time;
                 m_result.limitS = m_limit;
                 m_result.soup = s.soup;
                 m_result.fries = s.fries;
-                m_result.integrity = 0.5 * (s.soup + s.fries);
+                m_result.integrity = s.integrity >= 0.0 ? s.integrity : 0.5 * (s.soup + s.fries);
+                m_result.canceled = canceled;
             }
             break;
         }

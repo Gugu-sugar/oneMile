@@ -89,6 +89,12 @@ design.md 把餐品分成三类，和下面各节的对应关系：
 - **箱内容器【T024 实现，D088、D089、D091】**：`box.layout = 1`（默认）时方纸盒换成 B 样条薯条桶（张量积曲面，u 周期、v 夹紧，桶口由另一条周期 B 样条裁出前低后高），薯条竖着插；碰撞用柱坐标半径表 r(θ, y) 的一阶距离 f/|∇f|，桶壁、桶底两个静态碰撞体；「掉出」= 质心水平位置离开它那个高度的截面。四角另有可乐杯、塑料盒、小盘子（B 样条剖面的旋转体，碰撞是固定的锥台），挡薯条和液滴。`box.layout = 0` 退回旧纸盒。详见 `docs/algorithms/bspline-containers.md`。
 - 【备】如果 W2 稳定性不够：改成 PBD 的“双球 + 距离约束”。
 
+### 4.2b 满箱逐单变空、煎饺、有盖液体【定，T026，D094–D097】
+- **餐品清单**（`box/food.h` 的位掩码）：薯条 1、汤 2、可乐 4、煎饺 8、酸辣粉 16。`BoxScene::setMenu(mask)` 在下一次 reset 生效；默认 `kFoodLegacy`（薯条 + 汤），其他场景和 41 条旧回放不变。`delivery` 一局开局设满箱（31），每单送完 `removeItems(这一单的东西)`：容器连同里面的东西从此不模拟、不画、不进碰撞（薯条桶 / 盘子拿走时，只拿走还在里面的；掉在箱底的留下）；拿走碗时液膜的遮罩重算（`FloorFilm::setSolid`，只把新变成实心的格子清零）。拿走后的完好度冻结在拿走那一刻的值（`itemFraction`）。
+- **快照**（D095）：`BoxScene::snapshot()` 把箱内全部 CPU 状态按值拷一份（汤、薯条、煎饺、两杯有盖液体、湿痕账本、液膜、液滴、预警、清单）；`restore()` 拷回来。湿痕的细节纹理在 GPU 上累积、不读回：`Stain` 记一份全部斑点的历史，还原时 `generation` 加一、按快照时的历史重画；液膜的 `version` 也加一，强制重新上传。一局里每单开始存一份，R 时还原。
+- **煎饺**：第二个 `Fries` 实例（6 块扁胶囊，画成压扁的胶囊），托盘换成盘子：`FriesLayout::Plate` 带盘子的旋转截面多边形，碰撞是新的 `kDish`——截面多边形的有向距离（IQ sdPolygon，跳过轴上那条边）绕 y 轴转一圈，所以盘心低、盘沿高，和画出来的盘子一致。完好度 = 留在盘面上的比例（水平距离 < 盘面内半径且高于盘面）。煎饺和薯条是两个实例，互相不碰撞（D097 留着）。
+- **有盖液体**（可乐、酸辣粉，`box/sealed_liquid.{h,cpp}`）：盖着看不见液面，用汤 v0 的平面晃动模型（液面 = 平均深度 h̄ + 斜率 m，m̈ = −ω²(m − m_eq) − 2ζω·ṁ，ω² = g·k·tanh(k·h̄)，k = 1.841 / R）；开口（吸管孔 / 盖缝）处液面高出盖子 Δh 时按小孔出流 Q = C_d·A·√(2·g·Δh) 漏，漏出的体积从 h̄ 里扣（体积守恒），并在杯底外沿液面最高那一侧 `Stain::depositAt`，之后照常进湿痕和液膜。完好度 = 剩余 / 初始。`sealed.*` 调孔面积、灌装比例、阻尼。详见 [algorithms/sealed-liquid.md](algorithms/sealed-liquid.md)。
+
 ### 4.3 湿痕【暂】
 - 箱底 512² 的 R16F 累积纹理（FBO），溢出时按位置和流向 splat 高斯斑点，只增不减。
 - 箱底着色器：湿度越高，albedo 越暗、粗糙度越低，并带一点汤的颜色。
@@ -175,9 +181,9 @@ CMakeLists.txt
 src/
   core/   app.cpp  window  input  time(固定步长)  replay  cli  log  tuning(热重载)  rng(PCG32)
   gfx/    shader(热重载、一层 #include，T019)  sky(天空盒 + 屏幕渐变，T020)  color(sRGB 编解码、色调曲线，T019)  postprocess(HDR 画布 + 色调映射，T019)  hier(零件树、关键帧，T018)  lod(按距离选档 + 迟滞，T018)  mesh  texture  framebuffer  camera  frustum  renderer  shadow  ibl  instancing  dreamcar/(人之前作业 dream car 的车身生成，T016 移植)
-  box/    box_input.h  soup  fries  stain  box_scene
+  box/    box_input.h  soup  fries(薯条和煎饺，T026 加盘子 kDish)  stain  floor_film(箱底液膜，T025)  containers(B 样条容器，T024)  food.h(餐品位掩码，T026)  sealed_liquid(有盖液体：平面晃动 + 小孔出流，T026)  box_scene(清单、逐单拿走、快照，T026)
   ride/   vehicle  collision  city_gen  road_surface(路面高度、轮子包络、路面事件摆放)  clutter(占道杂物)  traffic(红绿灯：摆放、相位、停止线、闯红灯判定，T015)  cars(车道图、IDM 跟车、黄灯决策，T016)  incidents(突发意外)（导航实际放在 game/order，T013）
-  game/   order(路网、导航距离场、抽起点和目的地)  scoring  comments  session(一单的状态机：接单卡片/骑行/结算)  road_fx(路面事件的画法和 CSV 列)  traffic_fx(红绿灯的画法、调参和 CSV 列，T015)  cars_fx(车流的画法、调参和 CSV 列，T016)  swarm_fx(骑手群的画法、调参和 CSV 列，T018)  rider_rig(骑手零件树和动画，T018)  scenes/(ride_flat  playtest  city  road_test  delivery …)
+  game/   order(路网、导航距离场、抽起点和目的地)  scoring  comments  session(一单的状态机：接单卡片/骑行/结算)  road_fx(路面事件的画法和 CSV 列)  traffic_fx(红绿灯的画法、调参和 CSV 列，T015)  cars_fx(车流的画法、调参和 CSV 列，T016)  swarm_fx(骑手群的画法、调参和 CSV 列，T018)  rider_rig(骑手零件树和动画，T018)  run(一局三单的流程、难度表、成绩，T026)  police_fx(交警路口：挑路口、站位、闯红灯罚款判定、交警模型和指挥动作，T026)  scenes/(ride_flat  playtest  city  road_test  delivery …)
   ui/     hud  settlement  debug_panels
   main.cpp
 shaders/   *.vert *.frag *.comp（按模块分子目录；common/ 放被 #include 的公共代码，post/ 放后处理，T019；ibl/ 放天空和 IBL 的预计算，T020）

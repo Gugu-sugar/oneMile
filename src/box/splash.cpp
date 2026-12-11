@@ -630,4 +630,59 @@ void Splash::sheetTriangles(const SplashParams& p, std::vector<int>& tris) const
     }
 }
 
+void Splash::emitExternal(const std::vector<ExternalEvent>& leaks, const glm::dvec3& gEff, double dt,
+                          const SplashParams& p, const SplashWorld& w, Stain& stain, const StainParams& sp, bool toStain) {
+    if (leaks.empty()) return;
+    std::vector<SplashParticle> born;
+    const double targetVol = std::max(p.continuous ? p.particleVolume : p.crownDrop, 1e-10);
+    for (const ExternalEvent& e : leaks) {
+        if (e.volume <= 0.0) continue;
+        m_emitted += e.volume;
+        const int requested = static_cast<int>(std::clamp(std::ceil(e.volume / targetVol), 1.0, 32.0));
+        const int room = std::max(0, p.maxParticles - static_cast<int>(m_parts.size() + born.size()));
+        if (room == 0) {
+            m_fallback += e.volume;
+            if (toStain) {
+                const double lim = w.halfWidth - 0.005;
+                const glm::dvec2 at = glm::clamp(glm::dvec2(e.pos.x, e.pos.z), glm::dvec2(-lim), glm::dvec2(lim));
+                stain.depositAt(at, {e.vel.x, e.vel.z}, e.volume, sp);
+            }
+            continue;
+        }
+        const int n = std::min(requested, room);
+        for (int k = 0; k < n; ++k) {
+            SplashParticle q;
+            q.generation = 2;  // 有盖容器漏出：不拉回碗沿、不二次溅射，落到箱底直接留湿痕
+            q.volume = e.volume / n;
+            q.seed = static_cast<float>(0.5 * (uniform() + 1.0));
+            const glm::dvec3 jit(0.0015 * uniform(), 0.0005 * uniform(), 0.0015 * uniform());
+            q.pos = e.pos + jit;
+            q.prevPos = q.pos;
+            q.vel = e.vel * (1.0 + 0.15 * uniform()) + glm::dvec3(0.03 * uniform(), 0.02 * uniform(), 0.03 * uniform());
+            ++m_spawned;
+            glm::dvec3 lp, lv;
+            const double flyTime = dt * (0.25 + 0.5 * (uniform() + 1.0) * 0.75);
+            const Fate f = advance(q, gEff, flyTime, w, lp, lv);
+            if (f == Fate::Flying) {
+                born.push_back(q);
+            } else if (f == Fate::Tray) {
+                // 漏液若意外碰到容器，沿出口方向退回箱底外沿记进湿痕，保持体积守恒且不凭空吞掉
+                m_landed += q.volume;
+                if (toStain) {
+                    const double lim = w.halfWidth - 0.005;
+                    const glm::dvec2 at = glm::clamp(glm::dvec2(e.pos.x, e.pos.z), glm::dvec2(-lim), glm::dvec2(lim));
+                    stain.depositAt(at, {e.vel.x, e.vel.z}, q.volume, sp);
+                }
+            } else {
+                const double tf = timeToFloor(q.prevPos.y, q.vel.y, gEff.y, w.floorY, flyTime);
+                land(q, lp, lv, gEff, std::max(0.0, flyTime - tf), p, w, stain, sp, toStain, born);
+            }
+        }
+    }
+    if (!born.empty()) {
+        m_parts.insert(m_parts.end(), born.begin(), born.end());
+        m_peak = std::max(m_peak, static_cast<int>(m_parts.size()));
+    }
+}
+
 }  // namespace box

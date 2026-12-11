@@ -1,9 +1,13 @@
 #pragma once
 #include <array>
+#include <functional>
+#include <memory>
 
 #include <glm/glm.hpp>
 
 #include "box/box_input.h"
+#include "box/food.h"
+#include "box/sealed_liquid.h"
 #include "box/fries.h"
 #include "box/soup.h"
 #include "box/soup_surface.h"
@@ -99,6 +103,29 @@ public:
     const Splash& splash() const { return m_splash; }
     static SpillWarningParams readWarningParams();
 
+    // ---- T026 一局三单：箱子里装哪几样（box/food.h 的 FoodBits）----
+    // 清单在下一次 reset 时生效。默认 kFoodLegacy：汤 + 薯条，三个容器是空的摆设（旧场景、旧回放不变）；
+    // 别的清单下，容器跟着餐品走：没有的那样，容器也不在箱子里（box.layout = 0 时只有汤和薯条）
+    void setMenu(int items) { m_menu = items; }
+    int menu() const { return m_menu; }
+    int items() const { return m_items; }  // 现在箱子里还有的
+    // 顾客拿走这几样：容器连同「还在容器里」的东西一起拿走；掉在箱底的薯条、煎饺和洒出来的汤留下，碰撞体、液膜的遮挡跟着换
+    void removeItems(int items);
+    // 某样的完好比例 0..1：固体 = 在容器里的比例，液体 = 剩余比例。已经拿走的返回拿走那一刻的值；从来没有的返回 1
+    double itemFraction(int bit) const;
+    double leakedVolume() const;  // 可乐、酸辣粉累计漏出 m³
+    const Fries& dumplings() const { return m_dumplings; }
+    const SealedLiquid& cola() const { return m_cola; }
+    const SealedLiquid& tub() const { return m_tubLiquid; }
+    // 快照：箱内全部模拟状态（汤、薯条、煎饺、可乐、酸辣粉、液滴、湿痕、液膜、预警、清单）。
+    // T026 的 R 重来本单：开单时拍一张，R 时还原（满箱的东西不会凭空回来，前面几单洒的汤还在）
+    struct Snapshot;
+    std::shared_ptr<const Snapshot> snapshot() const;
+    void restore(const Snapshot& s);
+    static FriesParams readDumplingParams();
+    static SealedLiquidParams readColaParams(const ContainerParams& c);
+    static SealedLiquidParams readTubParams(const ContainerParams& c);
+
 private:
     FluidSurfaceGL m_fluidSurface;
     void initGL();
@@ -123,6 +150,15 @@ private:
     std::vector<double> m_swePrev;  // 上一步的水深（渲染插值用）
     int m_sweGridN = 0;             // m_swe 是按多大的网格建的（soup.grid_n 变了就重建）
     Fries m_fries;
+    Fries m_dumplings;          // T026：盘子上的煎饺（和薯条同一个求解器，换成盘子当托盘；两者互相穿过，D097）
+    SealedLiquid m_cola, m_tubLiquid;  // T026：有盖的可乐、酸辣粉
+    int m_menu = kFoodLegacy;   // T026：下次 reset 装哪几样
+    int m_items = kFoodLegacy;  // 现在还有哪几样
+    int m_containers = kFoodAll;  // 箱子里还在的容器（旧清单：全部，当摆设）
+    std::array<double, 5> m_removedFraction{1, 1, 1, 1, 1};  // 拿走那一刻的完好比例（按位的下标）
+    FriesLayout layoutFor(bool dumplings) const;  // 按还在的容器建碰撞体
+    std::function<bool(double, double)> filmSolid() const;  // 箱底被挡住的地方（碗脚、还在的容器）
+    double liveFraction(int bit) const;
     Stain m_stain;
     FloorFilm m_film;  // T025：箱底液膜的流动（stain.flow = 1 时才用）
     double m_filmUs = 0.0, m_filmUsMax = 0.0;  // 流动模拟的耗时（微秒，只打日志）
@@ -139,6 +175,7 @@ private:
         int stainVolume = -1, stainArea = -1, stainPeak = -1, stainCx = -1, stainCz = -1;
         int stainMobile = -1, stainSpeed = -1, stainSub = -1, stainMaxU = -1;  // T025：只在 stain.flow = 1 时登记
         int splashAlive = -1, splashSpawned = -1, splashAir = -1, splashLanded = -1, splashTray = -1, splashFallback = -1;
+        int foodCola = -1, foodDumpling = -1, foodTub = -1, foodLeak = -1;  // T026：只在清单里有新餐品时登记
     } m_cols;
 
     bool m_glTried = false;
@@ -186,6 +223,8 @@ private:
     ContainerParams m_cont, m_contBuilt;
     bool m_contValid = false;
     gfx::Mesh m_bucketMesh, m_cupBody, m_cupLid, m_straw, m_tubBody, m_tubLid, m_plateMesh;
+    gfx::Mesh m_dumplingMesh;  // T026 修订：月牙形煎饺（平底 + 饱满肚身 + 顶部捏合褶边，本体 +z 朝下贴底）
+    std::array<double, 4> m_dumplingKey{};
     void updateContainerMeshes();
     void drawContainers(gfx::Shader& sh, bool mat);
     // 绑定一种材质的贴图（单元 1–3）并设好它的参数（uMaterial、uColor、uTile……）
@@ -195,6 +234,10 @@ private:
 // T024 修订：方条薯条（圆角长方体，长轴 +y；半边长 halfSide、圆角半径 corner、半长 halfLen）。纯 CPU，可单元测试。
 void fryMeshData(float halfSide, float corner, float halfLen, int cornerSegs, std::vector<gfx::Vertex>& v,
                  std::vector<uint32_t>& idx);
+
+// T026 修订：月牙形煎饺网格（长轴 +y，本体 +z 朝下贴在 z = +radius，顶部 -z 捏合褶边脊）。纯 CPU，可单元测试。
+void dumplingMeshData(float radius, float halfLen, float widthScale, float flatScale, std::vector<gfx::Vertex>& v,
+                      std::vector<uint32_t>& idx);
 
 // 碗的网格（抛物面旋转体：内壁 + 外壁 + 碗沿），法线解析计算。纯 CPU，可单元测试。
 void bowlMeshData(const BoxGeometry& g, int segments, int rings, std::vector<gfx::Vertex>& v,

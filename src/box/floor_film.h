@@ -54,6 +54,10 @@ public:
     void addSplat(const StainSplat& s);
     // 推进 dt。gEff：箱子坐标系里的等效重力
     void step(const glm::dvec3& gEff, double dt, const FloorFilmParams& p);
+    // T026：拿走容器以后换挡住的格子，水不清空（新挡住的格子里如果有水，体积挪不走，直接清掉——只会拿走容器，不会新放）
+    void setSolid(const std::function<bool(double, double)>& solid);
+    // T026：从快照还原。版本号继续往上加（不用快照里的旧号），渲染端一定会重新上传
+    void restoreFrom(const FloorFilm& snap);
 
     // ---- 统计量 ----
     double volume() const;           // 总体积 m³（等于加进来的总量）

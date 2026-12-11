@@ -86,3 +86,47 @@ TEST_CASE("一单：超时和重开") {
     CHECK(s.time() == 0.0);
     CHECK(s.holdTime() == 0.0);
 }
+
+TEST_CASE("一单（T026）：超时满 60 秒订单取消，差一点不取消") {
+    SessionRules r;
+    r.cancelS = 60.0;
+    Session s;
+    s.restart(10.0);
+    run(s, r, moving(), 3.0);           // 卡片
+    run(s, r, moving(), 10.0 + 59.99);  // 时限 + 59.99 s
+    CHECK(s.phase() == Session::Phase::Riding);
+    run(s, r, moving(), 0.01);  // 再走 1 步多一点 → 满 60 s
+    REQUIRE(s.phase() == Session::Phase::Settled);
+    CHECK(s.result().canceled);
+    CHECK(s.result().late());
+    CHECK(s.result().timeS == doctest::Approx(70.0).epsilon(1e-3));
+}
+
+TEST_CASE("一单（T026）：默认不取消（T013 旧流程）；送达那一步不算取消") {
+    const SessionRules r;  // cancelS 默认极大
+    Session s;
+    s.restart(1.0);
+    run(s, r, moving(), 3.0 + 200.0);
+    CHECK(s.phase() == Session::Phase::Riding);
+
+    SessionRules r2;
+    r2.cancelS = 0.5;  // 停稳要 0.5 s，和取消在同一步到
+    Session t;
+    t.restart(0.0);
+    run(t, r2, moving(), 3.0);
+    run(t, r2, stoppedInRing(), 0.5);
+    REQUIRE(t.phase() == Session::Phase::Settled);
+    CHECK_FALSE(t.result().canceled);
+}
+
+TEST_CASE("一单（T026）：场景给的完好度优先于汤和薯条的平均") {
+    const SessionRules r;
+    Session s;
+    s.restart(100.0);
+    run(s, r, moving(), 3.0);
+    SessionSample x = stoppedInRing(0.2, 0.4);
+    x.integrity = 0.9;
+    run(s, r, x, 0.5);
+    REQUIRE(s.phase() == Session::Phase::Settled);
+    CHECK(s.result().integrity == doctest::Approx(0.9));
+}

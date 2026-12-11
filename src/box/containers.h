@@ -106,9 +106,9 @@ struct CupParams {   // 带盖和吸管的可乐杯（左后）
     double strawR = 0.003, strawLen = 0.16, strawTiltDeg = 12.0, strawOffset = 0.015;  // 吸管：半径、长、倾角、离杯心多远
     bool operator==(const CupParams&) const = default;
 };
-struct TubParams {   // 带盖的圆柱塑料盒（右前）
+struct TubParams {   // 外卖圆形酸辣粉碗（右前，T026 修订）：上宽下窄的圆碗 + 白色塑料盖
     double cx = 0.138, cz = -0.138;
-    double r = 0.055, h = 0.060, lidH = 0.006;
+    double r0 = 0.038, r = 0.058, h = 0.062, lidH = 0.007;  // 碗底半径、碗口半径、碗身高、盖高 m
     bool operator==(const TubParams&) const = default;
 };
 struct PlateParams {  // 小盘子（左前）
@@ -152,5 +152,9 @@ MeshData plateMesh(const PlateParams& p, double floorY);
 // 剖面的控制点（单元测试和学习报告用）
 std::vector<glm::dvec3> cupBodyProfile(const CupParams& p);
 std::vector<glm::dvec3> plateProfile(const PlateParams& p);
+// T026：盘子的碰撞剖面（煎饺用）：(ρ, 离箱底的高度) 平面里的多边形，和 plateProfile 的拐点对应（圆角不要）。
+// 第一条边在轴上；盘心（煎饺躺的地方）高 plateWellY
+std::vector<glm::dvec2> plateSection(const PlateParams& p);
+double plateWellY(const PlateParams& p);
 
 }  // namespace box

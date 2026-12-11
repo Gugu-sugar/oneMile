@@ -24,6 +24,7 @@ void Stain::reset(double halfWidth, double keepOut, double fallHeight) {
     m_usedBins.clear();
     m_pending.clear();
     m_recent.clear();
+    m_history.clear();
     ++m_generation;
 }
 
@@ -75,6 +76,7 @@ void Stain::depositAt(const glm::dvec2& pos, const glm::dvec2& vel, double volum
     addToGrid(s);
     enqueue(s);
     m_recent.push_back(s);
+    m_history.push_back(s);
 }
 
 // 二维高斯斑点：厚度 w(a, b) = V / (2π·σ_沿·σ_横) · exp(−a²/(2σ_沿²) − b²/(2σ_横²))
@@ -160,6 +162,19 @@ void SpillWarning::update(double gap, const SpillWarningParams& p, double dt) {
     const double target = m_active ? 1.0 : 0.0;
     const double tau = std::max(m_active ? p.fadeIn : p.fadeOut, 1e-4);
     m_level += (target - m_level) * (1.0 - std::exp(-dt / tau));
+}
+
+}  // namespace box
+
+namespace box {
+
+void Stain::restoreFrom(const Stain& snap) {
+    const unsigned gen = std::max(m_generation, snap.m_generation);
+    *this = snap;
+    m_generation = gen + 1;
+    clearPending();
+    m_recent.clear();
+    for (const StainSplat& s : m_history) enqueue(s);
 }
 
 }  // namespace box

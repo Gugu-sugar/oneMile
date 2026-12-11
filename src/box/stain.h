@@ -41,6 +41,8 @@ public:
     void deposit(const SoupSwe::SpillEvent& e, const glm::dvec3& gEff, const StainParams& p);
     // 已知落点和落地时的水平速度，画一块斑点（T022：液滴落地时调用；斑点的大小、拉长公式和 T008 相同）
     void depositAt(const glm::dvec2& pos, const glm::dvec2& vel, double volume, const StainParams& p);
+    // T026：从快照还原。纹理是在显卡上一块块累加出来的，没法拷：代数加一让渲染端清空纹理，再把快照之前画过的斑点全部重新排队
+    void restoreFrom(const Stain& snap);
 
     // 从碗沿平抛到箱底的落点。纯函数。
     static Landing landing(const glm::dvec2& rimPos, double speed, const glm::dvec3& gEff, double fallHeight,
@@ -85,6 +87,7 @@ private:
     // 渲染可能比物理慢得多：同一个小格子里的斑点合并成一块，队列长度就有上限
     std::vector<StainSplat> m_pending;
     std::vector<StainSplat> m_recent;  // T025：本步新斑点（不合并）
+    std::vector<StainSplat> m_history;  // T026：reset 以来画过的全部斑点（不合并；快照还原时重画）
     std::vector<int> m_binToPending;  // 合并格 → m_pending 的下标（-1 表示空）
     std::vector<int> m_usedBins;
     int m_bins = 0;

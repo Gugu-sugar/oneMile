@@ -66,6 +66,10 @@ protected:
     // T018 骑手群（以后的交警路口也可能读它）；R 重来、Enter 下一单时清空（骑手群是事件，不属于城市）
     const ride::RiderSwarm& riderSwarm() const { return m_swarm; }
     void clearSwarm() { m_swarm.clear(); m_riderPrev.clear(); }
+    // T026：一局三单按第几单改路况（杂物密度、骑手群概率 / 冷却 / 人数）。每步从 tuning 读完参数后调用；
+    // 默认不改，旧场景逐位不变。参数变了照旧触发重摆 / 重建（和在 F1 里拖滑块一样）
+    virtual void adjustClutter(ride::ClutterParams& /*p*/) const {}
+    virtual void adjustSwarm(ride::SwarmParams& /*p*/) const {}
 
 private:
     ride::CityParams readCityParams() const;
@@ -78,6 +82,8 @@ private:
     void rebuildSwarm(const ride::SwarmParams& p);     // T018：骑手群（城市、灯、参数变了都重来）
     void updateColliders();                             // m_colliders = 楼房 + 边界墙 + 灯杆 + 路边摊
     bool debugView() const;
+    ride::ClutterParams clutterParams() const;  // T026：tuning + adjustClutter
+    ride::SwarmParams swarmParams() const;      // T026：tuning + adjustSwarm
 
     // 一批要画的实例和它们的包围球（世界坐标），生成城市时算好，每帧只做剔除
     struct Batch {

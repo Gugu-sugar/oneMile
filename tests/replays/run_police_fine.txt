@@ -1,0 +1,10 @@
+# T026 交警罚款（种子 5；回放时带 --set order.dist_min=50 --set order.dist_max=60 --set swarm.enabled=0 --set cars.enabled=0 --set run.police_1=1，
+# 让第 1 单就有 1 个交警路口）：交警挑在路线经过的 (−220, −110) 路口；直行 59 m，约 40 km/h 闯红灯过这个路口 → 罚款 1 次、
+# 红底提示 2 秒；之后刹车进光圈送达。期望：日志「交警路口闯红灯：罚款（本单第 1 次）」（约 7.33 s）、
+# 「一局第 1 单送达：……罚款 1 次」；CSV police.count = 1、police.near_m 从 35 m 减到路口后变 −1、police.fines 0 → 1、traffic.red_runs 0 → 1
+{"format":"delivery-replay","version":1,"scene":"delivery","tuningHash":"","seed":5}
+0 -
+360 W
+935 S
+1435 -
+1800 END

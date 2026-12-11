@@ -62,11 +62,29 @@ struct FriesLayout {
     // T024（box.layout = 1）：非空时用 B 样条薯条桶代替上面的方纸盒（tray* 不再起作用），薯条竖着插在桶里（D091）
     std::shared_ptr<const FryBucket> bucket;
     std::vector<Frustum> extraSolids;  // T024：可乐杯、塑料盒、盘子（固定不动的锥台）
+    // T026：一局里薯条桶被拿走以后，薯条既不在桶里也不在旧纸盒里：noTray = true 时不建纸盒的 5 块板
+    bool noTray = false;
+    // T026：盘子当「托盘」（煎饺）。on = true 时摆在盘心，碰撞用盘子的真实剖面（盘心下凹、外圈翘起的盘沿，绕竖轴转一圈），
+    // 代替 extraSolids 里那个实心锥台。「在盘子里」= 质心离盘心的水平距离 < 盘沿内缘、且不低于盘心
+    struct Plate {
+        bool on = false;
+        double cx = 0.0, cz = 0.0;
+        double r = 0.06;      // 盘沿外半径
+        double floorY = -0.19;  // 盘子放在哪个高度（箱底）
+        double topY = 0.0;    // 盘心上表面的高度（煎饺躺在这里）
+        double inner = 0.056;  // 盘沿内缘的半径：质心在它以内才算在盘子里
+        std::vector<glm::dvec2> section;  // 剖面多边形 (ρ, 离箱底的高度)，第一条边在轴上（ρ = 0）
+    } plate;
 };
 
 struct FriesAabb {
     glm::dvec3 min{0.0}, max{0.0};
 };
+
+// T026：绕竖轴转一圈的实体（盘子）的有符号距离。section 是 (ρ, 高度) 平面里的剖面多边形，轴上的边（ρ = 0）不算表面。
+// 先在剖面里求点到多边形的有符号距离（Inigo Quilez 的 sdPolygon：最近边 + 穿越次数判断里外），再转回三维
+double dishDistance(const glm::dvec2& center, double floorY, const std::vector<glm::dvec2>& section, const glm::dvec3& p,
+                    glm::dvec3& outPoint, glm::dvec3& outNormal);
 
 // 纸盒的 5 块板：[0] 盒底，[1..4] 四壁。渲染和碰撞用同一份数据。T024 的薯条桶布局（l.bucket 非空）返回空
 std::vector<FriesAabb> friesTrayPieces(const FriesLayout& l);
@@ -95,6 +113,10 @@ public:
     void reset(const FriesLayout& layout, const FriesParams& p);
     // 推进 dt（内部按 240 Hz 切子步）
     void step(const BoxInput& in, const FriesParams& p, double dt);
+    // T026：换静态碰撞体（拿走了桶、碗、某个容器），物体原地不动、全部叫醒；接触缓存清空（碰撞体的下标变了）
+    void setLayout(const FriesLayout& layout);
+    // T026：拿走「在容器里」的那些（顾客拿走了这一单）；掉在外面的留下来。返回拿走了几个
+    int removeHeld();
 
     const std::vector<FriesBody>& bodies() const { return m_bodies; }
     const std::vector<FriesBody>& prevBodies() const { return m_prev; }  // 上一个物理步的状态（渲染插值用）
@@ -141,7 +163,7 @@ private:
     };
     struct Solid {
         // 静态碰撞体的种类：AABB（箱壁、旧纸盒）、竖直圆柱（碗）、T024 的桶壁、桶底、锥台（杯、盒、盘）
-        enum Kind { kBox, kCylinder, kBucketWall, kBucketBottom, kFrustum } kind = kBox;
+        enum Kind { kBox, kCylinder, kBucketWall, kBucketBottom, kFrustum, kDish } kind = kBox;  // kDish：T026 煎饺的盘子
         FriesAabb box;
         double cx = 0.0, cz = 0.0, radius = 0.0, y0 = 0.0, y1 = 0.0;
         Frustum frustum;
@@ -152,6 +174,9 @@ private:
     // 格子放不下的横搭在上面；最后再杂乱地插 looseCount 根（人：「实际薯条会在这些上面杂乱地再插一把」）。
     // 之后照常预先落定
     void placeInBucket(const FriesParams& p, std::mt19937& gen);
+    // T026：煎饺在盘面上排成 2 行 × 3 个（长轴沿 z），多出来的叠在上面一层
+    void placeOnPlate(const FriesParams& p, std::mt19937& gen);
+    void buildSolids();  // 按 m_layout 建静态碰撞体（reset 和 setLayout 共用）
     void substep(const BoxInput& in, const FriesParams& p, double h);
     void collide(const FriesParams& p, double h);
     void collideSolid(int i, int solidIndex, const Solid& s, double margin);

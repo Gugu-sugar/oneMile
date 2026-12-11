@@ -1,0 +1,9 @@
+# T026 订单取消（种子 5；回放时带 --set order.dist_min=50 --set order.dist_max=60 --set swarm.enabled=0 --set cars.enabled=0 --set order.cancel_s=5）：
+# 第 1 单一直不动，超过时限（14 s）再过 order.cancel_s（这里 5 s）订单被取消 → 结算页「订单已取消」；Enter 接第 2 单，
+# 箱子里第 1 单的薯条和可乐照样拿走（取消的单也算这一单结束了），停在第 2 单的卡片上。
+# 期望：order.canceled 0 → 1（约第 2640 步）、order.phase 1 → 2；run.order 1 → 2、run.items 31 → 26
+{"format":"delivery-replay","version":1,"scene":"delivery","tuningHash":"","seed":5}
+0 -
+2900 ENTER
+2910 -
+3100 END

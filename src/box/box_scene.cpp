@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -139,6 +140,88 @@ void fryMeshData(float halfSide, float corner, float halfLen, int cornerSegs, st
                     else idx.insert(idx.end(), {a, a + 1, b, a + 1, b + 1, b});
                 }
         }
+    }
+}
+
+// T026 修订：月牙形煎饺网格（锅贴）。长轴 +y，躺平时本体 +z 朝下紧贴盘面（z = +radius），-z 朝上是捏合褶边脊。
+// 几何特征：月牙弯曲中心线 + 平的锅贴焦底 + 饱满圆润鼓肚 + 顶部波浪状捏褶脊 + 两端微尖收口。
+void dumplingMeshData(float radius, float halfLen, float widthScale, float flatScale, std::vector<gfx::Vertex>& v,
+                      std::vector<uint32_t>& idx) {
+    v.clear();
+    idx.clear();
+    constexpr int kSegU = 36;
+    constexpr int kSegPhi = 32;
+    const float L = (halfLen + radius) * 1.12f;
+    const float W = radius * std::clamp(widthScale, 0.8f, 2.2f);
+    const float H = 2.0f * radius * std::clamp(flatScale, 0.35f, 1.2f);
+    const float ridgeH = 0.40f * H;
+    const float bend = 0.44f * W;
+    constexpr float kPleats = 6.0f;
+
+    const int stride = kSegPhi + 1;
+    v.resize(static_cast<size_t>((kSegU + 1) * stride));
+    for (int iu = 0; iu <= kSegU; ++iu) {
+        const float u = -1.0f + 2.0f * static_cast<float>(iu) / static_cast<float>(kSegU);
+        const float t2 = std::max(0.0f, 1.0f - u * u);
+        const float envW = std::pow(t2, 0.56f);
+        const float envH = std::pow(t2, 0.42f);
+        const float envR = std::pow(t2, 0.30f);
+        const float xArc = bend * (1.0f / 3.0f - u * u);  // 月牙中心偏移（积分均值为 0，与碰撞居中对齐）
+        const float pleatWave = std::sin(kPleats * kPi * u);
+        const float shoulderWave = std::sin(kPleats * kPi * u + 0.8f);
+        for (int ip = 0; ip <= kSegPhi; ++ip) {
+            const float phi = -kPi + 2.0f * kPi * static_cast<float>(ip) / static_cast<float>(kSegPhi);
+            const float s = std::sin(phi), c = std::cos(phi);
+            const float up01 = 0.5f * (c + 1.0f);  // 0 = 锅贴底心，1 = 顶部褶边脊正中
+            const float rawH = std::max(0.0f, (up01 - 0.16f) / 0.84f);
+            const float hBody = H * envH * std::pow(rawH, 0.68f);
+            // 横向：外弧肚子(+x)更圆鼓，顶部靠近 phi = 0 处捏薄成脊（留一定厚度避免折角自交）
+            const float sideScale = s >= 0.0f ? 1.16f : 0.84f;
+            const float pinch = 1.0f - 0.74f * std::exp(-(phi * phi) / (0.36f * 0.36f));
+            const float bulged = std::copysign(std::pow(std::abs(s), 0.78f), s);
+            const float lx = W * envW * sideScale * bulged * pinch;
+            // 顶部捏合褶边脊 + 外肩斜褶（宽包络平滑过渡，确保截面单调无翻折）
+            const float ridgeMask = std::exp(-(phi * phi) / (0.30f * 0.30f));
+            const float shiftMask = std::exp(-(phi * phi) / (0.60f * 0.60f));
+            const float hRidge = ridgeH * envR * ridgeMask * (1.0f + 0.16f * pleatWave);
+            const float pleatShift = 0.14f * W * envW * shiftMask * pleatWave;
+            const float shoulderMask = std::exp(-((phi - 0.55f) * (phi - 0.55f)) / (0.35f * 0.35f));
+            const float pleatGroove = 0.05f * W * envW * shoulderMask * shoulderWave;
+
+            const glm::vec3 pos(xArc + lx + pleatShift + pleatGroove, u * L, radius - (hBody + hRidge));
+            v[static_cast<size_t>(iu * stride + ip)] = {pos, glm::vec3(0.0f)};
+        }
+    }
+    idx.reserve(static_cast<size_t>(kSegU * kSegPhi * 6));
+    for (int iu = 0; iu < kSegU; ++iu) {
+        for (int ip = 0; ip < kSegPhi; ++ip) {
+            const uint32_t a = static_cast<uint32_t>(iu * stride + ip);
+            const uint32_t b = a + 1;
+            const uint32_t d = a + static_cast<uint32_t>(stride);
+            const uint32_t e = d + 1;
+            // (d - a) 沿 +u，(b - a) 沿 +phi → cross(d - a, b - a) 朝外
+            const auto addTri = [&](uint32_t i0, uint32_t i1, uint32_t i2) {
+                const glm::vec3 fn = glm::cross(v[i1].pos - v[i0].pos, v[i2].pos - v[i0].pos);
+                if (glm::dot(fn, fn) < 1e-18f) return;
+                idx.insert(idx.end(), {i0, i1, i2});
+                v[i0].normal += fn;
+                v[i1].normal += fn;
+                v[i2].normal += fn;
+            };
+            addTri(a, d, b);
+            addTri(b, d, e);
+        }
+    }
+    // 合并 phi = ±π 接缝处法线，再归一化（两端点保留各自相邻面的平滑法线，避免与底面夹角过大）
+    for (int iu = 0; iu <= kSegU; ++iu) {
+        const size_t i0 = static_cast<size_t>(iu * stride);
+        const size_t i1 = static_cast<size_t>(iu * stride + kSegPhi);
+        const glm::vec3 sum = v[i0].normal + v[i1].normal;
+        v[i0].normal = v[i1].normal = sum;
+    }
+    for (gfx::Vertex& vx : v) {
+        const float len = glm::length(vx.normal);
+        vx.normal = len > 1e-12f ? vx.normal / len : glm::vec3(0.0f, 0.0f, -1.0f);
     }
 }
 
@@ -315,10 +398,11 @@ BoxScene::BoxScene() {
     tu.def("cont.cup_h", cp.cup.h, 0.05, 0.25, "可乐杯杯身高 m（不含盖子和吸管）");
     tu.def("cont.cup_r0", cp.cup.r0, 0.015, 0.06, "可乐杯杯底半径 m");
     tu.def("cont.cup_r1", cp.cup.r1, 0.015, 0.07, "可乐杯杯口半径 m");
-    tu.def("cont.tub_x", cp.tub.cx, -0.2, 0.2, "塑料盒中心的 x m");
-    tu.def("cont.tub_z", cp.tub.cz, -0.2, 0.2, "塑料盒中心的 z m");
-    tu.def("cont.tub_r", cp.tub.r, 0.02, 0.08, "塑料盒半径 m");
-    tu.def("cont.tub_h", cp.tub.h, 0.02, 0.15, "塑料盒盒身高 m（不含盖子）");
+    tu.def("cont.tub_x", cp.tub.cx, -0.2, 0.2, "外卖酸辣粉碗中心的 x m");
+    tu.def("cont.tub_z", cp.tub.cz, -0.2, 0.2, "外卖酸辣粉碗中心的 z m");
+    tu.def("cont.tub_r0", cp.tub.r0, 0.015, 0.07, "外卖酸辣粉碗的碗底半径 m（上宽下窄）");
+    tu.def("cont.tub_r", cp.tub.r, 0.02, 0.08, "外卖酸辣粉碗的碗口半径 m");
+    tu.def("cont.tub_h", cp.tub.h, 0.02, 0.15, "外卖酸辣粉碗的碗身高 m（不含盖子）");
     tu.def("cont.plate_x", cp.plate.cx, -0.2, 0.2, "盘子中心的 x m");
     tu.def("cont.plate_z", cp.plate.cz, -0.2, 0.2, "盘子中心的 z m");
     tu.def("cont.plate_r", cp.plate.r, 0.03, 0.09, "盘子半径 m（D089：直径约 12 cm）");
@@ -327,8 +411,8 @@ BoxScene::BoxScene() {
     tu.def("cont.cup_band_mm", 18.0, 0.0, 80.0, "可乐杯色带的宽 mm（0 = 没有）");
     tu.defColor("cont.lid_color", {0.93, 0.93, 0.91}, "可乐杯盖子的颜色");
     tu.defColor("cont.straw_color", {0.95, 0.80, 0.18}, "吸管的颜色");
-    tu.defColor("cont.tub_color", {0.88, 0.89, 0.88}, "塑料盒盒身的颜色（磨砂白塑料，不做透明）");
-    tu.defColor("cont.tub_lid_color", {0.32, 0.52, 0.80}, "塑料盒盖子的颜色");
+    tu.defColor("cont.tub_color", {0.25, 0.25, 0.27}, "外卖酸辣粉碗身的颜色（深炭灰塑料圆碗）");
+    tu.defColor("cont.tub_lid_color", {0.95, 0.95, 0.94}, "外卖酸辣粉碗的白色塑料盖颜色");
     tu.def("cont.plastic_rough", 2.5, 0.0, 6.0, "塑料的粗糙度 = 瓷釉粗糙度贴图 × 它（塑料比瓷釉哑一些）");
     const SpillWarningParams wp;
     tu.def("warn.gap_mm", wp.gapOn * 1e3, 1.0, 30.0, "溢出预警：液面离碗沿小于它（mm）时边框变红。越大越早提醒，也越容易一直亮着");
@@ -410,6 +494,25 @@ BoxScene::BoxScene() {
     tu.def("splash.sheet_tear", sh.sheetTear, 1.5, 30.0, "膜上一小格的面积比刚出碗沿时大了这么多倍（变薄到 1/它）就破，撕开拉得最长的那条线：越小越早裂成一条条，越大越像一整张");
     tu.def("splash.fringe_fraction", sh.fringeFraction, 0.0, 0.5, "撕开一处时，两端各拿出多少体积甩成小液滴（浪花边上的碎沫）");
     tu.def("splash.fringe_count", sh.fringeCount, 0.0, 6.0, "撕开一处甩出几颗小液滴");
+    // ---- T026：煎饺（盘子上，和薯条同一个求解器）、有盖的可乐和酸辣粉。只有一局三单（delivery 场景）的清单里有它们 ----
+    tu.def("dumpling.count", 10.0, 1.0, 16.0, "盘子上几个煎饺（底层 2×3 + 上层 2×2 交错叠放；开单时生效）");
+    tu.def("dumpling.radius_mm", 7.0, 4.0, 15.0, "煎饺碰撞胶囊的半径 mm（画面上压扁、加宽一点，底面和碰撞对齐）");
+    tu.def("dumpling.half_len_mm", 9.0, 2.0, 25.0, "煎饺胶囊中段的半长 mm：总长 = 2 ×（半长 + 半径）");
+    tu.def("dumpling.mass_g", 15.0, 2.0, 60.0, "每个煎饺的质量 g");
+    tu.def("dumpling.friction", 0.7, 0.0, 1.5, "煎饺的摩擦系数（油煎的底比薯条黏一点）");
+    tu.def("dumpling.restitution", 0.05, 0.0, 1.0, "煎饺的恢复系数（软，几乎不弹）");
+    tu.def("dumpling.seed", 11.0, 0.0, 1000.0, "摆煎饺的随机种子");
+    tu.defColor("dumpling.color", {0.96, 0.89, 0.70}, "煎饺面皮的颜色");
+    tu.defColor("dumpling.sear_color", {0.68, 0.36, 0.11}, "煎饺底部煎焦的金棕色");
+    tu.def("dumpling.width", 1.35, 1.0, 2.0, "画面上煎饺横向加宽的倍数（只影响画面）");
+    tu.def("dumpling.flat", 0.75, 0.4, 1.0, "画面上煎饺竖向压扁的倍数（只影响画面；底面对齐碰撞胶囊的底）");
+    tu.def("sealed.cola_fill", 0.9, 0.3, 1.0, "可乐开局液深 = 杯高 × 它（越满越容易从吸管孔漏）");
+    tu.def("sealed.cola_hole_mm2", 6.0, 0.0, 50.0, "吸管孔和吸管之间的缝的有效面积 mm²（0 = 不漏）");
+    tu.def("sealed.tub_fill", 0.72, 0.3, 1.0, "酸辣粉开局液深 = 碗高 × 它");
+    tu.def("sealed.tub_threshold_mm", 15.0, 0.0, 50.0, "酸辣粉塑料盖卡扣密封门槛 mm：液面超过碗口这么多才顶开盖缝漏液（轻微颠簸不漏）");
+    tu.def("sealed.tub_gap_mm2", 15.0, 0.0, 100.0, "外卖碗盖缝的有效面积 mm²（盖子边一整圈，液面最高的那一点漏；0 = 不漏）");
+    tu.def("sealed.cd", 0.6, 0.1, 1.0, "小孔出流的流量系数 C_d（Torricelli：Q = C_d·A·√(2|g|Δh)）");
+    tu.def("sealed.damping", 0.08, 0.0, 1.0, "有盖液体晃动的阻尼比 ζ（一阶晃动模态）");
 }
 
 BoxScene::~BoxScene() {
@@ -522,6 +625,7 @@ ContainerParams BoxScene::readContainerParams() {
     c.cup.r1 = tu.f("cont.cup_r1");
     c.tub.cx = tu.f("cont.tub_x");
     c.tub.cz = tu.f("cont.tub_z");
+    c.tub.r0 = tu.f("cont.tub_r0");
     c.tub.r = tu.f("cont.tub_r");
     c.tub.h = tu.f("cont.tub_h");
     c.plate.cx = tu.f("cont.plate_x");
@@ -596,6 +700,208 @@ SplashParams BoxScene::readSplashParams() {
     return p;
 }
 
+// ============================ T026：一局三单的箱子 ============================
+
+FriesParams BoxScene::readDumplingParams() {
+    const auto& tu = core::Tuning::instance();
+    FriesParams p = readFriesParams();  // 求解器的迭代、休眠等和薯条一样
+    p.count = static_cast<int>(std::lround(tu.f("dumpling.count")));
+    p.radius = tu.f("dumpling.radius_mm") * 1e-3;
+    p.halfLength = tu.f("dumpling.half_len_mm") * 1e-3;
+    p.mass = tu.f("dumpling.mass_g") * 1e-3;
+    p.friction = tu.f("dumpling.friction");
+    p.restitution = tu.f("dumpling.restitution");
+    p.seed = static_cast<int>(std::lround(tu.f("dumpling.seed")));
+    p.variation = 0.0;
+    return p;
+}
+
+// 可乐杯：上宽下窄的锥台，液体当半径取平均的圆柱；盖子就在杯口（拱顶里的空间不算）；吸管在杯心 +x 方向 strawOffset 处
+SealedLiquidParams BoxScene::readColaParams(const ContainerParams& c) {
+    const auto& tu = core::Tuning::instance();
+    SealedLiquidParams p;
+    p.radius = 0.5 * (c.cup.r0 + c.cup.r1);
+    p.lidY = c.cup.h;
+    p.fill = tu.f("sealed.cola_fill");
+    p.rimGap = false;
+    p.hole = {c.cup.strawOffset, 0.0};
+    p.holeArea = tu.f("sealed.cola_hole_mm2") * 1e-6;
+    p.cd = tu.f("sealed.cd");
+    p.damping = tu.f("sealed.damping");
+    return p;
+}
+
+// 外卖酸辣粉圆碗：上宽下窄的锥台，等效半径取平均，白色塑料盖有卡扣密封门槛（crackHead），猛颠才从盖缝漏出
+SealedLiquidParams BoxScene::readTubParams(const ContainerParams& c) {
+    const auto& tu = core::Tuning::instance();
+    SealedLiquidParams p;
+    p.radius = 0.5 * (c.tub.r0 + c.tub.r);
+    p.lidY = c.tub.h;
+    p.fill = tu.f("sealed.tub_fill");
+    p.rimGap = true;
+    p.holeArea = tu.f("sealed.tub_gap_mm2") * 1e-6;
+    p.crackHead = tu.f("sealed.tub_threshold_mm") * 1e-3;
+    p.cd = tu.f("sealed.cd");
+    p.damping = tu.f("sealed.damping");
+    return p;
+}
+
+// 碰撞体按「还在箱子里的容器」建：旧清单（m_containers = 全部）时和 readFriesLayout() 完全一样
+FriesLayout BoxScene::layoutFor(bool dumplings) const {
+    FriesLayout l = readFriesLayout();
+    if (m_containers == kFoodAll && !dumplings) return l;
+    if (!(m_containers & kFoodSoup)) l.hasBowl = false;
+    if (l.bucket) {  // box.layout = 1：容器用开单时定下来的那组参数
+        l.bucket = std::make_shared<const FryBucket>(m_cont.bucket);
+        l.extraSolids = m_cont.solids();  // [0] 可乐杯 [1] 塑料盒 [2] 盘子
+        std::vector<Frustum> keep;
+        if (m_containers & kFoodCola) keep.push_back(l.extraSolids[0]);
+        if (m_containers & kFoodTub) keep.push_back(l.extraSolids[1]);
+        // 薯条碰的盘子仍是实心锥台（和 T024 一样）；煎饺碰的是盘子的真实剖面（下面的 plate）
+        if ((m_containers & kFoodDumpling) && !dumplings) keep.push_back(l.extraSolids[2]);
+        l.extraSolids = std::move(keep);
+    }
+    if (!(m_containers & kFoodFries)) {
+        l.bucket.reset();
+        l.noTray = true;
+    }
+    if (dumplings && (m_containers & kFoodDumpling)) {
+        const PlateParams& pp = m_cont.plate;
+        l.plate.on = true;
+        l.plate.cx = pp.cx;
+        l.plate.cz = pp.cz;
+        l.plate.r = pp.r;
+        l.plate.floorY = m_cont.floorY;
+        l.plate.topY = m_cont.floorY + plateWellY(pp);
+        l.plate.inner = pp.r - 0.004;  // 盘沿顶的内缘（plateSection 的第 4 个点）
+        l.plate.section = plateSection(pp);
+    }
+    return l;
+}
+
+// 箱底液膜里挡住的格子：碗脚（按碗口外沿半径，和 T008 落点一样）+ 薯条桶、还在的容器、旧纸盒在箱底的占地
+std::function<bool(double, double)> BoxScene::filmSolid() const {
+    const BoxGeometry g = readGeometry();
+    const FriesLayout lay = m_fries.layout();
+    const std::vector<FriesAabb> tray = friesTrayPieces(lay);
+    const double keepOut = (m_containers & kFoodSoup) ? static_cast<double>(g.bowlRadius) + g.bowlThickness : 0.0;
+    const double y = static_cast<double>(g.floorY()) + 1e-3;  // 箱底往上 1 mm 那一层的截面
+    return [lay, tray, keepOut, y](double x, double z) {
+        if (x * x + z * z < keepOut * keepOut) return true;
+        const glm::dvec3 p(x, y, z);
+        glm::dvec3 n;
+        if (lay.bucket && lay.bucket->outerDistance(p, n) < 0.0) return true;
+        for (const Frustum& f : lay.extraSolids)
+            if (f.contains(p)) return true;
+        for (const FriesAabb& a : tray)
+            if (a.min.y <= y && x >= a.min.x && x <= a.max.x && z >= a.min.z && z <= a.max.z) return true;
+        return false;
+    };
+}
+
+double BoxScene::liveFraction(int bit) const {
+    switch (bit) {
+        case kFoodFries: return m_fries.fraction();
+        case kFoodSoup: return soupFraction();
+        case kFoodCola: return m_cola.fraction();
+        case kFoodDumpling: return m_dumplings.fraction();
+        case kFoodTub: return m_tubLiquid.fraction();
+        default: return 1.0;
+    }
+}
+
+double BoxScene::itemFraction(int bit) const {
+    if (m_items & bit) return liveFraction(bit);
+    return m_removedFraction[static_cast<size_t>(std::countr_zero(static_cast<unsigned>(bit)))];
+}
+
+double BoxScene::leakedVolume() const { return m_cola.leaked() + m_tubLiquid.leaked(); }
+
+void BoxScene::removeItems(int mask) {
+    mask &= m_items;
+    if (mask == 0) return;
+    for (int b = 0; b < 5; ++b)
+        if (mask & (1 << b)) m_removedFraction[static_cast<size_t>(b)] = liveFraction(1 << b);
+    // 先按旧的容器判断「在容器里」，拿走这些；再换碰撞体
+    if (mask & kFoodFries) m_fries.removeHeld();
+    if (mask & kFoodDumpling) m_dumplings.removeHeld();
+    m_items &= ~mask;
+    m_containers &= ~mask;
+    m_fries.setLayout(layoutFor(false));
+    if (!m_dumplings.bodies().empty()) m_dumplings.setLayout(layoutFor(true));
+    if (flowOn() && !m_film.empty()) m_film.setSolid(filmSolid());
+    if (mask & kFoodSoup) m_warning.reset();
+}
+
+struct BoxScene::Snapshot {
+    BoxInput in;
+    glm::vec3 geffPrev{0.0f}, geffCurr{0.0f};
+    Soup soup;
+    Soup::State soupPrev;
+    SoupSwe swe;
+    std::vector<double> swePrev;
+    int sweGridN = 0;
+    Fries fries, dumplings;
+    SealedLiquid cola, tub;
+    Stain stain;
+    FloorFilm film;
+    SpillWarning warning;
+    Splash splash;
+    int menu = kFoodLegacy, items = kFoodLegacy, containers = kFoodAll;
+    std::array<double, 5> removed{};
+    ContainerParams cont;
+};
+
+std::shared_ptr<const BoxScene::Snapshot> BoxScene::snapshot() const {
+    auto s = std::make_shared<Snapshot>();
+    s->in = m_in;
+    s->geffPrev = m_geffPrev;
+    s->geffCurr = m_geffCurr;
+    s->soup = m_soup;
+    s->soupPrev = m_soupPrev;
+    s->swe = m_swe;
+    s->swePrev = m_swePrev;
+    s->sweGridN = m_sweGridN;
+    s->fries = m_fries;
+    s->dumplings = m_dumplings;
+    s->cola = m_cola;
+    s->tub = m_tubLiquid;
+    s->stain = m_stain;
+    s->film = m_film;
+    s->warning = m_warning;
+    s->splash = m_splash;
+    s->menu = m_menu;
+    s->items = m_items;
+    s->containers = m_containers;
+    s->removed = m_removedFraction;
+    s->cont = m_cont;
+    return s;
+}
+
+void BoxScene::restore(const Snapshot& s) {
+    m_in = s.in;
+    m_geffPrev = s.geffPrev;
+    m_geffCurr = s.geffCurr;
+    m_soup = s.soup;
+    m_soupPrev = s.soupPrev;
+    m_swe = s.swe;
+    m_swePrev = s.swePrev;
+    m_sweGridN = s.sweGridN;
+    m_fries = s.fries;
+    m_dumplings = s.dumplings;
+    m_cola = s.cola;
+    m_tubLiquid = s.tub;
+    m_stain.restoreFrom(s.stain);  // 湿痕纹理在显卡上累加：代数加一、重画快照之前的斑点
+    m_film.restoreFrom(s.film);    // 版本号继续往上加，渲染端重新上传
+    m_warning = s.warning;
+    m_splash = s.splash;
+    m_menu = s.menu;
+    m_items = s.items;
+    m_containers = s.containers;
+    m_removedFraction = s.removed;
+    m_cont = s.cont;
+}
+
 SplashWorld BoxScene::splashWorld() const {
     const BoxGeometry g = readGeometry();
     SplashWorld w;
@@ -604,6 +910,7 @@ SplashWorld BoxScene::splashWorld() const {
     w.topY = 0.5 * g.innerHeight;
     w.rimTopY = static_cast<double>(g.bowlBottomY()) + g.bowlDepth;  // 碗沿顶面（和 T008 的落差一致：碗深 + 壁厚）
     w.lipRadius = static_cast<double>(g.bowlRadius) + g.bowlThickness;
+    if (!(m_containers & kFoodSoup)) w.lipRadius = 0.0;  // T026：碗被拿走了，液滴不再被碗外壁挡住
     // T024：薯条桶和三个容器（旧布局时 bucket 为空、solids 为空，液滴的算法和以前完全一样）
     w.bucket = m_fries.layout().bucket.get();
     w.solids = m_fries.layout().extraSolids;
@@ -649,26 +956,12 @@ void BoxScene::resetFilm() {
         return;
     }
     const BoxGeometry g = readGeometry();
-    const FriesLayout& lay = m_fries.layout();
-    const std::vector<FriesAabb> tray = friesTrayPieces(lay);
-    const double keepOut = static_cast<double>(g.bowlRadius) + g.bowlThickness;
-    const double y = static_cast<double>(g.floorY()) + 1e-3;  // 箱底往上 1 mm 那一层的截面
-    const auto solid = [&](double x, double z) {
-        if (x * x + z * z < keepOut * keepOut) return true;
-        const glm::dvec3 p(x, y, z);
-        glm::dvec3 n;
-        if (lay.bucket && lay.bucket->outerDistance(p, n) < 0.0) return true;
-        for (const Frustum& f : lay.extraSolids)
-            if (f.contains(p)) return true;
-        for (const FriesAabb& a : tray)
-            if (a.min.y <= y && x >= a.min.x && x <= a.max.x && z >= a.min.z && z <= a.max.z) return true;
-        return false;
-    };
     const int n = static_cast<int>(std::lround(core::Tuning::instance().f("stain.flow_grid")));
-    m_film.reset(n, 0.5 * g.innerWidth, readReliefParams(), solid);
+    m_film.reset(n, 0.5 * g.innerWidth, readReliefParams(), filmSolid());
 }
 
 double BoxScene::warningGap() const {
+    if (!(m_items & kFoodSoup)) return 1.0;  // T026：汤送走了，不预警
     if (useShallowWater()) return m_swe.rimGap(core::Tuning::instance().f("warn.film_mm") * 1e-3);
     // v0：汤面最高点在交线圆上、沿斜率方向最远处，那里的碗壁高度 a·r²
     const BowlShape b = readBowlShape();
@@ -687,8 +980,28 @@ void BoxScene::reset() {
     m_sweGridN = static_cast<int>(std::lround(core::Tuning::instance().f("soup.grid_n")));
     m_swe.reset(b, p, m_sweGridN);
     m_swePrev = m_swe.depths();
-    m_fries.reset(readFriesLayout(), readFriesParams());
     m_cont = readContainerParams();  // T024：画面上的容器和碰撞用同一组参数（都在复位时定下来）
+    // T026：装哪几样。旧清单：汤 + 薯条，三个容器是空摆设；别的清单：容器跟着餐品走（box.layout = 0 时没有新容器）
+    m_items = m_menu;
+    if (m_menu == kFoodLegacy) {
+        m_containers = kFoodAll;
+    } else {
+        if (core::Tuning::instance().f("box.layout") < 0.5) m_items &= kFoodLegacy;
+        m_containers = m_items;
+    }
+    m_removedFraction.fill(1.0);
+    FriesParams fp = readFriesParams();
+    if (!(m_items & kFoodFries)) {  // 没有薯条：一根都不撒（碰撞体照样建，液滴、液膜要用）
+        fp.count = fp.bucketStand = fp.bucketUpper = fp.looseCount = 0;
+        fp.settleTime = 0.0;
+    }
+    m_fries.reset(layoutFor(false), fp);
+    if (m_items & kFoodDumpling) m_dumplings.reset(layoutFor(true), readDumplingParams());
+    else m_dumplings = Fries{};
+    m_cola = SealedLiquid{};
+    m_tubLiquid = SealedLiquid{};
+    if (m_items & kFoodCola) m_cola.reset(readColaParams(m_cont));
+    if (m_items & kFoodTub) m_tubLiquid.reset(readTubParams(m_cont));
     resetStain();
     m_warning.reset();
 }
@@ -700,18 +1013,23 @@ void BoxScene::step(const BoxInput& in, double dt) {
     const BowlShape b = readBowlShape();
     const SoupParams p = readSoupParams();
     const glm::dvec3 g(m_geffCurr);
-    // 两个模型都推进（v0 几乎不花时间），吃同样的输入，这样切换 soup.model 时看到的是同一段历史下的两种结果
-    m_soupPrev = m_soup.state();
-    m_soup.step(g, b, p, dt);
-    // v1 的网格是按碗的尺寸和格数建的：面板里改了这些，就重新建网格、重新装汤
-    const int gridN = static_cast<int>(std::lround(core::Tuning::instance().f("soup.grid_n")));
-    if (gridN != m_sweGridN || b.radius != m_swe.bowl().radius || b.depth != m_swe.bowl().depth) {
-        m_sweGridN = gridN;
-        m_swe.reset(b, p, gridN);
+    const bool soupIn = (m_items & kFoodSoup) != 0;  // T026：汤送走以后不再推进（也不会再洒）
+    if (soupIn) {
+        // 两个模型都推进（v0 几乎不花时间），吃同样的输入，这样切换 soup.model 时看到的是同一段历史下的两种结果
+        m_soupPrev = m_soup.state();
+        m_soup.step(g, b, p, dt);
+        // v1 的网格是按碗的尺寸和格数建的：面板里改了这些，就重新建网格、重新装汤
+        const int gridN = static_cast<int>(std::lround(core::Tuning::instance().f("soup.grid_n")));
+        if (gridN != m_sweGridN || b.radius != m_swe.bowl().radius || b.depth != m_swe.bowl().depth) {
+            m_sweGridN = gridN;
+            m_swe.reset(b, p, gridN);
+        }
+        m_swePrev = m_swe.depths();
+        m_swe.step(g, p, dt);
     }
-    m_swePrev = m_swe.depths();
-    m_swe.step(g, p, dt);
     m_fries.step(in, readFriesParams(), dt);
+    // T026：煎饺（盘子拿走以后，掉在箱底的照样动）
+    if (!m_dumplings.bodies().empty()) m_dumplings.step(in, readDumplingParams(), dt);
 
     // 湿痕（T008）：只有 v1 知道汤从碗沿的哪里流出去。面板里改了箱子或碗的尺寸就重新开始
     const BoxGeometry geo = readGeometry();
@@ -723,7 +1041,7 @@ void BoxScene::step(const BoxInput& in, double dt) {
     const bool splashOn = tu.f("splash.enabled") > 0.5;
     const bool toStain = tu.f("splash.stain_from_drops") > 0.5;
     const StainParams sp = readStainParams();
-    const bool hasEvents = useShallowWater() && !m_swe.spillEvents().empty();
+    const bool hasEvents = soupIn && useShallowWater() && !m_swe.spillEvents().empty();
     if (hasEvents && !(splashOn && toStain))
         for (const SoupSwe::SpillEvent& e : m_swe.spillEvents()) m_stain.deposit(e, g, sp);
     if ((hasEvents && splashOn) || m_splash.alive() > 0) {
@@ -737,6 +1055,45 @@ void BoxScene::step(const BoxInput& in, double dt) {
         m_splashUs += us;
         m_splashUsMax = std::max(m_splashUsMax, us);
         ++m_splashSteps;
+    }
+    // T026 修订：有盖的可乐、酸辣粉。漏出来的从顶部盖缝 / 吸管孔处变成液滴滴落到箱底（不再凭空从碗底冒湿痕）
+    std::vector<Splash::ExternalEvent> sealedLeaks;
+    const auto sealedStep = [&](SealedLiquid& liq, const SealedLiquidParams& lp, double cx, double cz, double rimR,
+                                double exitY, double baseR, bool topHole) {
+        liq.step(g, lp, dt);
+        for (const SealedLiquid::Leak& l : liq.leaks()) {
+            const double len = glm::length(l.at);
+            const glm::dvec2 dir = len > 1e-9 ? l.at / len : glm::dvec2(1.0, 0.0);
+            if (splashOn && toStain) {
+                Splash::ExternalEvent ev;
+                ev.volume = l.volume;
+                const double outV = std::clamp(l.speed, 0.14, 0.55);
+                if (topHole) {
+                    ev.pos = glm::dvec3(cx + l.at.x, exitY, cz + l.at.y);
+                    ev.vel = glm::dvec3(dir.x * std::max(outV, 0.35), 0.12, dir.y * std::max(outV, 0.35));
+                } else {
+                    // 酸辣粉盖缝：紧贴碗口盖子接缝外缘（高 exitY = floorY + tub.h）朝外挤出、弧线滴落到箱底
+                    ev.pos = glm::dvec3(cx + dir.x * (rimR + 0.004), exitY, cz + dir.y * (rimR + 0.004));
+                    ev.vel = glm::dvec3(dir.x * outV, -0.04, dir.y * outV);
+                }
+                sealedLeaks.push_back(ev);
+            } else {
+                const double lim = 0.5 * geo.innerWidth - 0.005;
+                const glm::dvec2 at = glm::clamp(glm::dvec2(cx, cz) + dir * (baseR + 0.004), glm::dvec2(-lim), glm::dvec2(lim));
+                m_stain.depositAt(at, glm::dvec2(0.0), l.volume, sp);
+            }
+        }
+    };
+    if (m_items & kFoodCola)
+        sealedStep(m_cola, readColaParams(m_cont), m_cont.cup.cx, m_cont.cup.cz, m_cont.cup.r1,
+                   m_cont.floorY + m_cont.cup.h + m_cont.cup.lidH + 0.004, m_cont.cup.r0, true);
+    if (m_items & kFoodTub)
+        sealedStep(m_tubLiquid, readTubParams(m_cont), m_cont.tub.cx, m_cont.tub.cz, m_cont.tub.r,
+                   m_cont.floorY + m_cont.tub.h, m_cont.tub.r0, false);
+    if (!sealedLeaks.empty()) {
+        SplashParams splashParams = readSplashParams();
+        splashParams.sourceWidth = m_swe.cellSize();
+        m_splash.emitExternal(sealedLeaks, g, dt, splashParams, splashWorld(), m_stain, sp, true);
     }
     // T025：这一步落到箱底的汤铺进液膜网格，再让液膜流一步。关着时照样清空「本步新斑点」
     if (flowOn()) {
@@ -793,13 +1150,19 @@ void BoxScene::registerMetrics(core::Metrics& m) {
     m_cols.splashLanded = m.column("splash.landed_ml");
     m_cols.splashTray = m.column("splash.tray_ml");
     m_cols.splashFallback = m.column("splash.fallback_ml");
+    if (m_menu & (kFoodCola | kFoodDumpling | kFoodTub)) {  // T026：一局三单的清单才有（旧回放的 CSV 不变）
+        m_cols.foodCola = m.column("food.cola");
+        m_cols.foodDumpling = m.column("food.dumpling");
+        m_cols.foodTub = m.column("food.tub");
+        m_cols.foodLeak = m.column("food.leak_ml");
+    }
 }
 
 void BoxScene::writeMetrics(core::Metrics& m) const {
     m.set(m_cols.volume, soupVolume() * 1e6);  // m³ → mL
-    m.set(m_cols.fraction, soupFraction());
+    m.set(m_cols.fraction, itemFraction(kFoodSoup));  // T026：汤送走以后停在送走那一刻的值
     m.set(m_cols.friesIn, m_fries.inTrayCount());
-    m.set(m_cols.friesFraction, m_fries.fraction());
+    m.set(m_cols.friesFraction, itemFraction(kFoodFries));
     m.set(m_cols.friesKe, m_fries.kineticEnergy() * 1e3);  // J → mJ
     m.set(m_cols.friesAwake, m_fries.awakeCount());
     m.set(m_cols.warnGap, warningGap() * 1e3);
@@ -828,6 +1191,12 @@ void BoxScene::writeMetrics(core::Metrics& m) const {
     m.set(m_cols.splashLanded, m_splash.landedVolume() * 1e6);
     m.set(m_cols.splashTray, m_splash.trayVolume() * 1e6);
     m.set(m_cols.splashFallback, m_splash.fallbackVolume() * 1e6);
+    if (m_cols.foodCola >= 0) {
+        m.set(m_cols.foodCola, itemFraction(kFoodCola));
+        m.set(m_cols.foodDumpling, itemFraction(kFoodDumpling));
+        m.set(m_cols.foodTub, itemFraction(kFoodTub));
+        m.set(m_cols.foodLeak, leakedVolume() * 1e6);  // m³ → mL
+    }
     if (useShallowWater()) {
         // v1：斜率取汤面的最小二乘平面（和 v0 的斜率可比）；波纹 = 汤面偏离这个平面的均方根
         const SoupSwe::SurfaceFit fit = m_swe.fitPlane();
@@ -1085,20 +1454,22 @@ void BoxScene::drawSolids(const BoxGeometry& g, double alpha, bool shadowPass) {
     box({0.0f, 0.0f, -hw - 0.5f * T}, {W, H, T}, kWallColor);          // 前（车头方向）
     if (shadowPass && tu.f("boxview.shadow_back_wall") > 0.5) box({0.0f, 0.0f, hw + 0.5f * T}, {W, H, T}, kWallColor);  // 后
 
-    // ---- 碗 ----
-    sh.set("uModel", glm::mat4(1.0f));
-    if (mat) {
-        bindMaterial(sh, kPorcelain);
-        // 色带：碗沿（内壁最高处 = 碗底 + 碗深）往下 band_below_mm
-        sh.set("uBandColor", toVec3(tu.color("boxmat.band_color")));
-        sh.set("uBandY", g.bowlBottomY() + g.bowlDepth - static_cast<float>(tu.f("boxmat.band_below_mm") * 1e-3));
-        sh.set("uBandHalf", static_cast<float>(0.5 * tu.f("boxmat.band_mm") * 1e-3));
-    } else {
-        sh.set("uColor", kBowlColor);
-        sh.set("uRoughness", static_cast<float>(tu.f("boxview.bowl_rough")));
+    // ---- 碗（T026：汤送走以后连碗一起拿走）----
+    if (m_containers & kFoodSoup) {
+        sh.set("uModel", glm::mat4(1.0f));
+        if (mat) {
+            bindMaterial(sh, kPorcelain);
+            // 色带：碗沿（内壁最高处 = 碗底 + 碗深）往下 band_below_mm
+            sh.set("uBandColor", toVec3(tu.color("boxmat.band_color")));
+            sh.set("uBandY", g.bowlBottomY() + g.bowlDepth - static_cast<float>(tu.f("boxmat.band_below_mm") * 1e-3));
+            sh.set("uBandHalf", static_cast<float>(0.5 * tu.f("boxmat.band_mm") * 1e-3));
+        } else {
+            sh.set("uColor", kBowlColor);
+            sh.set("uRoughness", static_cast<float>(tu.f("boxview.bowl_rough")));
+        }
+        m_bowl.draw();
+        if (!mat) sh.set("uRoughness", static_cast<float>(tu.f("boxview.rough")));
     }
-    m_bowl.draw();
-    if (!mat) sh.set("uRoughness", static_cast<float>(tu.f("boxview.rough")));
 
     // ---- 纸盒和薯条（T007）：都是不透明的，在半透明的汤和后壁之前画 ----
     const glm::vec3 trayColor = toVec3(tu.color("fries.tray_color"));
@@ -1118,7 +1489,8 @@ void BoxScene::drawSolids(const BoxGeometry& g, double alpha, bool shadowPass) {
         sh.set("uTrayRound", 0.0f);
     }
     for (const FriesAabb& a : tray) box(glm::vec3(0.5 * (a.min + a.max)), glm::vec3(a.max - a.min), trayColor);
-    if (m_fries.layout().bucket) drawContainers(sh, mat);  // T024
+    // T024；T026 起薯条桶、三个容器各自可能已经被拿走了（drawContainers 里逐个判断）
+    if (m_fries.layout().bucket || !m_fries.layout().extraSolids.empty()) drawContainers(sh, mat);
     // 薯条的样子（只影响画面，碰撞一直是胶囊）：0 = 胶囊；1 = 方条（T024 修订，人：「薯条看起来偏圆」）。
     // 方条的截面半边长 = 胶囊半径 × fry_side，比胶囊略细，四个圆角只比胶囊多出约 0.5 mm；
     // 两头切平，端面在胶囊半球里面一点（半长 = 圆柱段半长 + 半径 × fry_end），看起来和碰撞对得上
@@ -1166,13 +1538,50 @@ void BoxScene::drawSolids(const BoxGeometry& g, double alpha, bool shadowPass) {
         }
         m_capsule.draw();
     }
+    // ---- T026 修订：月牙形煎饺（平底贴在本体 z = +r，顶部 -z 捏合褶边，底部金黄焦脆）----
+    const auto& dumps = m_dumplings.bodies();
+    if (!dumps.empty()) {
+        const double widen = tu.f("dumpling.width"), flat = tu.f("dumpling.flat");
+        const std::array<double, 4> dumpKey = {m_dumplings.radius(), m_dumplings.halfLength(), widen, flat};
+        if (!m_dumplingMesh.valid() || m_dumplingKey != dumpKey) {
+            std::vector<gfx::Vertex> v;
+            std::vector<uint32_t> i;
+            dumplingMeshData(static_cast<float>(m_dumplings.radius()), static_cast<float>(m_dumplings.halfLength()),
+                             static_cast<float>(widen), static_cast<float>(flat), v, i);
+            m_dumplingMesh.create(v, i);
+            m_dumplingKey = dumpKey;
+        }
+        const glm::vec3 dumpColor = toVec3(tu.color("dumpling.color"));
+        const glm::vec3 searColor = toVec3(tu.color("dumpling.sear_color"));
+        if (mat) {
+            bindMaterial(sh, kFries);
+            sh.set("uMaterial", 4.0f);  // 煎饺专用着色：焦黄锅贴底 + 熟面皮 + 微白褶边
+            sh.set("uSearColor", searColor);
+            sh.set("uDumplingR", static_cast<float>(m_dumplings.radius()));
+            sh.set("uNormalStrength", static_cast<float>(tu.f("boxmat.fry_normal")) * 0.45f);
+        }
+        const auto& dprev = m_dumplings.prevBodies();
+        for (size_t k = 0; k < dumps.size(); ++k) {
+            const FriesBody& b1 = dumps[k];
+            const FriesBody& b0 = k < dprev.size() ? dprev[k] : b1;
+            const glm::vec3 pos(glm::mix(b0.pos, b1.pos, alpha));
+            const glm::mat4 r = glm::toMat4(glm::quat(glm::slerp(b0.rot, b1.rot, alpha)));
+            sh.set("uModel", glm::translate(glm::mat4(1.0f), pos) * r);
+            // 每只煎饺有一点点煎烤深浅差异
+            const float h = std::fmod(std::sin(static_cast<float>(k) * 19.37f + 1.73f) * 43758.5453f, 1.0f);
+            const float d = 0.05f * (2.0f * std::fabs(h) - 1.0f);
+            sh.set("uColor", glm::clamp(dumpColor * glm::vec3(1.0f + d, 1.0f + 1.1f * d, 1.0f + 1.4f * d), 0.0f, 1.0f));
+            if (mat) sh.set("uNormalMat", r);
+            m_dumplingMesh.draw();
+        }
+    }
 }
 
 void BoxScene::updateContainerMeshes() {
     if (m_contValid && m_contBuilt == m_cont) return;
     const auto make = [](gfx::Mesh& mesh, const MeshData& d) { mesh.create(d.v, d.i); };
     MeshData bucket;
-    m_fries.layout().bucket->meshData(bucket.v, bucket.i);
+    FryBucket(m_cont.bucket).meshData(bucket.v, bucket.i);  // T026：按参数建（薯条桶可能已经被拿走了）
     make(m_bucketMesh, bucket);
     const double y0 = m_cont.floorY;
     make(m_cupBody, cupBodyMesh(m_cont.cup, y0));
@@ -1190,26 +1599,28 @@ void BoxScene::updateContainerMeshes() {
 void BoxScene::drawContainers(gfx::Shader& sh, bool mat) {
     updateContainerMeshes();
     const auto& tu = core::Tuning::instance();
-    const FryBucket& bk = *m_fries.layout().bucket;
     sh.set("uModel", glm::mat4(1.0f));
     constexpr float kNoBand = -100.0f;  // 色带放到箱子外面 = 没有色带
-    // ---- 薯条桶 ----
-    if (mat) {
-        bindMaterial(sh, kPaper);
-        sh.set("uTrayCenter", glm::vec3(bk.toBox({0.0, 0.5 * bk.height(), 0.0})));
-        sh.set("uStripeColor", toVec3(tu.color("boxmat.tray_stripe")));
-        sh.set("uInsideColor", toVec3(tu.color("boxmat.tray_inside")));
-        sh.set("uStripeDuty", static_cast<float>(tu.f("boxmat.stripe_duty")));
-        // 条纹绕桶一圈：取整数条，接缝处才对得上
-        const double meanR = 0.25 * (bk.params().topW + bk.params().topD);
-        const double count = std::max(1.0, std::round(2.0 * 3.14159265358979 * meanR / (tu.f("boxmat.stripe_mm") * 1e-3)));
-        sh.set("uStripePeriod", static_cast<float>(tu.f("boxmat.stripe_mm") * 1e-3));
-        sh.set("uTrayRound", 1.0f);
-        sh.set("uStripeCount", static_cast<float>(count));
-    } else {
-        sh.set("uColor", toVec3(tu.color("fries.tray_color")));
+    // ---- 薯条桶（T026：送走以后不画；下面三个容器同理）----
+    if (m_fries.layout().bucket) {
+        const FryBucket& bk = *m_fries.layout().bucket;
+        if (mat) {
+            bindMaterial(sh, kPaper);
+            sh.set("uTrayCenter", glm::vec3(bk.toBox({0.0, 0.5 * bk.height(), 0.0})));
+            sh.set("uStripeColor", toVec3(tu.color("boxmat.tray_stripe")));
+            sh.set("uInsideColor", toVec3(tu.color("boxmat.tray_inside")));
+            sh.set("uStripeDuty", static_cast<float>(tu.f("boxmat.stripe_duty")));
+            // 条纹绕桶一圈：取整数条，接缝处才对得上
+            const double meanR = 0.25 * (bk.params().topW + bk.params().topD);
+            const double count = std::max(1.0, std::round(2.0 * 3.14159265358979 * meanR / (tu.f("boxmat.stripe_mm") * 1e-3)));
+            sh.set("uStripePeriod", static_cast<float>(tu.f("boxmat.stripe_mm") * 1e-3));
+            sh.set("uTrayRound", 1.0f);
+            sh.set("uStripeCount", static_cast<float>(count));
+        } else {
+            sh.set("uColor", toVec3(tu.color("fries.tray_color")));
+        }
+        m_bucketMesh.draw();
     }
-    m_bucketMesh.draw();
     // ---- 塑料：可乐杯（杯身 + 色带）、杯盖、吸管、塑料盒、盒盖 ----
     const auto plastic = [&](const gfx::Mesh& mesh, const char* colorKey, float bandY, float bandHalf) {
         if (mat) {
@@ -1223,13 +1634,18 @@ void BoxScene::drawContainers(gfx::Shader& sh, bool mat) {
         mesh.draw();
     };
     const float y0 = static_cast<float>(m_cont.floorY);
-    plastic(m_cupBody, "cont.cup_color", y0 + 0.55f * static_cast<float>(m_cont.cup.h),
-            static_cast<float>(0.5 * tu.f("cont.cup_band_mm") * 1e-3));
-    plastic(m_cupLid, "cont.lid_color", kNoBand, 0.0f);
-    plastic(m_straw, "cont.straw_color", kNoBand, 0.0f);
-    plastic(m_tubBody, "cont.tub_color", kNoBand, 0.0f);
-    plastic(m_tubLid, "cont.tub_lid_color", kNoBand, 0.0f);
+    if (m_containers & kFoodCola) {
+        plastic(m_cupBody, "cont.cup_color", y0 + 0.55f * static_cast<float>(m_cont.cup.h),
+                static_cast<float>(0.5 * tu.f("cont.cup_band_mm") * 1e-3));
+        plastic(m_cupLid, "cont.lid_color", kNoBand, 0.0f);
+        plastic(m_straw, "cont.straw_color", kNoBand, 0.0f);
+    }
+    if (m_containers & kFoodTub) {
+        plastic(m_tubBody, "cont.tub_color", kNoBand, 0.0f);
+        plastic(m_tubLid, "cont.tub_lid_color", kNoBand, 0.0f);
+    }
     // ---- 盘子：白瓷，盘沿一圈色带（和碗同一种颜色）----
+    if (!(m_containers & kFoodDumpling)) return;
     if (mat) {
         bindMaterial(sh, kPorcelain);
         sh.set("uBandColor", toVec3(tu.color("boxmat.band_color")));
@@ -1389,16 +1805,24 @@ void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
         m_lambert.use();
 
         bool fluidDrawn = false;
-        if (tu.f("splash.ssfr") > 0.5 && useShallowWater()) {
-            buildSoupSurface(m_swe, &m_swePrev, alpha, g.bowlBottomY(), tu.f("soup.thin_depth"), m_soupVerts);
-            m_soupMesh.upload(m_swe.n(), m_soupVerts);
+        const bool soupIn = (m_items & kFoodSoup) != 0;
+        if (tu.f("splash.ssfr") > 0.5 && useShallowWater() && (soupIn || m_splash.alive() > 0)) {
+            if (soupIn) {
+                buildSoupSurface(m_swe, &m_swePrev, alpha, g.bowlBottomY(), tu.f("soup.thin_depth"), m_soupVerts);
+                m_soupMesh.upload(m_swe.n(), m_soupVerts);
+            }
             fluidDrawn = m_fluidSurface.render(m_splash, splashWorld(), alpha, m_camera.view(),
                 m_camera.proj(static_cast<float>(w) / static_cast<float>(h)), w, h,
                 static_cast<float>(tu.f("soup.clarity_mm") * 1e-3), toVec3(tu.color("soup.color")),
                 static_cast<float>(tu.f("splash.roughness")), static_cast<float>(tu.f("splash.ssfr_radius")),
                 static_cast<int>(std::lround(tu.f("splash.ssfr_iterations"))),
                 static_cast<float>(tu.f("splash.ssfr_filter_mm") * 1e-3),
-                [&](gfx::Shader& sh) { sh.set("uRimRadius", g.bowlRadius + g.bowlThickness); m_soupMesh.draw(); },
+                [&](gfx::Shader& sh) {
+                    if (soupIn) {
+                        sh.set("uRimRadius", g.bowlRadius + g.bowlThickness);
+                        m_soupMesh.draw();
+                    }
+                },
                 [&](gfx::Shader& sh) {
                     setBoxLights(sh, m_camera.eye);
                     sh.set("uScatter", static_cast<float>(tu.f("splash.ssfr_scatter")));
@@ -1440,7 +1864,9 @@ void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
         //   单位圆盘上的点 (u, 0, w) ↦ (cₓ + ρu,  碗底 + 高(c) + ρ(mₓu + m_z w),  c_z + ρw)
         //   矩阵各列：x 列 (ρ, ρmₓ, 0)，z 列 (0, ρm_z, ρ)，y 列取 (0,1,0)；
         //   着色器里法线乘的是逆转置，(0,1,0) 自动变成汤面的真实法线 ∝ (−mₓ, 1, −m_z)。
-        if (useShallowWater() && m_soupShader.loaded()) {
+        if (!soupIn) {
+            // T026：汤连碗送走了，不画汤面（空中还没落地的液滴上面照常画）
+        } else if (useShallowWater() && m_soupShader.loaded()) {
             // ---- 汤面 v1（T006）：高度场网格。每帧由水深重算顶点（位置、法线、水深）并重传到显存 ----
             //   顶点已经在箱子坐标系里，不需要模型矩阵。碗已经画好并写了深度，
             //   所以汤面沉到碗壁以下的部分会被深度测试挡掉，水线自然落在汤面与碗壁相交的地方。

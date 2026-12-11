@@ -88,7 +88,7 @@ struct SplashParticle {
     glm::dvec3 pos{0.0}, vel{0.0};
     glm::dvec3 prevPos{0.0};  // 上一个物理步结束时的位置（渲染插值用；刚生成的是出发点）
     double volume = 0.0;      // m³
-    int generation = 0;       // 0 = 从碗沿洒出来的液团，1 = 落地溅起的小液滴（不再溅）
+    int generation = 0;       // 0 = 从碗沿洒出来的液团，1 = 落地溅起的小液滴（不再溅），2 = 有盖容器盖缝/孔漏出的液滴（不连回碗沿）
     double age = 0.0;         // 出生以来的时间 s（只给画面用：液团刚离开碗沿时被拉长，之后慢慢变圆、晃动）
     float seed = 0.0f;        // 0..1 的随机数：每团的形状不同（只给画面用）
     // ---- 液膜上的点（D086）：sector ≥ 0 才是 ----
@@ -108,6 +108,15 @@ public:
     // 粒子满了时，放不下的溢出事件调用 stain.deposit()（T008 的解析落点）；toStain 为假时不画（调用方已经画过）。
     void step(const std::vector<SoupSwe::SpillEvent>& events, const glm::dvec3& gEff, double dt,
               const SplashParams& p, const SplashWorld& w, Stain& stain, const StainParams& sp, bool toStain);
+
+    // T026 修订：非碗沿来源的漏液（酸辣粉盖缝、可乐吸管孔），从给定位置和初速放出液滴（generation = 2）
+    struct ExternalEvent {
+        glm::dvec3 pos{0.0};
+        glm::dvec3 vel{0.0};
+        double volume = 0.0;
+    };
+    void emitExternal(const std::vector<ExternalEvent>& leaks, const glm::dvec3& gEff, double dt,
+                      const SplashParams& p, const SplashWorld& w, Stain& stain, const StainParams& sp, bool toStain);
 
     const std::vector<SplashParticle>& particles() const { return m_parts; }
     int alive() const { return static_cast<int>(m_parts.size()); }

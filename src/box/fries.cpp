@@ -67,6 +67,7 @@ uint64_t contactKey(int a, int b, int feature) {
 
 std::vector<FriesAabb> friesTrayPieces(const FriesLayout& l) {
     if (l.bucket) return {};  // T024：薯条桶不是几块板
+    if (l.noTray) return {};  // T026：桶被拿走以后，也没有旧纸盒
     const double hx = 0.5 * l.trayWidth, hz = 0.5 * l.trayLength, t = l.trayWall;
     const double cx = l.trayCenterX, cz = l.trayCenterZ;
     const double y0 = l.floorY, yIn = y0 + t, yTop = yIn + l.trayHeight;
@@ -77,6 +78,46 @@ std::vector<FriesAabb> friesTrayPieces(const FriesLayout& l) {
     v.push_back({{cx - hx, y0, cz - hz - t}, {cx + hx, yTop, cz - hz}});             // 前壁
     v.push_back({{cx - hx, y0, cz + hz}, {cx + hx, yTop, cz + hz + t}});             // 后壁
     return v;
+}
+
+double dishDistance(const glm::dvec2& center, double floorY, const std::vector<glm::dvec2>& section, const glm::dvec3& p,
+                    glm::dvec3& outPoint, glm::dvec3& outNormal) {
+    // 三维点 → 剖面上的点 (ρ, h)：ρ = 离竖轴的水平距离，h = 离箱底的高度
+    const glm::dvec2 rel(p.x - center.x, p.z - center.y);
+    const double rho = glm::length(rel);
+    const glm::dvec2 dir = rho > 1e-12 ? rel / rho : glm::dvec2(1.0, 0.0);
+    const glm::dvec2 q(rho, p.y - floorY);
+    // 最近的边（跳过轴上的那条：它是剖面的对称轴，不是盘子的表面）+ 穿越次数（全部边都算）
+    double best = 1e30, sign = 1.0;
+    glm::dvec2 bestPt = section.empty() ? q : section[0];
+    const size_t n = section.size();
+    for (size_t i = 0, j = n - 1; i < n; j = i++) {
+        const glm::dvec2 a = section[i], e = section[j] - a, w = q - a;
+        const bool onAxis = std::abs(a.x) < 1e-9 && std::abs(section[j].x) < 1e-9;
+        if (!onAxis) {
+            const double ee = glm::dot(e, e);
+            const double t = ee > 0.0 ? std::clamp(glm::dot(w, e) / ee, 0.0, 1.0) : 0.0;
+            const glm::dvec2 c = a + e * t;
+            const double d2 = glm::dot(q - c, q - c);
+            if (d2 < best) {
+                best = d2;
+                bestPt = c;
+            }
+        }
+        // 水平射线穿越：这条边跨过 q 的高度、且 q 在边的某一侧
+        const bool c1 = q.y >= a.y, c2 = q.y < section[j].y, c3 = e.x * w.y > e.y * w.x;
+        if ((c1 && c2 && c3) || (!c1 && !c2 && !c3)) sign = -sign;
+    }
+    const double d = std::sqrt(best);
+    glm::dvec2 n2;
+    if (d > 1e-12) {
+        n2 = (q - bestPt) / d * sign;  // 外面：从表面指向点；里面：反过来，仍是朝外
+    } else {
+        n2 = glm::dvec2(0.0, 1.0);  // 正好在表面上（几乎不会发生）：当作朝上，煎饺最常见的就是躺在盘面上
+    }
+    outPoint = {center.x + dir.x * bestPt.x, floorY + bestPt.y, center.y + dir.y * bestPt.x};
+    outNormal = {dir.x * n2.x, n2.y, dir.y * n2.x};
+    return sign * d;
 }
 
 void closestSegmentSegment(const glm::dvec3& p1, const glm::dvec3& q1, const glm::dvec3& p2, const glm::dvec3& q2,
@@ -147,6 +188,8 @@ double Fries::solidDistance(const Solid& s, const glm::dvec3& p, glm::dvec3& q, 
         case Solid::kBucketWall: return m_layout.bucket->wallDistance(p, q, n);
         case Solid::kBucketBottom: return m_layout.bucket->bottomDistance(p, q, n);
         case Solid::kFrustum: return s.frustum.distance(p, q, n);
+        case Solid::kDish:
+            return dishDistance({m_layout.plate.cx, m_layout.plate.cz}, m_layout.plate.floorY, m_layout.plate.section, p, q, n);
         case Solid::kCylinder: break;
     }
     // 竖直的实心圆柱（碗，P5）
@@ -205,53 +248,18 @@ void Fries::reset(const FriesLayout& layout, const FriesParams& p) {
     m_invIxx = 1.0 / ixx;
     m_invIyy = 1.0 / iyy;
 
-    // ---- 静态碰撞体：箱子的六面（厚板）+ 纸盒的五块板 + 碗 ----
-    m_solids.clear();
-    const double w = layout.boxHalfWidth, t = 0.05, y0 = layout.floorY, y1 = layout.ceilingY;
-    const auto addBox = [&](const glm::dvec3& mn, const glm::dvec3& mx) {
-        Solid s;
-        s.box = {mn, mx};
-        m_solids.push_back(s);
-    };
-    addBox({-w - t, y0 - t, -w - t}, {w + t, y0, w + t});  // 箱底
-    addBox({-w - t, y1, -w - t}, {w + t, y1 + t, w + t});  // 箱顶
-    addBox({-w - t, y0, -w - t}, {-w, y1, w + t});         // 左
-    addBox({w, y0, -w - t}, {w + t, y1, w + t});           // 右
-    addBox({-w, y0, -w - t}, {w, y1, -w});                 // 前
-    addBox({-w, y0, w}, {w, y1, w + t});                   // 后
-    for (const FriesAabb& a : friesTrayPieces(layout)) addBox(a.min, a.max);
-    if (layout.hasBowl) {
-        Solid s;
-        s.kind = Solid::kCylinder;
-        s.radius = layout.bowlRadius;
-        s.y0 = layout.floorY;
-        s.y1 = layout.bowlTopY;
-        m_solids.push_back(s);
-    }
-    // T024：薯条桶的壁和底是两个碰撞体（薯条一头卡在墙角时两个面各给一个接触，和旧纸盒的 5 块板一样），
-    // 再加上可乐杯、塑料盒、盘子三个锥台。旧布局时这里什么都不加，碰撞体的顺序和下标都和以前一样
-    if (layout.bucket) {
-        Solid s;
-        s.kind = Solid::kBucketWall;
-        m_solids.push_back(s);
-        s.kind = Solid::kBucketBottom;
-        m_solids.push_back(s);
-    }
-    for (const Frustum& f : layout.extraSolids) {
-        Solid s;
-        s.kind = Solid::kFrustum;
-        s.frustum = f;
-        m_solids.push_back(s);
-    }
-
+    buildSolids();
     // ---- 在纸盒上方一层层撒下去（带种子的 PRNG，不用全局随机数）----
     std::mt19937 gen(static_cast<uint32_t>(p.seed));
     const auto uniform = [&](double lo, double hi) { return lo + (hi - lo) * (static_cast<double>(gen()) / 4294967296.0); };
     // 旧纸盒：count 根；薯条桶（T024 修订）：第 1 层 bucketStand 根 + 第 2 层（簇）bucketUpper 根 + 最上面斜插 looseCount 根
-    const int total = layout.bucket ? std::max(p.bucketStand, 0) + std::max(p.bucketUpper, 0) + std::max(p.looseCount, 0)
-                                    : std::max(p.count, 0);
+    const int total = layout.plate.on ? std::max(p.count, 0)
+                      : layout.bucket ? std::max(p.bucketStand, 0) + std::max(p.bucketUpper, 0) + std::max(p.looseCount, 0)
+                                      : std::max(p.count, 0);
     m_bodies.assign(static_cast<size_t>(total), FriesBody{});
-    if (layout.bucket) {
+    if (layout.plate.on) {
+        placeOnPlate(p, gen);
+    } else if (layout.bucket) {
         placeInBucket(p, gen);
     } else {
         const double spacing = 2.0 * r + 0.002;
@@ -291,7 +299,7 @@ void Fries::reset(const FriesLayout& layout, const FriesParams& p) {
     // T024 修订：斜插在最上面的那把，落定时偶尔有一两根顺着竖薯条的顶端滚过低口、掉到桶外
     // （竖薯条的顶比低口高 8 mm）。像店员装袋时撒在外面的不会放进去一样，把它们拿走，
     // 保证开局时「在桶里的 ÷ 总数」= 1。带种子、确定的；下标变了，接触缓存一起清掉
-    if (layout.bucket) {
+    if (layout.bucket || layout.plate.on) {  // T026：煎饺落定时滑出盘子的也拿走
         const size_t before = m_bodies.size();
         std::erase_if(m_bodies, [&](const FriesBody& b) { return !isInTray(b); });
         if (m_bodies.size() != before) {
@@ -857,7 +865,113 @@ void Fries::placeInBucket(const FriesParams& p, std::mt19937& gen) {
     }
 }
 
+// 静态碰撞体：箱子的六面（厚板）+ 纸盒的五块板 + 碗 + 桶 + 三个锥台（T026 从 reset 里提出来，setLayout 也用）
+void Fries::buildSolids() {
+    const FriesLayout& layout = m_layout;
+    m_solids.clear();
+    const double w = layout.boxHalfWidth, t = 0.05, y0 = layout.floorY, y1 = layout.ceilingY;
+    const auto addBox = [&](const glm::dvec3& mn, const glm::dvec3& mx) {
+        Solid s;
+        s.box = {mn, mx};
+        m_solids.push_back(s);
+    };
+    addBox({-w - t, y0 - t, -w - t}, {w + t, y0, w + t});  // 箱底
+    addBox({-w - t, y1, -w - t}, {w + t, y1 + t, w + t});  // 箱顶
+    addBox({-w - t, y0, -w - t}, {-w, y1, w + t});         // 左
+    addBox({w, y0, -w - t}, {w + t, y1, w + t});           // 右
+    addBox({-w, y0, -w - t}, {w, y1, -w});                 // 前
+    addBox({-w, y0, w}, {w, y1, w + t});                   // 后
+    for (const FriesAabb& a : friesTrayPieces(layout)) addBox(a.min, a.max);
+    if (layout.hasBowl) {
+        Solid s;
+        s.kind = Solid::kCylinder;
+        s.radius = layout.bowlRadius;
+        s.y0 = layout.floorY;
+        s.y1 = layout.bowlTopY;
+        m_solids.push_back(s);
+    }
+    // T024：薯条桶的壁和底是两个碰撞体（薯条一头卡在墙角时两个面各给一个接触，和旧纸盒的 5 块板一样），
+    // 再加上可乐杯、塑料盒、盘子三个锥台。旧布局时这里什么都不加，碰撞体的顺序和下标都和以前一样
+    if (layout.bucket) {
+        Solid s;
+        s.kind = Solid::kBucketWall;
+        m_solids.push_back(s);
+        s.kind = Solid::kBucketBottom;
+        m_solids.push_back(s);
+    }
+    for (const Frustum& f : layout.extraSolids) {
+        Solid s;
+        s.kind = Solid::kFrustum;
+        s.frustum = f;
+        m_solids.push_back(s);
+    }
+    if (layout.plate.on && layout.plate.section.size() >= 3) {  // T026：煎饺的盘子（真实剖面）
+        Solid s;
+        s.kind = Solid::kDish;
+        m_solids.push_back(s);
+    }
+}
+
+void Fries::setLayout(const FriesLayout& layout) {
+    m_layout = layout;
+    buildSolids();
+    m_contacts.clear();
+    m_cache.clear();
+    for (FriesBody& b : m_bodies) {
+        b.asleep = false;
+        b.sleepTimer = 0.0;
+    }
+}
+
+int Fries::removeHeld() {
+    const size_t before = m_bodies.size();
+    std::erase_if(m_bodies, [&](const FriesBody& b) { return isInTray(b); });
+    const int removed = static_cast<int>(before - m_bodies.size());
+    if (removed > 0) {
+        m_contacts.clear();
+        m_cache.clear();
+        for (FriesBody& b : m_bodies) {
+            b.asleep = false;
+            b.sleepTimer = 0.0;
+        }
+    }
+    m_prev = m_bodies;
+    return removed;
+}
+
+// T026：煎饺摆在盘面上：底层 2 行 × 3 个（长轴沿 z，本体 +y → 世界 +z），上层 2 行 × 2 个居中交错叠放（最多 10 个两层，
+// 再多继续往上叠）。加一点随机偏转，落定后像满满一盘刚出锅的锅贴
+void Fries::placeOnPlate(const FriesParams& p, std::mt19937& gen) {
+    const auto uniform = [&](double lo, double hi) { return lo + (hi - lo) * (static_cast<double>(gen()) / 4294967296.0); };
+    const FriesLayout::Plate& pl = m_layout.plate;
+    const double r = p.radius, len = 2.0 * (p.halfLength + p.radius);
+    const double dx = 2.0 * r + 0.0055, dz = len + 0.004;
+    for (size_t i = 0; i < m_bodies.size(); ++i) {
+        FriesBody& b = m_bodies[i];
+        const int idx = static_cast<int>(i);
+        if (idx < 6) {
+            const int col = idx % 3, row = idx / 3;
+            b.pos.x = pl.cx + (col - 1) * dx + uniform(-0.001, 0.001);
+            b.pos.z = pl.cz + (row - 0.5) * dz + uniform(-0.001, 0.001);
+            b.pos.y = pl.topY + r + 0.001;
+        } else {
+            // 上层居中交错 2×2（每 4 个一层），稳稳架在底层煎饺之间
+            const int k = (idx - 6) % 4, layer = 1 + (idx - 6) / 4;
+            const int col = k % 2, row = k / 2;
+            b.pos.x = pl.cx + (col - 0.5) * dx + uniform(-0.001, 0.001);
+            b.pos.z = pl.cz + (row - 0.5) * (dz * 0.85) + uniform(-0.001, 0.001);
+            b.pos.y = pl.topY + r + 0.001 + layer * (2.0 * r + 0.002);
+        }
+        const double yaw = glm::radians(uniform(-10.0, 10.0));
+        b.rot = glm::angleAxis(yaw, glm::dvec3(0, 1, 0)) * glm::angleAxis(kPi / 2.0, glm::dvec3(1, 0, 0));
+    }
+}
+
 bool Fries::isInTray(const FriesBody& b) const {
+    if (m_layout.plate.on) {  // T026：煎饺在盘面上（掉到箱底的不算）
+        const glm::dvec2 d(b.pos.x - m_layout.plate.cx, b.pos.z - m_layout.plate.cz);
+        return glm::dot(d, d) < m_layout.plate.inner * m_layout.plate.inner && b.pos.y > m_layout.plate.topY - 0.005;
+    }
     if (m_layout.bucket) return m_layout.bucket->inOutline(b.pos);
     return std::abs(b.pos.x - m_layout.trayCenterX) <= 0.5 * m_layout.trayWidth &&
            std::abs(b.pos.z - m_layout.trayCenterZ) <= 0.5 * m_layout.trayLength;
@@ -874,7 +988,8 @@ double Fries::fraction() const {
 }
 
 double Fries::topAboveTrayFloor() const {
-    const double floorTop = m_layout.bucket ? m_layout.bucket->floorTopY() : friesTrayPieces(m_layout)[0].max.y;
+    const std::vector<FriesAabb> tray = friesTrayPieces(m_layout);
+    const double floorTop = m_layout.bucket ? m_layout.bucket->floorTopY() : tray.empty() ? m_layout.floorY : tray[0].max.y;
     double top = 0;
     for (const FriesBody& b : m_bodies) top = std::max(top, b.pos.y - floorTop);
     return top;

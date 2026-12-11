@@ -325,4 +325,25 @@ glm::dvec2 FloorFilm::centroid() const {
     return s > 0.0 ? m / s : glm::dvec2(0.0);
 }
 
+
+void FloorFilm::setSolid(const std::function<bool(double, double)>& solid) {
+    if (m_n <= 0) return;
+    for (int j = 0; j < m_n; ++j)
+        for (int i = 0; i < m_n; ++i) {
+            const bool s = solid && solid((i + 0.5) * m_dx - m_hw, (j + 0.5) * m_dx - m_hw);
+            const size_t c = idx(i, j);
+            m_solid[c] = s ? 1 : 0;
+            if (s) m_h[c] = 0.0;
+        }
+    m_moving = true;
+    ++m_version;
+}
+
+void FloorFilm::restoreFrom(const FloorFilm& snap) {
+    const unsigned v = std::max(m_version, snap.m_version);
+    *this = snap;
+    m_version = v + 1;
+    m_moving = true;
+}
+
 }  // namespace box

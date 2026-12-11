@@ -1,0 +1,22 @@
+# T026 一局里按 R 重来（种子 5；回放时带 --set order.dist_min=50 --set order.dist_max=60 --set swarm.enabled=0 --set cars.enabled=0）：
+# 第 1 单照 run_three_short 送达；Enter 接第 2 单，推车掉头、急加速再急刹（汤晃、可能洒），然后按 R 重来第 2 单。
+# 期望：R 之后回到第 2 单起点、计时归零，箱子还原成第 2 单刚开始的样子（薯条、可乐仍然不在，run.items 保持 26，
+# soup.fraction / food.dumpling 回到第 2 单开始时的值），run.order 仍是 2；停在第 2 单的卡片上
+{"format":"delivery-replay","version":1,"scene":"delivery","tuningHash":"","seed":5}
+0 -
+360 W
+944 S
+1444 -
+1744 ENTER
+1754 -
+2124 S
+2129 -
+2139 A
+2499 -
+2519 W
+2880 S
+2900 SPACE
+3000 -
+3060 R
+3070 -
+3300 END

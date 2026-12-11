@@ -155,6 +155,7 @@ void CityScene::rebuildClutter(const ride::ClutterParams& p) {
 
 void CityScene::setClutterSpots(std::vector<glm::dvec2> spots) {
     m_clutterSpots = std::move(spots);
+    m_clutterParams = clutterParams();  // T026：delivery 换了这一单的密度，摆的时候就用新的（旧场景两者相同）
     rebuildClutter(m_clutterParams);
 }
 
@@ -168,7 +169,7 @@ void CityScene::rebuildCars(const ride::CarParams& p) {
     m_carPrev.clear();
     std::fprintf(stderr, "[INFO] city 车流：%zu 辆车，%zu 段车道和路口连接\n", m_cars.cars().size(), m_cars.pieces().size());
     // T018：城市、灯变了车流会重建，骑手群也跟着重来（骑手的路线、让行都依赖它们）
-    rebuildSwarm(readSwarmTuning());
+    rebuildSwarm(swarmParams());
 }
 
 CityScene::~CityScene() {
@@ -237,7 +238,7 @@ void CityScene::rebuildRoad(const ride::RoadParams& p) {
     std::fprintf(stderr, "[INFO] city 路面：减速带 %zu 条，坑洼和井盖 %zu 个，台阶 %zu 块\n", m_road.bumps().size(),
                  m_road.dips().size(), m_road.steps().size());
     // T017：杂物要避开减速带、坑洼、井盖，画的时候还要读路面高度，所以路面变了杂物跟着重摆
-    rebuildClutter(readClutterTuning());
+    rebuildClutter(clutterParams());
 }
 
 const ride::RoadSurface* CityScene::road() const {
@@ -323,9 +324,9 @@ void CityScene::fixedUpdate(const core::InputState& input, double dt) {
     }
     const ride::CarParams cp = readCarTuning();
     if (!(cp == m_carParams)) rebuildCars(cp);
-    const ride::ClutterParams clp = readClutterTuning();
+    const ride::ClutterParams clp = clutterParams();
     if (!(clp == m_clutterParams)) rebuildClutter(clp);
-    const ride::SwarmParams swp = readSwarmTuning();
+    const ride::SwarmParams swp = swarmParams();
     if (!(swp == m_swarmParams)) rebuildSwarm(swp);
     // T017：R 重来时杂物也回原位（默认假设 8；基类在 RideFlatScene::fixedUpdate 里把车放回起点）
     // T018：骑手群清空
@@ -691,6 +692,18 @@ void CityScene::debugUI() {
                 sr.trianglesPerRider(1), sr.lastLevelCount(2), sr.partsPerRider(2), sr.trianglesPerRider(2));
     ImGui::Text("  画了 %d 个零件实例、%lld 个三角形，%d 次 draw call；swarm.lod_tint = 1 按档上色（近绿 中黄 远红）",
                 sr.lastParts(), sr.lastTriangles(), sr.lastDrawCalls());
+}
+
+ride::ClutterParams CityScene::clutterParams() const {
+    ride::ClutterParams p = readClutterTuning();
+    adjustClutter(p);
+    return p;
+}
+
+ride::SwarmParams CityScene::swarmParams() const {
+    ride::SwarmParams p = readSwarmTuning();
+    adjustSwarm(p);
+    return p;
 }
 
 }  // namespace game

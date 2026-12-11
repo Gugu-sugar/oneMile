@@ -121,7 +121,7 @@ ride::VehicleParams RideFlatScene::readParams() const {
 
 void RideFlatScene::reset() {
     m_vehicle.reset(m_startPos, m_startHeading);  // T013：回到本单起点（旧场景是原点、航向 0，和以前一样）
-    m_box.reset();
+    resetBoxForRestart();  // T026：默认 m_box.reset()
     m_curr = m_vehicle.state();
     m_prev = m_curr;
     m_camYaw = m_camYawPrev = m_curr.heading;
@@ -642,13 +642,20 @@ void RideFlatScene::drawRideHud(const ui::Rect& r, int windowHeight, double alph
     std::snprintf(speed, sizeof(speed), "%.0f", std::abs(m_curr.speed) * 3.6);
     const ImVec2 sz = font->CalcTextSizeA(big, FLT_MAX, 0.0f, speed);
     const float barW = 14.0f, barH = big + small + 6.0f;
-    const float boxW = std::max(sz.x, small * 3.2f) + small * 1.3f + barW + 3.0f * pad * 0.75f, boxH = barH + pad;
+    // T026：箱子里没有汤了（一局的第 3 单）就不画余量条
+    const bool soupBar = (m_box.items() & box::kFoodSoup) != 0;
+    const float boxW = std::max(sz.x, small * 3.2f) + (soupBar ? small * 1.3f + barW + pad * 0.75f : 0.0f) + 2.0f * pad * 0.75f,
+                boxH = barH + pad;
     const ImVec2 b0(x0 + pad, y1 - pad - boxH), b1(b0.x + boxW, b0.y + boxH);
     dl->AddRectFilled(b0, b1, IM_COL32(15, 18, 24, 150), 8.0f);
     const ImVec2 tp(b0.x + pad * 0.75f, b0.y + pad * 0.5f);
     dl->AddText(font, big, tp, IM_COL32(255, 255, 255, 235), speed);
     dl->AddText(font, small, ImVec2(tp.x, tp.y + big + 2.0f), IM_COL32(200, 205, 215, 220), "km/h");
 
+    if (!soupBar) {
+        dl->PopClipRect();
+        return;
+    }
     // 余量条：满格 = 本单开始时静止的余量；液面越接近碗沿越短。阈值处画一道刻度
     const double gapOn = box::BoxScene::readWarningParams().gapOn;
     const double full = m_restGap > 1e-6 ? m_restGap : std::max(gapOn * 2.0, 1e-3);

@@ -13,7 +13,7 @@ in vec3 vObjPos;
 in vec3 vObjNormal;
 out vec4 fragColor;
 
-uniform float uMaterial;     // 0 铝箔、1 瓷、2 纸盒、3 薯条
+uniform float uMaterial;     // 0 铝箔、1 瓷、2 纸盒、3 薯条、4 煎饺
 uniform float uObjSpace;     // 1 = 在物体坐标里贴图（薯条），0 = 在箱子坐标里贴（箱壁、碗、纸盒都不动）
 uniform mat4 uNormalMat;     // 物体 → 箱子坐标的法线矩阵，取左上 3×3（只在 uObjSpace = 1 时用）
 uniform vec3 uColor;         // 基础颜色（sRGB）：铝的 F0、瓷的白、纸盒印刷的底色、这一根薯条的颜色
@@ -35,6 +35,9 @@ uniform float uHalfLen;       // 圆柱段半长 m
 uniform float uTipDark;       // 最尖端的颜色倍数
 // 铝箔的金属度（boxmat.foil_metal）：1 = 纯金属；小一些就掺进漫反射，金属感弱
 uniform float uFoilMetal;
+// T026 修订：煎饺（底面 z = +uDumplingR 煎成金黄焦脆，往上渐变到熟面皮，顶部褶脊微白）
+uniform vec3 uSearColor;
+uniform float uDumplingR;
 
 void main() {
     if (uShadowPass > 0.5) return;  // T021：画阴影图时只要深度
@@ -90,10 +93,22 @@ void main() {
             print = mix(print, srgbToLinear(uStripeColor), stripe);
         }
         albedo = (inside ? srgbToLinear(uInsideColor) : print) * paper;
-    } else {
+    } else if (m == 3) {
         albedo = srgbToLinear(uColor) * triAlbedo(p, w);
         float t = abs(vObjPos.y) / max(uHalfLen, 1e-4);
         albedo *= mix(1.0, uTipDark, smoothstep(0.7, 1.2, t));
+    } else {
+        // 煎饺：本体 +z 朝下是平的锅贴焦底，h = uDumplingR - vObjPos.z 是离底面的高度
+        float h = uDumplingR - vObjPos.z;
+        vec3 tex = triAlbedo(p, w);
+        float sear = 1.0 - smoothstep(0.0010, 0.0068 + 0.0022 * (tex.r - 0.92), h);
+        float crest = smoothstep(0.0090, 0.0138, h);
+        vec3 dough = srgbToLinear(uColor) * mix(vec3(1.0), tex, 0.35);
+        vec3 seared = srgbToLinear(uSearColor) * tex;
+        vec3 ridge = srgbToLinear(min(uColor * 1.07, vec3(0.99)));
+        albedo = mix(dough, seared, sear * 0.88);
+        albedo = mix(albedo, ridge, crest * 0.48);
+        rough = clamp(0.45 + 0.28 * crest + 0.14 * sear, 0.30, 0.88);
     }
 
     vec3 color = shadePbr(albedo, rough, metallic, n, v, sunShadow(vWorldPos, nGeomWorld, uLightDir));

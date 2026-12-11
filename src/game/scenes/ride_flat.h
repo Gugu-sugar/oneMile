@@ -32,6 +32,9 @@ protected:
     // T009：试玩场景读车和箱子的状态，并替换手机面板里的内容
     const ride::Vehicle::State& rideState() const { return m_curr; }
     const box::BoxScene& boxScene() const { return m_box; }
+    box::BoxScene& boxSceneMut() { return m_box; }  // T026：delivery 改清单、拿走东西、存快照
+    // T026：R（以及 restartRide）时箱子怎么复原。默认整箱复原；delivery 的一局三单改成还原本单开始时的快照
+    virtual void resetBoxForRestart() { m_box.reset(); }
     virtual const char* phoneTitle() const { return "手机（占位）"; }
     virtual void drawPhoneContents();
 

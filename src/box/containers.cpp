@@ -413,8 +413,8 @@ std::vector<Frustum> ContainerParams::solids() const {
     std::vector<Frustum> s(3);
     // 可乐杯：杯身是锥台，盖子比杯口宽一圈（盖檐 3 mm），连盖一起当一个锥台
     s[0] = {cup.cx, cup.cz, floorY, floorY + cup.h + cup.lidH, cup.r0, cup.r1 + 0.003};
-    // 塑料盒：盒身 + 盖，盖子比盒身宽 2 mm
-    s[1] = {tub.cx, tub.cz, floorY, floorY + tub.h + tub.lidH, tub.r + 0.002, tub.r + 0.002};
+    // 外卖酸辣粉圆碗：上宽下窄的锥台 + 盖檐
+    s[1] = {tub.cx, tub.cz, floorY, floorY + tub.h + tub.lidH, tub.r0, tub.r + 0.0025};
     // 盘子：底下是圈足（footR），往上张开到盘沿（r）；盘心的凹面不算，当实心
     s[2] = {plate.cx, plate.cz, floorY, floorY + plate.h, plate.footR, plate.r};
     return s;
@@ -524,29 +524,42 @@ MeshData strawMesh(const CupParams& p, double floorY) {
 }
 
 MeshData tubBodyMesh(const TubParams& p, double floorY) {
-    return revolve(profileControls({{0.0, 0.0, 0.0},
-                                    {p.r - 0.003, 0.0, kFillet},
-                                    {p.r, p.h, kFillet},
-                                    {p.r - 0.003, p.h - 0.001, 0.0}}),
+    // T026 修订：外卖圆形酸辣粉碗——底窄口宽的斜壁圆碗，底部微收圈足，碗口下方一道防叠粘外扩台阶
+    const double r0 = std::min(p.r0, p.r);
+    const double r1 = p.r;
+    const double stepY = std::max(0.012, p.h - 0.009);
+    const double rStep = lerp(r0, r1, stepY / std::max(p.h, 1e-3));
+    return revolve(profileControls({{0.0, 0.002, 0.0},
+                                    {std::max(0.005, r0 - 0.005), 0.002, 0.002},
+                                    {std::max(0.006, r0 - 0.002), 0.0, 0.0015},
+                                    {r0, 0.001, 0.003},
+                                    {rStep - 0.001, stepY, 0.002},
+                                    {rStep + 0.0015, stepY + 0.002, 0.0015},
+                                    {r1, p.h, 0.002},
+                                    {r1 - 0.003, p.h - 0.001, 0.0}}),
                    p.cx, floorY, p.cz);
 }
 
 MeshData tubLidMesh(const TubParams& p, double floorY) {
-    // 盖子：一圈裙边包住盒口 + 平顶，顶上压一道浅槽（常见的外卖盒盖）
-    const double R = p.r + 0.002, top = p.h + p.lidH;
-    return revolve(profileControls({{R - 0.0015, p.h - 0.008, 0.0},
-                                    {R, p.h - 0.008, 0.001},
-                                    {R, top, kFillet},
-                                    {R - 0.008, top, 0.002},
-                                    {R - 0.010, top - 0.002, 0.001},
-                                    {R - 0.013, top, 0.002},
-                                    {0.0, top, 0.0}}),
+    // 白色塑料扣盖：外圈防漏卡扣裙边包住碗口 + 外沿密封凸环 + 内凹平顶 + 中心一圈细压环
+    const double R = p.r + 0.0025, top = p.h + p.lidH;
+    return revolve(profileControls({{R - 0.0015, p.h - 0.006, 0.0},
+                                    {R, p.h - 0.006, 0.001},
+                                    {R, p.h + 0.002, 0.0015},
+                                    {R - 0.0015, top, 0.002},
+                                    {R - 0.006, top, 0.0015},
+                                    {R - 0.0085, top - 0.0025, 0.0015},
+                                    {R - 0.013, top - 0.0020, 0.002},
+                                    {0.45 * R, top - 0.0010, 0.003},
+                                    {0.42 * R, top - 0.0022, 0.001},
+                                    {0.39 * R, top - 0.0010, 0.001},
+                                    {0.0, top - 0.0005, 0.0}}),
                    p.cx, floorY, p.cz);
 }
 
 std::vector<glm::dvec3> plateProfile(const PlateParams& p) {
     // 底面中心（略抬起）→ 圈足 → 往外往上张开到盘沿 → 盘沿顶 → 盘里往下到盘心
-    const double well = 0.35 * p.h;  // 盘心离箱底多高
+    const double well = plateWellY(p);  // 盘心离箱底多高
     return profileControls({{0.0, 0.004, 0.0},
                             {p.footR - 0.004, 0.004, 0.002},
                             {p.footR, 0.0, 0.001},
@@ -556,6 +569,14 @@ std::vector<glm::dvec3> plateProfile(const PlateParams& p) {
                             {p.r - 0.014, p.h - 0.004, 0.006},
                             {0.55 * p.r, well, 0.010},
                             {0.0, well, 0.0}});
+}
+
+double plateWellY(const PlateParams& p) { return 0.35 * p.h; }
+
+std::vector<glm::dvec2> plateSection(const PlateParams& p) {
+    // 按 plateProfile 的拐点：轴上的底 → 外沿底 → 盘沿外侧 → 盘沿顶 → 盘沿内侧往下 → 盘心 → 轴
+    const double well = plateWellY(p);
+    return {{0.0, 0.0}, {p.r, 0.0}, {p.r, p.h - 0.002}, {p.r - 0.004, p.h}, {p.r - 0.014, p.h - 0.004}, {0.55 * p.r, well}, {0.0, well}};
 }
 
 MeshData plateMesh(const PlateParams& p, double floorY) { return revolve(plateProfile(p), p.cx, floorY, p.cz); }
