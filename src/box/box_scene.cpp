@@ -31,7 +31,7 @@ constexpr glm::vec3 kFloorColor(0.55f, 0.57f, 0.60f);
 constexpr glm::vec3 kBowlColor(0.93f, 0.91f, 0.86f);   // 白瓷碗
 constexpr glm::vec3 kGeffColor(0.95f, 0.30f, 0.15f);   // 等效重力箭头（橙红）
 constexpr glm::vec3 kRefColor(0.45f, 0.45f, 0.50f);    // 静止重力参考箭头（灰）
-constexpr float kWallThickness = 0.02f;
+constexpr float kWallThickness = BoxGeometry::wallThickness;
 
 glm::vec3 toVec3(const std::array<double, 3>& c) {
     return {static_cast<float>(c[0]), static_cast<float>(c[1]), static_cast<float>(c[2])};
@@ -255,6 +255,9 @@ BoxScene::BoxScene() {
     tu.def("bowl.radius", d.bowlRadius, 0.03, 0.15, "碗口内半径 m（T005 汤用同一剖面）");
     tu.def("bowl.depth", d.bowlDepth, 0.02, 0.12, "碗内深 m：内壁为抛物面 y = 碗底 + 深·(r/半径)²");
     tu.def("bowl.thickness", d.bowlThickness, 0.002, 0.02, "碗壁厚 m");
+    tu.def("boxview.tail_pitch", 48.0, 35.0, 80.0, "随车观察俯角（度），调低能多看到后轮");
+    tu.def("boxview.tail_yaw", 0.0, -25.0, 25.0, "随车观察左右偏角（度），0 为正后方");
+    tu.def("boxview.tail_dist", 1.15, 1.1, 3.0, "随车观察距离 m，视角自动适配箱体");
     tu.def("boxview.cam_pitch", 65.0, 20.0, 89.0, "箱子视口相机的俯角（度）：越大越接近正上方俯视");
     tu.def("boxview.cam_dist", 1.15, 0.3, 2.0, "箱子视口相机到碗心的距离 m");
     tu.def("boxview.fov", 40.0, 15.0, 90.0, "箱子视口相机的垂直视角（度）");
@@ -513,6 +516,14 @@ BoxScene::BoxScene() {
     tu.def("sealed.tub_gap_mm2", 15.0, 0.0, 100.0, "外卖碗盖缝的有效面积 mm²（盖子边一整圈，液面最高的那一点漏；0 = 不漏）");
     tu.def("sealed.cd", 0.6, 0.1, 1.0, "小孔出流的流量系数 C_d（Torricelli：Q = C_d·A·√(2|g|Δh)）");
     tu.def("sealed.damping", 0.08, 0.0, 1.0, "有盖液体晃动的阻尼比 ζ（一阶晃动模态）");
+    // ---- T027：结算开箱时的箱内视角与光照 ----
+    tu.def("settle.box_pitch", 62.0, 20.0, 88.0, "开箱俯角下限（度），实际俯角还取决于骑手眼位");
+    tu.def("settle.box_dist", 0.98, 0.45, 1.8, "开箱观察距离 m，过近时按箱体尺寸自动拉远");
+    tu.def("settle.box_fov", 31.0, 15.0, 60.0, "开箱垂直视角下限（度），自动扩大到能容纳箱口和箱底");
+    tu.def("settle.box_shift_x", 0.095, -0.25, 0.25, "开箱观察目标横向偏移 m（正值沿车尾方向）");
+    tu.def("settle.orbit_deg_s", 0.0, -45.0, 45.0, "结算放大后箱子相机绕竖轴慢转的速度（度/秒，默认 0 不转）");
+    tu.def("settle.light_closed", 0.18, 0.02, 1.0, "盖板显现一瞬间的箱内亮度倍数");
+    tu.def("settle.light_open", 1.35, 0.8, 2.5, "结算箱盖全开时箱内展示光的亮度倍数");
 }
 
 BoxScene::~BoxScene() {
@@ -1327,6 +1338,14 @@ bool BoxScene::matOn() const {
     return core::Tuning::instance().f("boxmat.enabled") > 0.5 && m_matShader.loaded() && m_white.valid();
 }
 
+bool BoxScene::bindShellFoil(gfx::Shader& shader) const {
+    if (!matOn()) return false;
+    shader.use();
+    bindMaterial(shader, kFoil);
+    shader.set("uObjSpace", 1.0f);  // 贴图随盖板一起转动
+    return true;
+}
+
 void BoxScene::bindMaterial(gfx::Shader& sh, MatKind kind) const {
     const auto& tu = core::Tuning::instance();
     static const char* kPrefix[kMatCount] = {"boxmat.foil", "boxmat.bowl", "boxmat.paper", "boxmat.fry"};
@@ -1368,15 +1387,102 @@ void BoxScene::drawWarningBorder(int x, int y, int w, int h, double alpha) {
     glDisable(GL_BLEND);
 }
 
+float BoxScene::lidVisibility(float zoom, float open, float fadeFraction) {
+    // 镜头转离车尾、盖板抬离视线后才显现。两者共用同一个可见度，快慢调参都能走到端点。
+    const float half = .5f * glm::clamp(fadeFraction, .05f, .3f);
+    return glm::smoothstep(.5f-half, .5f+half, zoom) * glm::smoothstep(.45f, .85f, open);
+}
+
+float BoxScene::inspectionLight(float v, float closed, float fullyOpen, bool closing) {
+    // 脉冲在盖板半显时达到峰值，两端斜率为零。返程只回到骑行亮度。
+    const float pulse = closing ? 0.f : 4.f * v * (1.f-v);
+    return glm::mix(glm::mix(1.f, fullyOpen, v), closed, pulse*pulse*pulse);
+}
+
+void BoxScene::setSettleLight(bool on, float visibility, float openFactor, bool closing) {
+    m_settleLightOn = on;
+    m_lidVisibility = on ? std::clamp(visibility, 0.f, 1.f) : 0.f;
+    m_closing = closing;
+    m_openFactor = std::clamp(openFactor, 0.0f, 1.0f);
+}
+
+void BoxScene::setSettleView(float zoomT, float orbitDeg) {
+    m_settleZoom = std::clamp(zoomT, 0.0f, 1.0f);
+    m_settleOrbitDeg = orbitDeg;
+}
+
+bool BoxScene::hasSoakedSolid(int items) const {
+    // 箱底至少要有明显积汤（≥ 10 mL）才算「泡汤」，轻微溅几滴不算
+    const bool hasLiquidOnFloor = (flowOn() && !m_film.empty())
+                                      ? (m_film.volume() >= 10.0e-6 && m_film.wetArea() >= 2.0e-3)
+                                      : (m_stain.volume() >= 10.0e-6 && m_stain.wetArea() >= 2.0e-3);
+    if (!hasLiquidOnFloor) return false;
+
+    auto solidTouchedWet = [&](const Fries& fr) -> bool {
+        const int total = static_cast<int>(fr.bodies().size());
+        // 至少要有一定比例的固体掉出容器（完好度 < 95%，避免 98% 五星好评被误判成泡汤）
+        if (total <= 0 || fr.inTrayCount() >= total || fr.fraction() >= 0.95) return false;
+        const BoxGeometry g = readGeometry();
+        const double floorY = -0.5 * g.innerHeight;
+        // 若箱底流动网格可用，逐个检查掉出容器且贴近箱底的刚体是否落在湿格上
+        if (flowOn() && !m_film.empty()) {
+            const int n = m_film.size();
+            const double hw = m_film.halfWidth();
+            const double dx = m_film.cellSize();
+            const auto& wet = m_film.wetMask();
+            for (const auto& b : fr.bodies()) {
+                if (fr.isInTray(b) || b.pos.y > floorY + 0.095) continue;  // 仍在容器里或未落底
+                const int ci = static_cast<int>(std::floor((b.pos.x + hw) / dx));
+                const int cj = static_cast<int>(std::floor((b.pos.z + hw) / dx));
+                for (int dj = -2; dj <= 2; ++dj) {
+                    for (int di = -2; di <= 2; ++di) {
+                        const int i = ci + di, j = cj + dj;
+                        if (i >= 0 && i < n && j >= 0 && j < n && wet[static_cast<size_t>(j) * n + i]) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+        // 未开流动网格时（stain.flow = 0）：掉出容器且箱底有明显积汤即算泡汤
+        return m_stain.volume() >= 10.0e-6;
+    };
+
+    if ((items & kFoodFries) && (m_items & kFoodFries) && solidTouchedWet(m_fries)) return true;
+    if ((items & kFoodDumpling) && (m_items & kFoodDumpling) && solidTouchedWet(m_dumplings)) return true;
+    return false;
+}
+
+glm::vec3 BoxScene::effectiveLightDir() const {
+    const glm::vec3 base = boxLightDir();
+    if (!m_settleLightOn || m_lidVisibility == 0.f) return base;
+    // 箱盖铰链在 +z（车尾），前沿 -z 先抬起：主光随开合程度 k 从 -z 侧低角度扫入并抬升到正常展示方向
+    const float k = m_openFactor;
+    const float smooth = k * k * (3.0f - 2.0f * k);
+    const glm::vec3 crack = glm::normalize(glm::vec3(base.x * 0.8f - 0.15f, 0.35f, -0.95f));
+    const glm::vec3 open = glm::normalize(glm::vec3(base.x, 1.15f, base.z * 0.5f - 0.2f));
+    return glm::normalize(glm::mix(base, glm::mix(crack, open, smooth), m_lidVisibility));
+}
+
+float BoxScene::effectiveLightMul() const {
+    if (!m_settleLightOn) return 1.0f;
+    const auto& tu = core::Tuning::instance();
+    const float kClosed = static_cast<float>(tu.f("settle.light_closed"));
+    const float kOpen = static_cast<float>(tu.f("settle.light_open"));
+    return inspectionLight(m_lidVisibility, kClosed, kOpen, m_closing);
+}
+
 void BoxScene::setBoxLights(gfx::Shader& sh, const glm::vec3& eye) const {
     const auto& tu = core::Tuning::instance();
-    sh.set("uLightDir", boxLightDir());  // 主光（投影子）
-    sh.set("uSunColor", glm::vec3(static_cast<float>(tu.f("boxview.light_sun"))));
+    const float mul = effectiveLightMul();
+    sh.set("uLightDir", effectiveLightDir());  // 主光（投影子）
+    sh.set("uSunColor", glm::vec3(static_cast<float>(tu.f("boxview.light_sun")) * mul));
     // T021：补光（pbr.glsl / soup.frag 的 uFill*），不投影子；辐照度为 0 时着色器整个跳过
     sh.set("uFillDir", boxLightDir("boxview.fill_x", "boxview.fill_z"));
-    sh.set("uFillColor", glm::vec3(static_cast<float>(tu.f("boxview.fill_sun"))));
-    sh.set("uAmbientSky", glm::vec3(static_cast<float>(tu.f("boxview.light_sky"))));
-    sh.set("uAmbientGround", glm::vec3(static_cast<float>(tu.f("boxview.light_ground"))));
+    sh.set("uFillColor", glm::vec3(static_cast<float>(tu.f("boxview.fill_sun")) * mul));
+    sh.set("uAmbientSky", glm::vec3(static_cast<float>(tu.f("boxview.light_sky")) * mul));
+    sh.set("uAmbientGround", glm::vec3(static_cast<float>(tu.f("boxview.light_ground")) * mul));
     sh.set("uCamPos", eye);
     sh.set("uFogDensity", 0.0f);
     sh.set("uRoughness", static_cast<float>(tu.f("boxview.rough")));
@@ -1384,9 +1490,14 @@ void BoxScene::setBoxLights(gfx::Shader& sh, const glm::vec3& eye) const {
     // T021：采样箱内的阴影图（这一帧 renderTo 开头画好的）
     gfx::setShadowUniforms(sh, m_shadowU, false);
     gfx::bindShadowTexture(m_shadowU.on ? m_shadowMap.texture() : 0);
-    // T020：箱内环境图的 IBL（关着时绑占位纹理，着色器用回半球光）
-    gfx::setIblUniforms(sh, m_iblU);
-    gfx::bindIblTextures(m_iblU.on ? &m_ibl : nullptr);
+    // T020 + T027：箱内环境图的 IBL（结算开箱时漫反射与镜面反射随 mul 同步由暗变亮）
+    gfx::IblUniforms ibl = m_iblU;
+    if (m_settleLightOn) {
+        ibl.diffuse *= mul;
+        ibl.specular *= mul;
+    }
+    gfx::setIblUniforms(sh, ibl);
+    gfx::bindIblTextures(ibl.on ? &m_ibl : nullptr);
 }
 
 void BoxScene::updateEnv(const BoxGeometry& g) {
@@ -1433,7 +1544,7 @@ void BoxScene::updateEnv(const BoxGeometry& g) {
     m_iblU.maxMip = m_ibl.maxMip();
 }
 
-void BoxScene::drawSolids(const BoxGeometry& g, double alpha, bool shadowPass) {
+void BoxScene::drawSolids(const BoxGeometry& g, double alpha, bool shadowPass, bool walls) {
     // 调用前 solidShader() 已经 use()、设好 uViewProj（主 pass 还设好了灯光）。
     // T023：boxmat.enabled 时用材质着色器 box_mat，每种东西先 bindMaterial 换贴图；关着时和 T019 一样用 lambert 纯色
     const auto& tu = core::Tuning::instance();
@@ -1446,13 +1557,15 @@ void BoxScene::drawSolids(const BoxGeometry& g, double alpha, bool shadowPass) {
     };
     // ---- 箱壁（没有盖子）。靠相机的后壁在主 pass 里最后半透明地画（剖开给人看的那面）；
     //      阴影 pass 里默认也不画它：灯在后上方，它的影子会盖住靠近相机的半个箱子（boxview.shadow_back_wall）----
-    if (mat) bindMaterial(sh, kFoil);
-    const float W = g.innerWidth, H = g.innerHeight, T = kWallThickness;
-    const float hw = 0.5f * W;
-    box({-hw - 0.5f * T, 0.0f, 0.0f}, {T, H, W + 2 * T}, kWallColor);  // 左
-    box({hw + 0.5f * T, 0.0f, 0.0f}, {T, H, W + 2 * T}, kWallColor);   // 右
-    box({0.0f, 0.0f, -hw - 0.5f * T}, {W, H, T}, kWallColor);          // 前（车头方向）
-    if (shadowPass && tu.f("boxview.shadow_back_wall") > 0.5) box({0.0f, 0.0f, hw + 0.5f * T}, {W, H, T}, kWallColor);  // 后
+    if (walls) {
+        if (mat) bindMaterial(sh, kFoil);
+        const float W = g.innerWidth, H = g.innerHeight, T = kWallThickness;
+        const float hw = 0.5f * W;
+        box({-hw - 0.5f * T, 0.0f, 0.0f}, {T, H, W + 2 * T}, kWallColor);  // 左
+        box({hw + 0.5f * T, 0.0f, 0.0f}, {T, H, W + 2 * T}, kWallColor);   // 右
+        box({0.0f, 0.0f, -hw - 0.5f * T}, {W, H, T}, kWallColor);          // 前（车头方向）
+        if (shadowPass && tu.f("boxview.shadow_back_wall") > 0.5) box({0.0f, 0.0f, hw + 0.5f * T}, {W, H, T}, kWallColor);  // 后
+    }
 
     // ---- 碗（T026：汤送走以后连碗一起拿走）----
     if (m_containers & kFoodSoup) {
@@ -1663,8 +1776,8 @@ void BoxScene::renderShadowMap(const BoxGeometry& g, double alpha) {
     const float outer = g.innerWidth + 2.0f * kWallThickness;
     const float radius = 0.5f * std::sqrt(2.0f * outer * outer + (g.innerHeight + 2.0f * kWallThickness) * (g.innerHeight + 2.0f * kWallThickness)) + 0.02f;
     const int size = static_cast<int>(std::lround(tu.f("boxview.shadow_size")));
-    // 只有主光投影子：站在主光的方向上看箱子，只写深度
-    const gfx::ShadowFrustum f = gfx::directionalShadow(boxLightDir(), glm::vec3(0.0f), radius, size, radius + 0.1f, radius + 0.1f);
+    // 只有主光投影子：站在主光的方向上看箱子，只写深度（T027：结算开盖时阴影随主光方向扫动）
+    const gfx::ShadowFrustum f = gfx::directionalShadow(effectiveLightDir(), glm::vec3(0.0f), radius, size, radius + 0.1f, radius + 0.1f);
     if (!m_shadowMap.begin(size)) return;
     gfx::Shader& sh = solidShader();  // T023：和主 pass 用同一个着色器（材质着色器的阴影 pass 也只写深度）
     sh.use();
@@ -1681,7 +1794,44 @@ void BoxScene::renderShadowMap(const BoxGeometry& g, double alpha) {
     m_shadowU.pcf = static_cast<float>(tu.f("boxview.shadow_pcf"));
 }
 
-void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
+// 从监看机位绕到脸部所在侧。沿实际视线退后到取景距离，投影箱口与箱底八角求最小视场。
+gfx::Camera BoxScene::inspectionCamera(const BoxGeometry& g, glm::vec3 eye, float aspect, float u, float orbit, bool onboard) {
+    const auto& t = core::Tuning::instance();
+    gfx::Camera cam;
+    const float h = .5f * g.innerHeight;
+    const float w = .5f * g.innerWidth + g.wallThickness;
+    const float oldY = g.bowlBottomY() + .5f * g.bowlDepth;
+    const glm::vec3 aim(0, oldY, static_cast<float>(t.f("settle.box_shift_x")));
+    // 限制在开口上方，避免车身倾斜、极端箱高或提前按键时相机进入箱壁。
+    eye.y = std::max(eye.y, h + .15f);
+    eye.x = std::clamp(eye.x, -.95f*w, -.32f*w);
+    eye.z = std::clamp(eye.z, -.35f*w, .35f*w);
+    const auto d = eye - aim;
+    const float pitch = glm::mix(glm::radians(static_cast<float>(t.f(onboard ? "boxview.tail_pitch" : "boxview.cam_pitch"))),
+                                 std::max(std::atan2(d.y, glm::length(glm::vec2(d.x,d.z))),
+                                          glm::radians(static_cast<float>(t.f("settle.box_pitch")))), u);
+    const float tailYaw = onboard ? glm::radians(static_cast<float>(t.f("boxview.tail_yaw"))) : 0.f;
+    const float yaw = glm::mix(tailYaw, std::atan2(d.x, d.z) + glm::radians(orbit), u);
+    const float dist = glm::mix(static_cast<float>(t.f(onboard ? "boxview.tail_dist" : "boxview.cam_dist")),
+                                std::max(static_cast<float>(t.f("settle.box_dist")), h + 1.6f*w), u);
+    cam.target = glm::mix(glm::vec3(0, onboard ? -.58f*h : oldY, 0), glm::vec3(0,.02f,aim.z), u);
+    cam.eye = cam.target + dist * glm::vec3(std::cos(pitch)*std::sin(yaw), std::sin(pitch), std::cos(pitch)*std::cos(yaw));
+    cam.nearZ = .02f;
+    cam.farZ = 30.f;
+    const auto view = cam.view();
+    float extent = 0;
+    for (float x : {-w,w}) for (float y : {-h,h}) for (float z : {-w,w}) {
+        const auto q = view * glm::vec4(x,y,z,1);
+        extent = std::max(extent, std::max(std::abs(q.y), std::abs(q.x)/aspect) / std::max(.01f,-q.z));
+    }
+    const float fit = glm::degrees(2.f * std::atan((onboard ? glm::mix(1.025f,1.06f,u) : 1.06f) * extent));
+    const float baseFov = glm::mix(onboard ? 0.f : static_cast<float>(t.f("boxview.fov")),
+                                    static_cast<float>(t.f("settle.box_fov")), u);
+    cam.fovYDeg = onboard ? std::max(baseFov, fit) : glm::mix(baseFov, std::max(baseFov, fit), glm::smoothstep(0.f,.32f,u));
+    return cam;
+}
+
+void BoxScene::renderTo(int x, int y, int w, int h, double alpha, const Surroundings* scene) {
     if (w <= 0 || h <= 0) return;
     if (!m_glTried) initGL();
     m_stainGL.apply(m_stain);  // 先把这段时间洒的汤画进湿痕纹理（会改变绑定的帧缓冲，所以在绑定 HDR 画布之前）
@@ -1721,268 +1871,279 @@ void BoxScene::renderTo(int x, int y, int w, int h, double alpha) {
 
     // T019：画进 HDR 画布（清屏色是 sRGB，解码成线性），最后统一色调映射到右下格
     const glm::vec3 clear = gfx::srgbToLinear(toVec3(tu.color("boxview.clear")));
+    const float ze = glm::smoothstep(0.f, 1.f, m_settleZoom);
+    const float aspect = static_cast<float>(w) / h;
+    m_camera = inspectionCamera(g, scene ? scene->eye : glm::vec3(-.15f,.56f,0), aspect, ze, m_settleOrbitDeg, scene != nullptr);
+    const glm::mat4 vp = m_camera.proj(aspect) * m_camera.view();
     if (!m_post.begin(w, h, clear)) return;
-
     if (m_lambert.loaded()) {
-        // ---- 相机：在箱子后上方（+z、+y），看向碗心。箱子坐标系里固定不动 ----
-        const glm::vec3 target(0.0f, g.bowlBottomY() + 0.5f * g.bowlDepth, 0.0f);
-        const float pitch = glm::radians(static_cast<float>(tu.f("boxview.cam_pitch")));
-        const float dist = static_cast<float>(tu.f("boxview.cam_dist"));
-        m_camera.target = target;
-        m_camera.eye = target + dist * glm::vec3(0.0f, std::sin(pitch), std::cos(pitch));
-        m_camera.fovYDeg = static_cast<float>(tu.f("boxview.fov"));
-        m_camera.nearZ = 0.02f;
-        m_camera.farZ = 10.0f;
-        // 投影的宽高比 = 这张 FBO 的宽高比 = 右下格的宽高比，所以不会拉伸
-        const glm::mat4 viewProj = m_camera.proj(static_cast<float>(w) / static_cast<float>(h)) * m_camera.view();
+        auto contents = [&] { drawInterior(vp, m_camera.eye, alpha, false, !scene, w, h); };
+        if (scene) scene->draw(vp, m_camera.eye, contents);
+        else contents();  // 独立 box 场景沿用原检查箱
+    }
+    m_post.resolveTo(x, y, w, h);
+    drawWarningBorder(x, y, w, h, alpha);
+}
 
+// 同帧复用餐品、容器、液膜和湿痕，外景直接用汤面网格，避免二次执行屏幕空间滤波。
+void BoxScene::drawCargo(const glm::mat4& vp, const glm::vec3& eye, double alpha) {
+    if (m_lambert.loaded() && m_bowl.valid()) drawInterior(vp, eye, alpha, true, false, 0, 0);
+}
+
+void BoxScene::drawInterior(const glm::mat4& viewProj, const glm::vec3& eye, double alpha, bool external, bool walls, int w, int h) {
+    const auto& tu = core::Tuning::instance();
+    const auto g = readGeometry();
+    const glm::vec3 clear = gfx::srgbToLinear(toVec3(tu.color("boxview.clear")));
+    m_lambert.use();
+    m_lambert.set("uViewProj", viewProj);
+    setBoxLights(m_lambert, eye);
+    m_lambert.set("uFogColor", clear);
+
+    auto drawCube = [&](const glm::mat4& model, const glm::vec3& color) {
+        m_lambert.set("uModel", model);
+        m_lambert.set("uColor", color);
+        m_cube.draw();
+    };
+    auto box = [&](const glm::vec3& c, const glm::vec3& s, const glm::vec3& color) {
+        drawCube(glm::translate(glm::mat4(1.0f), c) * glm::scale(glm::mat4(1.0f), s), color);
+    };
+
+    glEnable(GL_DEPTH_TEST);
+    // ---- 箱底和四壁（没有盖子） ----
+    const float W = g.innerWidth, H = g.innerHeight, T = kWallThickness;
+    const float hw = 0.5f * W, hh = 0.5f * H;
+    // 实体箱壳自带底板，湿痕层高出 0.5 mm 避免共面闪烁，不穿到外壁。
+    const float width = walls ? W + 2*T : W;
+    const glm::vec3 floorCenter(0, -hh - .5f*T + (walls ? 0.f : .0005f), 0), floorSize(width,T,width);
+    if (m_floorShader.loaded() && m_stainGL.texture()) {
+        // 箱底（T008）：和 lambert 一样的光照，再按湿痕纹理变暗、变光滑
+        m_floorShader.use();
+        m_floorShader.set("uViewProj", viewProj);
+        m_floorShader.set("uModel", glm::translate(glm::mat4(1.0f), floorCenter) * glm::scale(glm::mat4(1.0f), floorSize));
+        m_floorShader.set("uColor", kFloorColor);
+        setBoxLights(m_floorShader, eye);
+        m_floorShader.set("uSoupColor", toVec3(tu.color("soup.color")));
+        m_floorShader.set("uHalfWidth", static_cast<float>(m_stain.halfWidth()));
+        m_floorShader.set("uSaturate", static_cast<float>(tu.f("stain.saturate_mm")));
+        m_floorShader.set("uDarken", static_cast<float>(tu.f("stain.darken")));
+        m_floorShader.set("uTint", static_cast<float>(tu.f("stain.tint")));
+        m_floorShader.set("uWetRough", static_cast<float>(tu.f("stain.wet_rough")));
+        // T025 A：液膜着色，汤色、清澈度、散射和碗里的 SSFR 用同一组参数
+        m_floorShader.set("uShade", tu.f("stain.shade") > 0.5 ? 1.0f : 0.0f);
+        m_floorShader.set("uClarity", static_cast<float>(tu.f("soup.clarity_mm") * 1e-3));
+        m_floorShader.set("uScatter", static_cast<float>(tu.f("splash.ssfr_scatter")));
+        m_floorShader.set("uFilmRough", static_cast<float>(tu.f("stain.film_rough")));
+        m_floorShader.set("uEdgeMm", static_cast<float>(tu.f("stain.edge_mm")));
+        m_floorShader.set("uResidue", static_cast<float>(tu.f("stain.residue")));
+        m_floorShader.set("uFlatten", static_cast<float>(tu.f("stain.film_flatten")));
+        // T023：箱底铺铝箔，湿痕是盖在铝箔上的一层汤膜
+        const bool foil = matOn();
+        m_floorShader.set("uFoil", foil ? 1.0f : 0.0f);
+        if (foil) {
+            bindMaterial(m_floorShader, kFoil);
+            m_floorShader.set("uFoilColor", toVec3(tu.color("boxmat.foil_color")));
+            m_floorShader.set("uWetCover", static_cast<float>(tu.f("boxmat.wet_cover")));
+        }
+        glBindTextureUnit(0, m_stainGL.texture());
+        // T025：流动开着时，液膜厚度改读流动网格（单元 4）
+        const bool flow = flowOn() && !m_film.empty() && m_stainGL.flowTexture();
+        m_floorShader.set("uFlowOn", flow ? 1.0f : 0.0f);
+        if (flow) glBindTextureUnit(4, m_stainGL.flowTexture());
+        m_cube.draw();
         m_lambert.use();
-        m_lambert.set("uViewProj", viewProj);
-        setBoxLights(m_lambert, m_camera.eye);
-        m_lambert.set("uFogColor", clear);
+    } else {
+        box(floorCenter, floorSize, kFloorColor);
+    }
+    // 左右前三面箱壁、碗、纸盒、薯条（T021：和阴影 pass 共用）。T023：材质开着时换成 box_mat，同样设好相机和灯光
+    if (matOn()) {
+        m_matShader.use();
+        m_matShader.set("uViewProj", viewProj);
+        setBoxLights(m_matShader, eye);
+        m_matShader.set("uFogColor", clear);
+    }
+    drawSolids(g, alpha, false, walls);
+    m_lambert.use();
 
-        auto drawCube = [&](const glm::mat4& model, const glm::vec3& color) {
-            m_lambert.set("uModel", model);
-            m_lambert.set("uColor", color);
-            m_cube.draw();
-        };
-        auto box = [&](const glm::vec3& c, const glm::vec3& s, const glm::vec3& color) {
-            drawCube(glm::translate(glm::mat4(1.0f), c) * glm::scale(glm::mat4(1.0f), s), color);
-        };
-
-        glEnable(GL_DEPTH_TEST);
-        // ---- 箱底和四壁（没有盖子） ----
-        const float W = g.innerWidth, H = g.innerHeight, T = kWallThickness;
-        const float hw = 0.5f * W, hh = 0.5f * H;
-        const glm::vec3 floorCenter(0.0f, -hh - 0.5f * T, 0.0f), floorSize(W + 2 * T, T, W + 2 * T);
-        if (m_floorShader.loaded() && m_stainGL.texture()) {
-            // 箱底（T008）：和 lambert 一样的光照，再按湿痕纹理变暗、变光滑
-            m_floorShader.use();
-            m_floorShader.set("uViewProj", viewProj);
-            m_floorShader.set("uModel", glm::translate(glm::mat4(1.0f), floorCenter) * glm::scale(glm::mat4(1.0f), floorSize));
-            m_floorShader.set("uColor", kFloorColor);
-            setBoxLights(m_floorShader, m_camera.eye);
-            m_floorShader.set("uSoupColor", toVec3(tu.color("soup.color")));
-            m_floorShader.set("uHalfWidth", static_cast<float>(m_stain.halfWidth()));
-            m_floorShader.set("uSaturate", static_cast<float>(tu.f("stain.saturate_mm")));
-            m_floorShader.set("uDarken", static_cast<float>(tu.f("stain.darken")));
-            m_floorShader.set("uTint", static_cast<float>(tu.f("stain.tint")));
-            m_floorShader.set("uWetRough", static_cast<float>(tu.f("stain.wet_rough")));
-            // T025 A：液膜着色，汤色、清澈度、散射和碗里的 SSFR 用同一组参数
-            m_floorShader.set("uShade", tu.f("stain.shade") > 0.5 ? 1.0f : 0.0f);
-            m_floorShader.set("uClarity", static_cast<float>(tu.f("soup.clarity_mm") * 1e-3));
-            m_floorShader.set("uScatter", static_cast<float>(tu.f("splash.ssfr_scatter")));
-            m_floorShader.set("uFilmRough", static_cast<float>(tu.f("stain.film_rough")));
-            m_floorShader.set("uEdgeMm", static_cast<float>(tu.f("stain.edge_mm")));
-            m_floorShader.set("uResidue", static_cast<float>(tu.f("stain.residue")));
-            m_floorShader.set("uFlatten", static_cast<float>(tu.f("stain.film_flatten")));
-            // T023：箱底铺铝箔，湿痕是盖在铝箔上的一层汤膜
-            const bool foil = matOn();
-            m_floorShader.set("uFoil", foil ? 1.0f : 0.0f);
-            if (foil) {
-                bindMaterial(m_floorShader, kFoil);
-                m_floorShader.set("uFoilColor", toVec3(tu.color("boxmat.foil_color")));
-                m_floorShader.set("uWetCover", static_cast<float>(tu.f("boxmat.wet_cover")));
-            }
-            glBindTextureUnit(0, m_stainGL.texture());
-            // T025：流动开着时，液膜厚度改读流动网格（单元 4）
-            const bool flow = flowOn() && !m_film.empty() && m_stainGL.flowTexture();
-            m_floorShader.set("uFlowOn", flow ? 1.0f : 0.0f);
-            if (flow) glBindTextureUnit(4, m_stainGL.flowTexture());
-            m_cube.draw();
-            m_lambert.use();
-        } else {
-            box(floorCenter, floorSize, kFloorColor);
-        }
-        // 左右前三面箱壁、碗、纸盒、薯条（T021：和阴影 pass 共用）。T023：材质开着时换成 box_mat，同样设好相机和灯光
-        if (matOn()) {
-            m_matShader.use();
-            m_matShader.set("uViewProj", viewProj);
-            setBoxLights(m_matShader, m_camera.eye);
-            m_matShader.set("uFogColor", clear);
-        }
-        drawSolids(g, alpha, false);
-        m_lambert.use();
-
-        bool fluidDrawn = false;
-        const bool soupIn = (m_items & kFoodSoup) != 0;
-        if (tu.f("splash.ssfr") > 0.5 && useShallowWater() && (soupIn || m_splash.alive() > 0)) {
-            if (soupIn) {
-                buildSoupSurface(m_swe, &m_swePrev, alpha, g.bowlBottomY(), tu.f("soup.thin_depth"), m_soupVerts);
-                m_soupMesh.upload(m_swe.n(), m_soupVerts);
-            }
-            fluidDrawn = m_fluidSurface.render(m_splash, splashWorld(), alpha, m_camera.view(),
-                m_camera.proj(static_cast<float>(w) / static_cast<float>(h)), w, h,
-                static_cast<float>(tu.f("soup.clarity_mm") * 1e-3), toVec3(tu.color("soup.color")),
-                static_cast<float>(tu.f("splash.roughness")), static_cast<float>(tu.f("splash.ssfr_radius")),
-                static_cast<int>(std::lround(tu.f("splash.ssfr_iterations"))),
-                static_cast<float>(tu.f("splash.ssfr_filter_mm") * 1e-3),
-                [&](gfx::Shader& sh) {
-                    if (soupIn) {
-                        sh.set("uRimRadius", g.bowlRadius + g.bowlThickness);
-                        m_soupMesh.draw();
-                    }
-                },
-                [&](gfx::Shader& sh) {
-                    setBoxLights(sh, m_camera.eye);
-                    sh.set("uScatter", static_cast<float>(tu.f("splash.ssfr_scatter")));
-                    sh.set("uRefract", static_cast<float>(tu.f("splash.ssfr_refract")));
-                    sh.set("uRefractMax", static_cast<float>(tu.f("splash.ssfr_refract_max_mm") * 1e-3));
-                });
-            m_lambert.use();
-        }
-        if (!fluidDrawn) {
-        // ---- 液膜（T022，D086）：碗沿翻出去的一整张汤膜，实心、双面 ----
-        if (m_splashGL.uploadSheet(m_splash, readSplashParams(), alpha) > 0) {
-            gfx::Shader& sh = m_splashGL.sheetShader();
-            sh.use();
-            sh.set("uViewProj", viewProj);
-            setBoxLights(sh, m_camera.eye);
-            sh.set("uRoughness", static_cast<float>(tu.f("splash.roughness")));
-            sh.set("uColor", toVec3(tu.color("soup.color")));
-            m_splashGL.drawSheet();
-            m_lambert.use();
-        }
-        // ---- 飞溅的液团、液滴（T022）：实心的（圆外 discard），写深度，所以跟在不透明物体后面、半透明的汤面之前画 ----
-        if (m_splashGL.upload(m_splash, alpha, static_cast<float>(tu.f("splash.radius_scale"))) > 0) {
-            gfx::Shader& sh = m_splashGL.shader();
-            sh.use();
-            sh.set("uViewProj", viewProj);
-            setBoxLights(sh, m_camera.eye);
-            sh.set("uRoughness", static_cast<float>(tu.f("splash.roughness")));  // setBoxLights 设的是箱壁的粗糙度，这里换成水珠的
-            sh.set("uColor", toVec3(tu.color("soup.color")));
-            sh.set("uStretch", static_cast<float>(tu.f("splash.stretch_s")));
-            sh.set("uElong", static_cast<float>(tu.f("splash.blob_elong")));
-            sh.set("uWobble", static_cast<float>(tu.f("splash.blob_wobble")));
-            sh.set("uSigmaRho", static_cast<float>(tu.f("splash.surface_tension") / Splash::kDensity));
-            m_splashGL.draw();
-            m_lambert.use();
-        }
-
-        // ---- 汤面（T005）：单位圆盘 → 交线圆上的平面，用一个仿射矩阵完成 ----
-        //   交线圆（水平投影）圆心 c = m/(2a)、半径 ρ；平面 y = 碗底 + m·(x,z) + c₀。
-        //   单位圆盘上的点 (u, 0, w) ↦ (cₓ + ρu,  碗底 + 高(c) + ρ(mₓu + m_z w),  c_z + ρw)
-        //   矩阵各列：x 列 (ρ, ρmₓ, 0)，z 列 (0, ρm_z, ρ)，y 列取 (0,1,0)；
-        //   着色器里法线乘的是逆转置，(0,1,0) 自动变成汤面的真实法线 ∝ (−mₓ, 1, −m_z)。
-        if (!soupIn) {
-            // T026：汤连碗送走了，不画汤面（空中还没落地的液滴上面照常画）
-        } else if (useShallowWater() && m_soupShader.loaded()) {
-            // ---- 汤面 v1（T006）：高度场网格。每帧由水深重算顶点（位置、法线、水深）并重传到显存 ----
-            //   顶点已经在箱子坐标系里，不需要模型矩阵。碗已经画好并写了深度，
-            //   所以汤面沉到碗壁以下的部分会被深度测试挡掉，水线自然落在汤面与碗壁相交的地方。
+    bool fluidDrawn = false;
+    const bool soupIn = (m_items & kFoodSoup) != 0;
+    if (!external && tu.f("splash.ssfr") > 0.5 && useShallowWater() && (soupIn || m_splash.alive() > 0)) {
+        if (soupIn) {
             buildSoupSurface(m_swe, &m_swePrev, alpha, g.bowlBottomY(), tu.f("soup.thin_depth"), m_soupVerts);
             m_soupMesh.upload(m_swe.n(), m_soupVerts);
-            m_soupShader.use();
-            m_soupShader.set("uViewProj", viewProj);
-            setBoxLights(m_soupShader, m_camera.eye);
-            m_soupShader.set("uColor", toVec3(tu.color("soup.color")));
-            m_soupShader.set("uAlpha", static_cast<float>(tu.f("soup.alpha")));
-            m_soupShader.set("uClarity", static_cast<float>(tu.f("soup.clarity_mm") * 1e-3));  // mm → m
-            m_soupShader.set("uDeepDarken", static_cast<float>(tu.f("soup.deep_darken")));
-            m_soupShader.set("uRippleShade", static_cast<float>(tu.f("soup.ripple_shade")));
-            m_soupShader.set("uMeniscus", static_cast<float>(tu.f("soup.meniscus")));
-            m_soupShader.set("uMeniscusDepth", static_cast<float>(tu.f("soup.meniscus_mm") * 1e-3));
-            m_soupShader.set("uRimRadius", g.bowlRadius + g.bowlThickness);
-            m_soupShader.set("uBowlCenter", glm::vec2(0.0f));
-            m_soupShader.set("uSpecular", static_cast<float>(tu.f("soup.specular")));
-            m_soupShader.set("uShininess", static_cast<float>(tu.f("soup.shininess")));
-            // 倒影（修订 2）：汤面反射的是保温箱的内部。着色器要知道箱口在哪：
-            // 箱子坐标系的原点在箱子中心，箱口是 y = 内高/2 平面上边长为内宽的正方形
-            m_soupShader.set("uReflectSky", static_cast<float>(tu.f("soup.reflect_sky")));
-            m_soupShader.set("uReflectWall", static_cast<float>(tu.f("soup.reflect_wall")));
-            m_soupShader.set("uReflectSoft", static_cast<float>(tu.f("soup.reflect_soft_mm") * 1e-3));
-            m_soupShader.set("uBoxHalf", 0.5f * g.innerWidth);
-            m_soupShader.set("uBoxTop", 0.5f * g.innerHeight);
-            // 半透明（预乘 alpha）：结果 = 着色器输出的颜色 + (1−α)·已有颜色。
-            // 着色器输出的颜色 = 汤色×α + 反射：α 逐像素随水深变（浅处透明），反射不随 α 变淡。
-            // 颜色缓冲的 alpha 通道保持不变（ZERO, ONE），免得影响之后把 FBO 贴到窗口
+        }
+        fluidDrawn = m_fluidSurface.render(m_splash, splashWorld(), alpha, m_camera.view(),
+            m_camera.proj(static_cast<float>(w) / static_cast<float>(h)), w, h,
+            static_cast<float>(tu.f("soup.clarity_mm") * 1e-3), toVec3(tu.color("soup.color")),
+            static_cast<float>(tu.f("splash.roughness")), static_cast<float>(tu.f("splash.ssfr_radius")),
+            static_cast<int>(std::lround(tu.f("splash.ssfr_iterations"))),
+            static_cast<float>(tu.f("splash.ssfr_filter_mm") * 1e-3),
+            [&](gfx::Shader& sh) {
+                if (soupIn) {
+                    sh.set("uRimRadius", g.bowlRadius + g.bowlThickness);
+                    m_soupMesh.draw();
+                }
+            },
+            [&](gfx::Shader& sh) {
+                setBoxLights(sh, eye);
+                sh.set("uScatter", static_cast<float>(tu.f("splash.ssfr_scatter")));
+                sh.set("uRefract", static_cast<float>(tu.f("splash.ssfr_refract")));
+                sh.set("uRefractMax", static_cast<float>(tu.f("splash.ssfr_refract_max_mm") * 1e-3));
+            });
+        m_lambert.use();
+    }
+    if (!fluidDrawn) {
+    // ---- 液膜（T022，D086）：碗沿翻出去的一整张汤膜，实心、双面 ----
+    if (m_splashGL.uploadSheet(m_splash, readSplashParams(), alpha) > 0) {
+        gfx::Shader& sh = m_splashGL.sheetShader();
+        sh.use();
+        sh.set("uViewProj", viewProj);
+        setBoxLights(sh, eye);
+        sh.set("uRoughness", static_cast<float>(tu.f("splash.roughness")));
+        sh.set("uColor", toVec3(tu.color("soup.color")));
+        m_splashGL.drawSheet();
+        m_lambert.use();
+    }
+    // ---- 飞溅的液团、液滴（T022）：实心的（圆外 discard），写深度，所以跟在不透明物体后面、半透明的汤面之前画 ----
+    if (m_splashGL.upload(m_splash, alpha, static_cast<float>(tu.f("splash.radius_scale"))) > 0) {
+        gfx::Shader& sh = m_splashGL.shader();
+        sh.use();
+        sh.set("uViewProj", viewProj);
+        setBoxLights(sh, eye);
+        sh.set("uRoughness", static_cast<float>(tu.f("splash.roughness")));  // setBoxLights 设的是箱壁的粗糙度，这里换成水珠的
+        sh.set("uColor", toVec3(tu.color("soup.color")));
+        sh.set("uStretch", static_cast<float>(tu.f("splash.stretch_s")));
+        sh.set("uElong", static_cast<float>(tu.f("splash.blob_elong")));
+        sh.set("uWobble", static_cast<float>(tu.f("splash.blob_wobble")));
+        sh.set("uSigmaRho", static_cast<float>(tu.f("splash.surface_tension") / Splash::kDensity));
+        m_splashGL.draw();
+        m_lambert.use();
+    }
+
+    // ---- 汤面（T005）：单位圆盘 → 交线圆上的平面，用一个仿射矩阵完成 ----
+    //   交线圆（水平投影）圆心 c = m/(2a)、半径 ρ；平面 y = 碗底 + m·(x,z) + c₀。
+    //   单位圆盘上的点 (u, 0, w) ↦ (cₓ + ρu,  碗底 + 高(c) + ρ(mₓu + m_z w),  c_z + ρw)
+    //   矩阵各列：x 列 (ρ, ρmₓ, 0)，z 列 (0, ρm_z, ρ)，y 列取 (0,1,0)；
+    //   着色器里法线乘的是逆转置，(0,1,0) 自动变成汤面的真实法线 ∝ (−mₓ, 1, −m_z)。
+    if (!soupIn) {
+        // T026：汤连碗送走了，不画汤面（空中还没落地的液滴上面照常画）
+    } else if (useShallowWater() && m_soupShader.loaded()) {
+        // ---- 汤面 v1（T006）：高度场网格。每帧由水深重算顶点（位置、法线、水深）并重传到显存 ----
+        //   顶点已经在箱子坐标系里，不需要模型矩阵。碗已经画好并写了深度，
+        //   所以汤面沉到碗壁以下的部分会被深度测试挡掉，水线自然落在汤面与碗壁相交的地方。
+        buildSoupSurface(m_swe, &m_swePrev, alpha, g.bowlBottomY(), tu.f("soup.thin_depth"), m_soupVerts);
+        m_soupMesh.upload(m_swe.n(), m_soupVerts);
+        m_soupShader.use();
+        m_soupShader.set("uViewProj", viewProj);
+        setBoxLights(m_soupShader, eye);
+        m_soupShader.set("uColor", toVec3(tu.color("soup.color")));
+        m_soupShader.set("uAlpha", static_cast<float>(tu.f("soup.alpha")));
+        m_soupShader.set("uClarity", static_cast<float>(tu.f("soup.clarity_mm") * 1e-3));  // mm → m
+        m_soupShader.set("uDeepDarken", static_cast<float>(tu.f("soup.deep_darken")));
+        m_soupShader.set("uRippleShade", static_cast<float>(tu.f("soup.ripple_shade")));
+        m_soupShader.set("uMeniscus", static_cast<float>(tu.f("soup.meniscus")));
+        m_soupShader.set("uMeniscusDepth", static_cast<float>(tu.f("soup.meniscus_mm") * 1e-3));
+        m_soupShader.set("uRimRadius", g.bowlRadius + g.bowlThickness);
+        m_soupShader.set("uBowlCenter", glm::vec2(0.0f));
+        m_soupShader.set("uSpecular", static_cast<float>(tu.f("soup.specular")));
+        m_soupShader.set("uShininess", static_cast<float>(tu.f("soup.shininess")));
+        // 倒影（修订 2）：汤面反射的是保温箱的内部。着色器要知道箱口在哪：
+        // 箱子坐标系的原点在箱子中心，箱口是 y = 内高/2 平面上边长为内宽的正方形
+        m_soupShader.set("uReflectSky", static_cast<float>(tu.f("soup.reflect_sky")));
+        m_soupShader.set("uReflectWall", static_cast<float>(tu.f("soup.reflect_wall")));
+        m_soupShader.set("uReflectSoft", static_cast<float>(tu.f("soup.reflect_soft_mm") * 1e-3));
+        m_soupShader.set("uBoxHalf", 0.5f * g.innerWidth);
+        m_soupShader.set("uBoxTop", 0.5f * g.innerHeight);
+        // 半透明（预乘 alpha）：结果 = 着色器输出的颜色 + (1−α)·已有颜色。
+        // 着色器输出的颜色 = 汤色×α + 反射：α 逐像素随水深变（浅处透明），反射不随 α 变淡。
+        // 颜色缓冲的 alpha 通道保持不变（ZERO, ONE），免得影响之后把 FBO 贴到窗口
+        glEnable(GL_BLEND);
+        glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+        m_soupMesh.draw();
+        glDisable(GL_BLEND);
+        m_lambert.use();  // 后面的后壁和箭头继续用 lambert
+    } else {
+        const BowlShape b = readBowlShape();
+        Soup::State s = m_soup.state();
+        const double t = alpha;
+        s.slope = glm::mix(m_soupPrev.slope, s.slope, t);
+        s.d = m_soupPrev.d + (s.d - m_soupPrev.d) * t;
+        const float rho = static_cast<float>(Soup::footprintRadius(s, b));
+        if (rho > 1e-4f) {
+            const glm::dvec2 c = Soup::footprintCenter(s, b);
+            const float yc = g.bowlBottomY() + static_cast<float>(Soup::surfaceHeightAt(s, b, c));
+            const float mx = static_cast<float>(s.slope.x), mz = static_cast<float>(s.slope.y);
+            glm::mat4 model(1.0f);
+            model[0] = glm::vec4(rho, rho * mx, 0.0f, 0.0f);
+            model[1] = glm::vec4(0.0f, 1.0f, 0.0f, 0.0f);
+            model[2] = glm::vec4(0.0f, rho * mz, rho, 0.0f);
+            model[3] = glm::vec4(static_cast<float>(c.x), yc, static_cast<float>(c.y), 1.0f);
+            const float soupAlpha = static_cast<float>(tu.f("soup.alpha"));
             glEnable(GL_BLEND);
-            glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
-            m_soupMesh.draw();
+            glBlendColor(0.0f, 0.0f, 0.0f, soupAlpha);
+            glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA);
+            m_lambert.set("uModel", model);
+            m_lambert.set("uColor", toVec3(tu.color("soup.color")));
+            m_disc.draw();
             glDisable(GL_BLEND);
-            m_lambert.use();  // 后面的后壁和箭头继续用 lambert
-        } else {
-            const BowlShape b = readBowlShape();
-            Soup::State s = m_soup.state();
-            const double t = alpha;
-            s.slope = glm::mix(m_soupPrev.slope, s.slope, t);
-            s.d = m_soupPrev.d + (s.d - m_soupPrev.d) * t;
-            const float rho = static_cast<float>(Soup::footprintRadius(s, b));
-            if (rho > 1e-4f) {
-                const glm::dvec2 c = Soup::footprintCenter(s, b);
-                const float yc = g.bowlBottomY() + static_cast<float>(Soup::surfaceHeightAt(s, b, c));
-                const float mx = static_cast<float>(s.slope.x), mz = static_cast<float>(s.slope.y);
-                glm::mat4 model(1.0f);
-                model[0] = glm::vec4(rho, rho * mx, 0.0f, 0.0f);
-                model[1] = glm::vec4(0.0f, 1.0f, 0.0f, 0.0f);
-                model[2] = glm::vec4(0.0f, rho * mz, rho, 0.0f);
-                model[3] = glm::vec4(static_cast<float>(c.x), yc, static_cast<float>(c.y), 1.0f);
-                const float soupAlpha = static_cast<float>(tu.f("soup.alpha"));
-                glEnable(GL_BLEND);
-                glBlendColor(0.0f, 0.0f, 0.0f, soupAlpha);
-                glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA);
-                m_lambert.set("uModel", model);
-                m_lambert.set("uColor", toVec3(tu.color("soup.color")));
-                m_disc.draw();
-                glDisable(GL_BLEND);
-            }
-        }
-
-        }  // 旧液体画法：SSFR 关闭或资源不可用时回退
-        // ---- 后壁（靠相机的那面）：半透明，不挡视线 ----
-        //   透明物体要在所有不透明物体**之后**画：混合公式 结果 = α·新颜色 + (1−α)·已有颜色，
-        //   「已有颜色」必须是它后面的东西（碗、箱底）已经画好的结果。
-        //   不透明度用常量混合（glBlendColor）给出，不用改 lambert 着色器。
-        //   关掉深度写入：它不应挡住之后画的东西（目前只有箭头，箭头本来就不做深度测试）。
-        const float nearAlpha = static_cast<float>(tu.f("boxview.near_wall_alpha"));
-        if (nearAlpha > 0.0f) {
-            const bool blend = nearAlpha < 1.0f;
-            if (blend) {
-                glEnable(GL_BLEND);
-                glBlendColor(0.0f, 0.0f, 0.0f, nearAlpha);
-                glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA);
-                glDepthMask(GL_FALSE);
-            }
-            // T023：这面墙不换铝箔，仍是纯色。它是半透明的「剖面」，叠在整个画面上面；
-            //   换成铝箔的话，褶皱的高光会像一层划痕玻璃一样盖在碗和汤上（试过，out/t023/dbg.png）
-            box({0.0f, 0.0f, hw + 0.5f * T}, {W, H, T}, kWallColor);
-            if (blend) {
-                glDepthMask(GL_TRUE);
-                glDisable(GL_BLEND);
-            }
-        }
-
-        // ---- 箭头：始终画在最上层（关深度测试），不被碗挡住 ----
-        //   灰：静止时的重力 (0,-9.81,0)；橙红：当前的等效重力 g_eff（插值后）
-        //   加速 → 箭头向后（朝相机、画面下方）倒；左转（箱子不倾斜时）→ 箭头向右倒
-        glDisable(GL_DEPTH_TEST);
-        const glm::vec3 origin(0.0f, g.bowlBottomY() + g.bowlDepth + static_cast<float>(tu.f("boxview.arrow_height")), 0.0f);
-        const float len0 = static_cast<float>(tu.f("boxview.arrow_len"));
-        auto arrow = [&](const glm::vec3& vec, const glm::vec3& color, float width) {
-            const float mag = glm::length(vec);
-            if (mag < 1e-4f) return;
-            const glm::vec3 dir = vec / mag;
-            const float len = len0 * mag / kG;
-            // 把单位立方体的 +y 轴转到 dir 方向（四元数「从 a 转到 b」）
-            const glm::mat4 rot = glm::toMat4(glm::rotation(glm::vec3(0.0f, 1.0f, 0.0f), dir));
-            const glm::mat4 at = glm::translate(glm::mat4(1.0f), origin) * rot;
-            const float headLen = std::min(0.3f * len, 2.5f * width);
-            drawCube(at * glm::translate(glm::mat4(1.0f), {0.0f, 0.5f * (len - headLen), 0.0f}) *
-                         glm::scale(glm::mat4(1.0f), {width, len - headLen, width}),
-                     color);
-            drawCube(at * glm::translate(glm::mat4(1.0f), {0.0f, len - 0.5f * headLen, 0.0f}) *
-                         glm::scale(glm::mat4(1.0f), {2.2f * width, headLen, 2.2f * width}),
-                     color);
-        };
-        if (tu.f("boxview.show_arrow") > 0.5) {
-            arrow({0.0f, -kG, 0.0f}, kRefColor, 0.006f);
-            arrow(glm::mix(m_geffPrev, m_geffCurr, static_cast<float>(alpha)), kGeffColor, 0.009f);
         }
     }
 
-    // T019：HDR 画布 → 色调映射 → 右下格（取代原来的 blit）；预警边框画在映射之后
-    m_post.resolveTo(x, y, w, h);
-    drawWarningBorder(x, y, w, h, alpha);
+    }  // 旧液体画法：SSFR 关闭或资源不可用时回退
+    if (external) {
+        glDisable(GL_DEPTH_TEST);
+        return;
+    }
+    const float ze = glm::smoothstep(0.f, 1.f, m_settleZoom);
+    // ---- 后壁（靠相机的那面）：半透明，不挡视线 ----
+    //   透明物体要在所有不透明物体**之后**画：混合公式 结果 = α·新颜色 + (1−α)·已有颜色，
+    //   「已有颜色」必须是它后面的东西（碗、箱底）已经画好的结果。
+    //   不透明度用常量混合（glBlendColor）给出，不用改 lambert 着色器。
+    //   关掉深度写入：它不应挡住之后画的东西（目前只有箭头，箭头本来就不做深度测试）。
+    const float nearAlpha = static_cast<float>(tu.f("boxview.near_wall_alpha")) + (1.f - static_cast<float>(tu.f("boxview.near_wall_alpha"))) * glm::smoothstep(.18f, .56f, ze);
+    if (walls && nearAlpha > 0.0f) {
+        const bool blend = nearAlpha < 1.0f;
+        if (blend) {
+            glEnable(GL_BLEND);
+            glBlendColor(0.0f, 0.0f, 0.0f, nearAlpha);
+            glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA);
+            glDepthMask(GL_FALSE);
+        }
+        // T023：这面墙不换铝箔，仍是纯色。它是半透明的「剖面」，叠在整个画面上面；
+        //   换成铝箔的话，褶皱的高光会像一层划痕玻璃一样盖在碗和汤上（试过，out/t023/dbg.png）
+        box({0.0f, 0.0f, hw + 0.5f * T}, {W, H, T}, kWallColor);
+        if (blend) {
+            glDepthMask(GL_TRUE);
+            glDisable(GL_BLEND);
+        }
+    }
+
+    // ---- 箭头：始终画在最上层（关深度测试），不被碗挡住 ----
+    //   灰：静止时的重力 (0,-9.81,0)；橙红：当前的等效重力 g_eff（插值后）
+    //   加速 → 箭头向后（朝相机、画面下方）倒；左转（箱子不倾斜时）→ 箭头向右倒
+    glDisable(GL_DEPTH_TEST);
+    const glm::vec3 origin(0.0f, g.bowlBottomY() + g.bowlDepth + static_cast<float>(tu.f("boxview.arrow_height")), 0.0f);
+    const float len0 = static_cast<float>(tu.f("boxview.arrow_len"));
+    auto arrow = [&](const glm::vec3& vec, const glm::vec3& color, float width) {
+        const float mag = glm::length(vec);
+        if (mag < 1e-4f) return;
+        const glm::vec3 dir = vec / mag;
+        const float len = len0 * mag / kG;
+        // 把单位立方体的 +y 轴转到 dir 方向（四元数「从 a 转到 b」）
+        const glm::mat4 rot = glm::toMat4(glm::rotation(glm::vec3(0.0f, 1.0f, 0.0f), dir));
+        const glm::mat4 at = glm::translate(glm::mat4(1.0f), origin) * rot;
+        const float headLen = std::min(0.3f * len, 2.5f * width);
+        drawCube(at * glm::translate(glm::mat4(1.0f), {0.0f, 0.5f * (len - headLen), 0.0f}) *
+                     glm::scale(glm::mat4(1.0f), {width, len - headLen, width}),
+                 color);
+        drawCube(at * glm::translate(glm::mat4(1.0f), {0.0f, len - 0.5f * headLen, 0.0f}) *
+                     glm::scale(glm::mat4(1.0f), {2.2f * width, headLen, 2.2f * width}),
+                 color);
+    };
+    // 结算放大展示时隐藏骑行加速度箭头，免得碗拿走后箱底正中一根小红棍出戏
+    if (tu.f("boxview.show_arrow") > 0.5 && m_settleZoom < 0.1f) {
+        arrow({0.0f, -kG, 0.0f}, kRefColor, 0.006f);
+        arrow(glm::mix(m_geffPrev, m_geffCurr, static_cast<float>(alpha)), kGeffColor, 0.009f);
+    }
 }
 
 }  // namespace box

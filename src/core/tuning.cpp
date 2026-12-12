@@ -1,5 +1,6 @@
 #include "core/tuning.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
@@ -66,6 +67,7 @@ void Tuning::applyJson(const void* p) {
                 continue;
             }
             dst.humanOwned = e.value("_owner", "") == "human";
+            dst.savedValue = dst.value;
             dst.editedInPanel = false;
             if (!existing) {  // 代码还没 def 过：元数据先用文件里的
                 dst.min = e.value("min", 0.0);
@@ -107,7 +109,7 @@ std::string Tuning::toJsonString() const {
             item["max"] = e.max;
         }
         item["desc"] = e.desc;
-        if (e.humanOwned) item["_owner"] = "human";
+        if (e.humanOwned || e.editedInPanel) item["_owner"] = "human";
         j[group][name] = item;
     }
     return j.dump(2, ' ', false) + "\n";
@@ -151,7 +153,7 @@ double Tuning::def(const std::string& key, double defaultValue, double min, doub
     Entry* e = find(key);
     if (!e) {
         Entry n;
-        n.value[0] = defaultValue;
+        n.savedValue[0] = n.value[0] = defaultValue;
         e = &m_entries.emplace(key, n).first->second;
         m_hasNewEntries = true;
     }
@@ -169,7 +171,7 @@ std::array<double, 3> Tuning::defColor(const std::string& key, std::array<double
     if (!e || e->type != Type::Color) {
         Entry n;
         n.type = Type::Color;
-        n.value = defaultValue;
+        n.savedValue = n.value = defaultValue;
         m_entries[key] = n;
         e = find(key);
         m_hasNewEntries = true;
@@ -203,29 +205,37 @@ void Tuning::markEdited(const std::string& key) {
     }
 }
 
+void Tuning::revertEdit(const std::string& key) {
+    Entry* e = find(key);
+    if (!e || !e->editedInPanel) return;
+    e->value = e->savedValue;
+    e->editedInPanel = false;
+    m_dirty = std::any_of(m_entries.begin(), m_entries.end(), [](const auto& it) { return it.second.editedInPanel; });
+}
+
 bool Tuning::save() {
+    if (!m_path.empty()) {
+        std::filesystem::path p(m_path);
+        if (p.has_parent_path()) std::filesystem::create_directories(p.parent_path());
+        std::ofstream f(m_path, std::ios::binary | std::ios::trunc);
+        if (f) f << toJsonString();
+        f.close();
+        if (!f) {
+            std::fprintf(stderr, "[TUNING ERROR] 无法写入 %s\n", m_path.c_str());
+            return false;
+        }
+        m_mtime = mtimeOf(m_path);
+        std::fprintf(stderr, "[INFO] tuning 已保存：%s\n", m_path.c_str());
+    }
+    // 写入成功后才移动撤销基准。未绑定文件的单测只更新内存状态。
     for (auto& [k, e] : m_entries)
         if (e.editedInPanel) {
-            e.humanOwned = true;  // 人在面板里拍板过的数值
+            e.savedValue = e.value;
+            e.humanOwned = true;
             e.editedInPanel = false;
         }
-    if (m_path.empty()) {
-        m_dirty = false;
-        return true;  // 没绑定文件（单元测试）：只更新标记
-    }
-    std::filesystem::path p(m_path);
-    if (p.has_parent_path()) std::filesystem::create_directories(p.parent_path());
-    std::ofstream f(m_path, std::ios::binary | std::ios::trunc);
-    if (!f) {
-        std::fprintf(stderr, "[TUNING ERROR] 无法写入 %s\n", m_path.c_str());
-        return false;
-    }
-    f << toJsonString();
-    f.close();
-    m_mtime = mtimeOf(m_path);  // 记下自己写的时间，避免把自己的保存当成外部修改
     m_dirty = false;
     m_hasNewEntries = false;
-    std::fprintf(stderr, "[INFO] tuning 已保存：%s\n", m_path.c_str());
     return true;
 }
 

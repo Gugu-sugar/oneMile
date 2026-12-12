@@ -116,7 +116,7 @@ design.md 把餐品分成三类，和下面各节的对应关系：
 - **布局**：窗口分左右两块，互不遮挡。左侧约 3/4 宽是骑行主画面（glViewport 只覆盖左侧，投影的宽高比按左侧区域算）；右侧一栏上下两格：上格是手机面板（导航箭头、剩余距离、订单信息、剩余时间），下格是保温箱。分栏比例和上下格比例进 tuning.json。骑行画面左下角是车速和汤的余量条，预警亮起时四周泛红（T013，D047）：用 ImGui 的背景绘制层画在 3D 画面之上、调试面板之下，不进模拟。
 - **箱子视口**：箱内场景用独立的相机渲染到 FBO，再贴到右下格（宽高比按格子算，避免拉伸）。相机固定在箱子坐标系里（从后上方看进箱口），所以箱子在画面里不动、里面的东西动（T004 实现：`box::BoxScene`，FBO 与格子同尺寸、blit 1:1）。
 - **手机面板**：第一版用 ImGui 窗口固定在右上格画；以后需要更像手机界面时，再改成渲染到 FBO 的 2D 界面。
-- **放大查看**：手机面板或保温箱放大到整个窗口，交互待定（design.md 待确认问题）。实现上只是改变三块区域的矩形，FBO 按新尺寸重建即可，所以布局计算要写成一个「给定窗口尺寸和模式 → 三个矩形」的纯函数，方便以后加模式，也方便单元测试。
+- **放大查看与结算展示（D099、D102、D103）**。骑行与开箱共用三窗。由 `computeSettleLayout` 统一插值两条分隔线，结算右栏占宽 62%、上窗占高 24%，缝隙沿用骑行值。左窗跟随下车动作，右上显示状态、小票和一局总结，右下按骑手眼位方向和箱体投影取景。通过箱体世界矩阵及其逆变换共享餐品、路面与车辆，运送与开箱使用同一箱壳。右下窗先绘制固定壁和餐品，再按各层最近表面混合后壁和盖板。随车机位保留尾灯与部分后轮。下车仍保持骑行光，盖板显现时短暂降低直射光、环境光和 IBL，随后恢复开箱展示光。
 - 溢出预警：液面最高点到容器边沿的距离小于阈值时，保温箱一格的边框变红（阈值写在 tuning.json）。T008 加了迟滞和最短持续时间，避免液面在阈值附近晃动时边框闪烁。
 
 ### 4.5 固液混合（面条，加分项）【备】
@@ -183,11 +183,11 @@ src/
   gfx/    shader(热重载、一层 #include，T019)  sky(天空盒 + 屏幕渐变，T020)  color(sRGB 编解码、色调曲线，T019)  postprocess(HDR 画布 + 色调映射，T019)  hier(零件树、关键帧，T018)  lod(按距离选档 + 迟滞，T018)  mesh  texture  framebuffer  camera  frustum  renderer  shadow  ibl  instancing  dreamcar/(人之前作业 dream car 的车身生成，T016 移植)
   box/    box_input.h  soup  fries(薯条和煎饺，T026 加盘子 kDish)  stain  floor_film(箱底液膜，T025)  containers(B 样条容器，T024)  food.h(餐品位掩码，T026)  sealed_liquid(有盖液体：平面晃动 + 小孔出流，T026)  box_scene(清单、逐单拿走、快照，T026)
   ride/   vehicle  collision  city_gen  road_surface(路面高度、轮子包络、路面事件摆放)  clutter(占道杂物)  traffic(红绿灯：摆放、相位、停止线、闯红灯判定，T015)  cars(车道图、IDM 跟车、黄灯决策，T016)  incidents(突发意外)（导航实际放在 game/order，T013）
-  game/   order(路网、导航距离场、抽起点和目的地)  scoring  comments  session(一单的状态机：接单卡片/骑行/结算)  road_fx(路面事件的画法和 CSV 列)  traffic_fx(红绿灯的画法、调参和 CSV 列，T015)  cars_fx(车流的画法、调参和 CSV 列，T016)  swarm_fx(骑手群的画法、调参和 CSV 列，T018)  rider_rig(骑手零件树和动画，T018)  run(一局三单的流程、难度表、成绩，T026)  police_fx(交警路口：挑路口、站位、闯红灯罚款判定、交警模型和指挥动作，T026)  scenes/(ride_flat  playtest  city  road_test  delivery …)
-  ui/     hud  settlement  debug_panels
+  game/   order(路网、导航距离场、抽起点和目的地)  scoring(计分、星级、称号、评语表加载与独立子流抽选，T027)  session(一单的状态机：接单卡片/骑行/结算)  road_fx(路面事件的画法和 CSV 列)  traffic_fx(红绿灯的画法、调参和 CSV 列，T015)  cars_fx(车流的画法、调参和 CSV 列，T016)  swarm_fx(骑手群的画法、调参和 CSV 列，T018)  rider_rig(骑手零件树和动画，T018；T027 加下车开箱关键帧与可动手臂)  run(一局三单的流程、难度表、成绩，T026)  police_fx(交警路口：挑路口、站位、闯红灯罚款判定、交警模型和指挥动作，T026)  scenes/(ride_flat  playtest  city  road_test  delivery …)
+  ui/     layout(骑行与结算三窗布局及插值，T004/T027b)  debug_panels
   main.cpp
 shaders/   *.vert *.frag *.comp（按模块分子目录；common/ 放被 #include 的公共代码，post/ 放后处理，T019；ibl/ 放天空和 IBL 的预计算，T020）
-config/    tuning.json  comments.json（顾客评语）
+config/    tuning.json  reviews.json（顾客评语，T027）
 tests/     unit/（doctest）  replays/（回放脚本）
 assets/    fonts/  （尽量不放模型）
 third_party/  glfw glad glm imgui stb nlohmann doctest

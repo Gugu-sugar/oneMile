@@ -15,9 +15,10 @@ struct Rect {
     int toTopLeftY(int windowHeight) const { return windowHeight - (y + h); }
 };
 
-// 画面布局模式。目前只有三栏（D012）；「放大查看」以后作为新模式加进来，只改这里的矩形即可。
+// 画面布局模式。骑行与开箱共用三窗，只改变分隔线位置。
 enum class LayoutMode {
-    Split,  // 左：骑行主画面；右栏上：手机面板；右栏下：保温箱
+    Split,   // 左：骑行主画面；右栏上：手机面板；右栏下：保温箱
+    Settle,  // T027：结算展示（右栏宽 62%，小票高 24%）
 };
 
 struct LayoutParams {
@@ -35,5 +36,10 @@ struct Layout {
 // 给定窗口（帧缓冲）尺寸和模式，算出三块区域。纯函数，没有 GL 调用，可以单元测试。
 // 保证：三块互不重叠、都在窗口内；窗口为 0（最小化）时三块都为空。
 Layout computeLayout(int windowWidth, int windowHeight, LayoutMode mode, const LayoutParams& params);
+
+// T027：在 Split 和 Settle 之间按 t（0 = Split，1 = Settle）线性插值。
+// 三窗共用分隔线，间距保持原值。
+// t 被 clamp 到 [0, 1]。
+Layout computeSettleLayout(float t, int windowWidth, int windowHeight, const LayoutParams& params);
 
 }  // namespace ui

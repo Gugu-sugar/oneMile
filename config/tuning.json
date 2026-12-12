@@ -530,26 +530,47 @@
       "min": 0.0,
       "max": 1.0,
       "desc": "是否显示等效重力箭头（1 显示，0 隐藏）"
+    },
+    "tail_dist": {
+      "value": 1.15,
+      "min": 1.1,
+      "max": 3.0,
+      "desc": "随车观察距离 m，视角自动适配箱体"
+    },
+    "tail_pitch": {
+      "value": 48.0,
+      "min": 35.0,
+      "max": 80.0,
+      "desc": "随车观察俯角（度），调低能多看到后轮"
+    },
+    "tail_yaw": {
+      "value": 0.0,
+      "min": -25.0,
+      "max": 25.0,
+      "desc": "随车观察左右偏角（度），0 为正后方"
     }
   },
   "cam": {
     "distance": {
-      "value": 5.0,
+      "value": 3.99,
       "min": 1.0,
       "max": 20.0,
-      "desc": "相机在车后方的水平距离 m"
+      "desc": "相机在车后方的水平距离 m",
+      "_owner": "human"
     },
     "fov": {
-      "value": 60.0,
+      "value": 59.7,
       "min": 30.0,
       "max": 100.0,
-      "desc": "垂直视角（度）"
+      "desc": "垂直视角（度）",
+      "_owner": "human"
     },
     "height": {
-      "value": 2.4,
+      "value": 2.81,
       "min": 0.2,
       "max": 10.0,
-      "desc": "相机离地高度 m"
+      "desc": "相机离地高度 m",
+      "_owner": "human"
     },
     "height_tau": {
       "value": 0.3,
@@ -558,16 +579,18 @@
       "desc": "相机高度跟随车身起伏的时间常数 s（T012：越大过减速带时画面越稳）"
     },
     "look_ahead": {
-      "value": 3.0,
+      "value": 2.6,
       "min": 0.0,
       "max": 15.0,
-      "desc": "相机注视点在车前方多远 m"
+      "desc": "相机注视点在车前方多远 m",
+      "_owner": "human"
     },
     "look_height": {
-      "value": 1.0,
+      "value": 1.02,
       "min": 0.0,
       "max": 3.0,
-      "desc": "相机注视点离地高度 m"
+      "desc": "相机注视点离地高度 m",
+      "_owner": "human"
     },
     "yaw_tau": {
       "value": 0.35,
@@ -1485,14 +1508,6 @@
       ],
       "desc": "煎饺面皮的颜色"
     },
-    "sear_color": {
-      "value": [
-        0.68,
-        0.36,
-        0.11
-      ],
-      "desc": "煎饺底部煎焦的金棕色"
-    },
     "count": {
       "value": 10.0,
       "min": 1.0,
@@ -1534,6 +1549,14 @@
       "min": 0.0,
       "max": 1.0,
       "desc": "煎饺的恢复系数（软，几乎不弹）"
+    },
+    "sear_color": {
+      "value": [
+        0.68,
+        0.36,
+        0.11
+      ],
+      "desc": "煎饺底部煎焦的金棕色"
     },
     "seed": {
       "value": 11.0,
@@ -1764,16 +1787,18 @@
       "desc": "各块之间的缝隙（像素）"
     },
     "phone_frac": {
-      "value": 0.5,
+      "value": 0.382,
       "min": 0.1,
       "max": 0.9,
-      "desc": "手机面板占右栏高度的比例（其余是保温箱）"
+      "desc": "手机面板占右栏高度的比例（其余是保温箱）",
+      "_owner": "human"
     },
     "right_frac": {
-      "value": 0.25,
+      "value": 0.3815,
       "min": 0.1,
       "max": 0.6,
-      "desc": "右栏（手机 + 保温箱）占窗口宽度的比例"
+      "desc": "右栏（手机 + 保温箱）占窗口宽度的比例",
+      "_owner": "human"
     }
   },
   "light": {
@@ -2542,6 +2567,122 @@
       "desc": "满额转向角速度 rad/s"
     }
   },
+  "score": {
+    "base_fee": {
+      "value": 10.0,
+      "min": 0.0,
+      "max": 100.0,
+      "desc": "基础配送费（元）"
+    },
+    "bonus_thresh": {
+      "value": 0.9,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "完好度 ≥ 此值加小费（design：0.90）"
+    },
+    "bonus_yuan": {
+      "value": 3.0,
+      "min": 0.0,
+      "max": 20.0,
+      "desc": "完好度小费（元）"
+    },
+    "deduct_mid": {
+      "value": 0.3,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "完好度 ≥ 此值扣钱，< 此值拒收（design：0.30）"
+    },
+    "deduct_thresh": {
+      "value": 0.6,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "完好度 ≥ 此值不扣钱（design：0.60）"
+    },
+    "deduct_yuan": {
+      "value": 5.0,
+      "min": 0.0,
+      "max": 20.0,
+      "desc": "完好度扣款（元）"
+    },
+    "early_max": {
+      "value": 3.0,
+      "min": 0.0,
+      "max": 20.0,
+      "desc": "准时小费上限（元）"
+    },
+    "early_step_s": {
+      "value": 10.0,
+      "min": 1.0,
+      "max": 60.0,
+      "desc": "每提前这么多秒加一档小费 s（design：10）"
+    },
+    "early_yuan": {
+      "value": 0.5,
+      "min": 0.0,
+      "max": 5.0,
+      "desc": "每档准时小费（元）"
+    },
+    "late_step_s": {
+      "value": 10.0,
+      "min": 1.0,
+      "max": 60.0,
+      "desc": "每超时这么多秒扣一档 s（design：10）"
+    },
+    "late_yuan": {
+      "value": 1.0,
+      "min": 0.0,
+      "max": 5.0,
+      "desc": "每档超时扣款（元）"
+    },
+    "star2": {
+      "value": 0.3,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "完好度 ≥ 此值给 2 星（design：0.30）"
+    },
+    "star3": {
+      "value": 0.5,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "完好度 ≥ 此值给 3 星（design：0.50）"
+    },
+    "star4": {
+      "value": 0.7,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "完好度 ≥ 此值给 4 星（design：0.70）"
+    },
+    "star5": {
+      "value": 0.9,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "完好度 ≥ 此值给 5 星（design：0.90）"
+    },
+    "title_gold_stars": {
+      "value": 4.5,
+      "min": 1.0,
+      "max": 5.0,
+      "desc": "金牌骑手：平均星级 ≥ 此值"
+    },
+    "title_master_integ": {
+      "value": 0.8,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "端水大师：平均完好度 ≥ 此值"
+    },
+    "title_master_late": {
+      "value": 2.0,
+      "min": 0.0,
+      "max": 3.0,
+      "desc": "端水大师：至少这么多单超时"
+    },
+    "title_water_integ": {
+      "value": 0.4,
+      "min": 0.0,
+      "max": 1.0,
+      "desc": "人形洒水车：平均完好度 < 此值"
+    }
+  },
   "sealed": {
     "cd": {
       "value": 0.6,
@@ -2584,6 +2725,115 @@
       "min": 0.0,
       "max": 50.0,
       "desc": "酸辣粉塑料盖卡扣密封门槛 mm：液面超过碗口这么多才顶开盖缝漏液（轻微颠簸不漏）"
+    }
+  },
+  "settle": {
+    "anim_s": {
+      "value": 1.957,
+      "min": 0.5,
+      "max": 5.0,
+      "desc": "下车开箱动画总时长 s（前 65% 下车走到车尾，后 35% 掀盖）",
+      "_owner": "human"
+    },
+    "box_dist": {
+      "value": 0.976,
+      "min": 0.45,
+      "max": 1.8,
+      "desc": "开箱观察距离 m，过近时按箱体尺寸自动拉远",
+      "_owner": "human"
+    },
+    "box_fov": {
+      "value": 25.922,
+      "min": 15.0,
+      "max": 60.0,
+      "desc": "开箱垂直视角下限（度），自动扩大到能容纳箱口和箱底",
+      "_owner": "human"
+    },
+    "box_pitch": {
+      "value": 60.147,
+      "min": 20.0,
+      "max": 88.0,
+      "desc": "开箱俯角下限（度），实际俯角还取决于骑手眼位",
+      "_owner": "human"
+    },
+    "box_shift_x": {
+      "value": -0.003,
+      "min": -0.25,
+      "max": 0.25,
+      "desc": "开箱观察目标横向偏移 m（正值沿车尾方向）",
+      "_owner": "human"
+    },
+    "cam_back": {
+      "value": 1.9,
+      "min": 0.0,
+      "max": 6.0,
+      "desc": "下车相机在车后方的起始距离 m，随后绕向车前"
+    },
+    "cam_fov": {
+      "value": 50.0,
+      "min": 20.0,
+      "max": 90.0,
+      "desc": "结算相机的垂直视角（度）"
+    },
+    "cam_side": {
+      "value": 2.2,
+      "min": 0.5,
+      "max": 8.0,
+      "desc": "下车相机在车右侧的起始距离 m，转向箱口时逐渐靠近"
+    },
+    "cam_up": {
+      "value": 1.55,
+      "min": 0.3,
+      "max": 5.0,
+      "desc": "下车相机起始高度 m，靠近箱口时逐渐抬高"
+    },
+    "close_s": {
+      "value": 0.8,
+      "min": 0.2,
+      "max": 3.0,
+      "desc": "Enter 下一单时合盖、缩回、上车的反向动画时长 s"
+    },
+    "dim_s": {
+      "value": 0.3,
+      "min": 0.05,
+      "max": 1.0,
+      "desc": "盖板显现过渡时长上限 s，短暂暗光仅在显现中间出现"
+    },
+    "lid_deg": {
+      "value": 110.0,
+      "min": 30.0,
+      "max": 160.0,
+      "desc": "箱盖完全掀开的角度（度）"
+    },
+    "light_closed": {
+      "value": 0.18,
+      "min": 0.02,
+      "max": 1.0,
+      "desc": "盖板显现一瞬间的箱内亮度倍数"
+    },
+    "light_open": {
+      "value": 1.35,
+      "min": 0.8,
+      "max": 2.5,
+      "desc": "结算箱盖全开时箱内展示光的亮度倍数"
+    },
+    "line_delay_s": {
+      "value": 0.12,
+      "min": 0.0,
+      "max": 2.0,
+      "desc": "小票上每行相继出现的时间间隔 s（0 = 关闭逐行动画）"
+    },
+    "orbit_deg_s": {
+      "value": 0.0,
+      "min": -45.0,
+      "max": 45.0,
+      "desc": "结算放大后箱子相机绕竖轴慢转的速度（度/秒，默认 0 不转）"
+    },
+    "zoom_s": {
+      "value": 1.0,
+      "min": 0.2,
+      "max": 5.0,
+      "desc": "三窗从骑行排布过渡到开箱排布的时间 s"
     }
   },
   "shadow": {

@@ -1,0 +1,47 @@
+# T027 猛刹撞墙：第 1 单泡汤（soak），第 2 单拒收（reject）
+# 回放时带 --set order.dist_min=50 --set order.dist_max=60 --set swarm.enabled=0 --set cars.enabled=0
+# 期望：第 1 单完好度 89% 触发 soak（泡汤）；第 2 单完好度 ~28%（< 30%）触发 reject（顾客拒收，score.income = 0，score.stars = 1，score.review = 1xx）
+{"format":"delivery-replay","version":1,"scene":"delivery","tuningHash":"","seed":5}
+0 -
+360 W
+660 W D
+710 W
+900 -
+1240 S
+1245 -
+1255 S
+1420 -
+1430 A
+1505 -
+1520 W
+1600 W D
+1623 W
+1845 S
+2200 -
+3200 ENTER
+3210 -
+3580 S
+3585 -
+3595 A
+3945 -
+3960 W
+4190 SPACE
+4270 W
+4400 S
+4750 -
+4760 S
+4765 -
+4775 A
+4940 -
+4955 W
+5700 -
+6050 S
+6055 -
+6065 S
+6145 -
+6155 A
+6440 -
+6455 W
+6620 S
+6950 -
+7450 END

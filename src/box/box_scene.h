@@ -36,6 +36,7 @@ namespace box {
 
 // 箱子尺寸和碗的剖面，单位米（tuning：box.* / bowl.*）。T005 的汤会用同一套碗的剖面。
 struct BoxGeometry {
+    static constexpr float wallThickness = 0.02f;  // 外景箱壳与箱内监看共用的壁厚（m）
     float innerWidth = 0.40f;   // 箱内宽（x）和深（z）
     float innerHeight = 0.38f;  // 箱内高（y）
     float bowlRadius = 0.08f;   // 碗口内半径 R
@@ -85,8 +86,19 @@ public:
     void writeMetrics(core::Metrics& m) const;
 
     // 渲染到内部 FBO（w×h 像素，应与要贴的格子同尺寸），再拷到默认帧缓冲的 (x,y,w,h)
-    void renderTo(int x, int y, int w, int h, double alpha);
+    // 外景回调在右下 HDR 和深度缓冲里绘制道路、车和箱壳，独立箱子场景可不传。
+    struct Surroundings {
+        glm::vec3 eye;
+        // 先画场景和固定壁，再调用 drawContents，最后画透视后壁和活动盖。
+        std::function<void(const glm::mat4&, const glm::vec3&, const std::function<void()>& drawContents)> draw;
+    };
+    void renderTo(int x, int y, int w, int h, double alpha, const Surroundings* scene = nullptr);
+    void drawCargo(const glm::mat4& viewProj, const glm::vec3& eye, double alpha);
+    static gfx::Camera inspectionCamera(const BoxGeometry& g, glm::vec3 eye, float aspect, float progress,
+                                        float orbitDegrees, bool onboard = false);
 
+    // 供打开的车尾箱借用已经上传的内衬贴图，不改变箱内相机和光照。
+    bool bindShellFoil(gfx::Shader& shader) const;
     static BoxGeometry readGeometry();
     static BowlShape readBowlShape();
     static SoupParams readSoupParams();
@@ -126,6 +138,18 @@ public:
     static SealedLiquidParams readColaParams(const ContainerParams& c);
     static SealedLiquidParams readTubParams(const ContainerParams& c);
 
+    // T027 结算开箱：
+    //   1) 光照：骑行时 on=false（保持原光照不变）；盖板显现时短暂遮光，开盖前保持骑行光
+    //   2) 视角：zoomT ∈ [0,1] 从监看视角转到骑手一侧，按箱口和箱底自动取景，orbitDeg 可选慢转
+    //   3) 泡汤查询（只读，不影响模拟）：判断本单固体（薯条/煎饺）是否有掉出容器并落在箱底湿区上的
+    void setSettleLight(bool on, float visibility, float openFactor, bool closing = false);
+    static float lidVisibility(float zoom, float open, float fadeFraction);
+    static float inspectionLight(float visibility, float closed, float fullyOpen, bool closing);
+    float lidOpacity() const { return m_lidVisibility; }
+    void setSettleView(float zoomT, float orbitDeg = 0.0f);
+    float openFactor() const { return m_openFactor; }
+    bool hasSoakedSolid(int items) const;
+
 private:
     FluidSurfaceGL m_fluidSurface;
     void initGL();
@@ -135,14 +159,23 @@ private:
     void drawWarningBorder(int x, int y, int w, int h, double alpha);
     // T019：箱内灯光（tuning boxview.light_*，线性；T021 起主光 + 补光）设到着色器上；三个着色器共用
     void setBoxLights(gfx::Shader& sh, const glm::vec3& eye) const;
+    glm::vec3 effectiveLightDir() const;  // T027：结算开盖时主光方向从开口一侧扫进箱内
+    float effectiveLightMul() const;      // T027：骑行时为 1.0；结算时先暗再亮
     // T021：不透明的实体（箱壁、碗、纸盒、薯条），主 pass 和阴影 pass 共用；阴影 pass 里可选多画一面后壁
-    void drawSolids(const BoxGeometry& g, double alpha, bool shadowPass);
+    void drawSolids(const BoxGeometry& g, double alpha, bool shadowPass, bool walls = true);
+    void drawInterior(const glm::mat4& viewProj, const glm::vec3& eye, double alpha, bool external, bool walls, int w, int h);
     // T021：箱内主光的阴影图（正交投影罩住整个箱子），画完设好 m_shadowU
     void renderShadowMap(const BoxGeometry& g, double alpha);
     // T020（D081）：箱内环境图（箱口亮、箱壁暗）和它的 IBL；参数变了才重烘。会换帧缓冲，在绑定 HDR 画布之前调用
     void updateEnv(const BoxGeometry& g);
 
     BoxInput m_in;
+    bool m_settleLightOn = false;     // T027：是否启用结算光照覆盖（false = 骑行原光照 1.0）
+    float m_lidVisibility = 0.0f;     // 观察窗中盖板的显现程度，与物理开度分开
+    bool m_closing = false;
+    float m_openFactor = 0.0f;        // T027：开箱开合程度 k ∈ [0,1]（0 合上，1 全开）
+    float m_settleZoom = 0.0f;        // T027：放大视角插值 ∈ [0,1]
+    float m_settleOrbitDeg = 0.0f;    // T027：展示时绕竖轴缓慢旋转角度（度）
     glm::vec3 m_geffPrev{0.0f, -9.81f, 0.0f}, m_geffCurr{0.0f, -9.81f, 0.0f};  // 渲染插值用
     Soup m_soup;
     Soup::State m_soupPrev;  // 渲染插值用

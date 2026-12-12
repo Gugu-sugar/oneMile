@@ -3,6 +3,7 @@
 #include <vector>
 
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include "gfx/hier.h"
 #include "gfx/mesh.h"
@@ -35,7 +36,7 @@ namespace game {
 //   · kFar  远档：2 个盒子（人、车），不动。
 enum class RigMesh : int { Cube = 0, Cyl = 1, Cyl6 = 2 };
 
-enum RigColor : int { kColFrame = 0, kColDark, kColWheel, kColJacket, kColPants, kColSkin, kColHelmet, kColBox, kColCount };
+enum RigColor : int { kColFrame = 0, kColDark, kColWheel, kColJacket, kColPants, kColSkin, kColHelmet, kColBox, kColTail, kColTread, kColCount };
 
 struct RigPart {
     int node = 0;
@@ -47,8 +48,9 @@ struct RigPart {
 
 class RiderRig {
 public:
-    static constexpr unsigned kNpc = 1, kPlayer = 2, kMid = 4, kFar = 8;
+    static constexpr unsigned kNpc = 1, kPlayer = 2, kMid = 4, kFar = 8, kSettle = 16;
     static constexpr float kWheelR = 0.26f;  // 车轮半径 m
+    static constexpr float kRackTop = 0.745f;  // 后货架上表面，车身局部坐标（m）
 
     RiderRig();
 
@@ -66,6 +68,15 @@ public:
     void posePlayer(float wheelRad, float footWeight, int footSide, const glm::vec3& legDir,
                     std::vector<glm::vec3>& euler) const;
 
+    // T027 下车开箱动画。progress ∈ [0,1]：
+    //   0.00–0.16 左脚撑地、松开把手
+    //   0.16–0.38 右腿跨过车座、站到车身左侧地面
+    //   0.38–0.65 走两步到车尾外卖箱旁并转身面向箱子
+    //   0.65–1.00 抬起双臂掀开箱盖（lidAngle_out 从 0 → 1）
+    // pelvisOffset_out：骨盆相对车座的平移（车身坐标系），让骑手真正下车并走到车尾
+    void poseSettle(float progress, std::vector<glm::vec3>& euler, glm::vec3& pelvisOffset_out,
+                    float& lidAngle_out) const;
+
     // 把零件交给 f(mesh, model, color)。root = 车身矩阵（世界 ← 车身），mask 选 NPC 或玩家
     template <class F>
     void emit(const glm::mat4& root, const std::vector<glm::vec3>& euler, unsigned mask, F&& f) const {
@@ -73,6 +84,44 @@ public:
         for (const RigPart& p : m_parts)
             if (p.mask & mask) f(p.mesh, m_world[static_cast<size_t>(p.node)] * p.local, p.color);
     }
+
+    // 箱内观察窗只需要车架、车座和车轮，头和躯干会遮挡观察镜头。
+    template <class F>
+    void emitBike(const glm::mat4& root, const std::vector<glm::vec3>& euler, F&& f) const {
+        m_rig.world(root, euler, m_world);
+        for (const auto& p : m_parts)
+            if ((p.mask & kPlayer) && !isRiderNode(p.node)) f(p.mesh, m_world[p.node] * p.local, p.color);
+    }
+
+    struct Contact {
+        glm::vec3 hand[2]{};  // 车身坐标，左手扶箱，右手握盖
+        float weight = 0.f;
+    };
+    // 必须在 emitSettle 后读取，此时已包含下车平移和头部前倾。
+    glm::vec3 eyePosition() const {
+        return glm::vec3(m_worldRider[m_head] * glm::vec4(0, .13f, -.125f, 1));
+    }
+
+    // T027 结算动画专用发射：车辆零件留在车身原位，骑手（pelvis 及其全部子孙节点）叠加 pelvisOffset 平移
+    template <class F>
+    void emitSettle(const glm::mat4& root, const std::vector<glm::vec3>& euler, const glm::vec3& pelvisOffset,
+                    F&& f, const Contact* contact = nullptr) const {
+        m_rig.world(root, euler, m_world);
+        const glm::mat4 riderRoot = root * glm::translate(glm::mat4(1.0f), pelvisOffset);
+        m_rig.world(riderRoot, euler, m_worldRider);
+        if (contact && contact->weight > 0.f) reach(root, *contact);
+        for (const RigPart& p : m_parts) {
+            if (!(p.mask & kSettle)) continue;
+            const bool isRider = isRiderNode(p.node);
+            const glm::mat4& w = isRider ? m_worldRider[static_cast<size_t>(p.node)]
+                                         : m_world[static_cast<size_t>(p.node)];
+            f(p.mesh, w * p.local, p.color);
+        }
+    }
+
+    // 结算姿势下左/右脚踝（或鞋底）在车身坐标系里的位置（单元测试验证脚不穿地用）
+    glm::vec3 settleAnkle(const std::vector<glm::vec3>& euler, const glm::vec3& pelvisOffset, int side) const;
+    bool isRiderNode(int node) const;
 
     // ---- 单元测试和调试用 ----
     // 踏板上脚踝该在的位置（车身坐标系）；side −1 = 左、+1 = 右（右脚踏板差 180°）
@@ -93,6 +142,7 @@ public:
     static void solveLeg(float dy, float dz, float l1, float l2, float& a, float& k);
 
 private:
+    void reach(const glm::mat4& root, const Contact& contact) const;
     gfx::hier::Rig m_rig;
     std::vector<RigPart> m_parts;
     std::vector<glm::vec3> m_rest;  // 静止姿势（躯干前倾、头扶正、手臂）
@@ -101,7 +151,9 @@ private:
     float m_seatA = 0, m_seatK = 0;  // 玩家踩踏板的大腿、膝盖角
     int m_bike = 0, m_rearWheel = 0, m_frontWheel = 0, m_crank = 0, m_pelvis = 0, m_torso = 0, m_head = 0;
     int m_thigh[2] = {0, 0}, m_shin[2] = {0, 0}, m_foot[2] = {0, 0};  // [0] = 左、[1] = 右
-    mutable std::vector<glm::mat4> m_world;  // emit 的临时缓冲
+    int m_arm[2] = {0, 0}, m_forearm[2] = {0, 0};                      // T027：结算可动手臂 [0] = 左、[1] = 右
+    mutable std::vector<glm::mat4> m_world;       // emit 的临时缓冲
+    mutable std::vector<glm::mat4> m_worldRider;  // T027：emitSettle 的骑手世界矩阵缓冲
 };
 
 // 低多边形圆柱：轴沿 x，半径 0.5、长 1（和单位立方体同一种缩放约定），segments 条侧面，每面平直法线（棱角分明）

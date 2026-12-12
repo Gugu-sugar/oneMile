@@ -1,6 +1,8 @@
 #pragma once
+#include <functional>
 #include "box/box_scene.h"
 #include "game/rider_rig.h"
+#include "game/box_shell.h"
 #include "core/scene.h"
 #include "gfx/camera.h"
 #include "gfx/ibl.h"
@@ -27,6 +29,7 @@ public:
     void writeMetrics(core::Metrics& m) const override;
     void render(const core::RenderContext& ctx, double alpha) override;
     void debugUI() override;
+    const ui::Layout* rideLayout() const override { return m_settling ? nullptr : &m_rideLayout; }
 
 protected:
     // T009：试玩场景读车和箱子的状态，并替换手机面板里的内容
@@ -97,7 +100,8 @@ private:
     void drawTestSpheres(const glm::vec3& carPos, const glm::vec3& camFwd);
     void drawRide(const ui::Rect& r, double alpha);
     // 玩家（骑手 + 电瓶车 + 保温箱外壳），阴影 pass 和主 pass 各画一遍
-    void drawPlayer(const ride::Vehicle::State& s, double alpha);
+    void drawPlayer(const ride::Vehicle::State& s, double alpha, const std::function<void()>& contents = {});
+    ride::Vehicle::State m_renderState{};
     // T021：以玩家前方为中心算太阳的正交投影，画阴影图；结束后回到 HDR 画布
     void renderShadowMap(const glm::vec3& carPos, const glm::vec3& camFwd, const ride::Vehicle::State& s, double alpha);
     void drawPhonePanel(const ui::Rect& r, int windowHeight);
@@ -112,6 +116,23 @@ private:
     double m_startHeading = 0.0;
     double m_restGap = -1.0;     // T013：复位后第一步记下的静止余量 m（余量条的满格）
 
+    // T027 结算动画（派生类控制）
+    bool m_settling = false;          // 是否进入结算动画（切换 poseSettle、车体回正）
+    float m_lidAngleDeg = 0.0f;       // 箱盖开角（度），0 = 盖着，110 = 完全掀开
+    float m_settleProgress = 0.0f;    // 下车开箱动画进度 ∈ [0,1]，驱动 poseSettle
+    float m_settleCamBlend = 0.0f;    // 骑行相机向侧后方结算机位平滑过渡的权重 ∈ [0,1]
+    float m_settleZoomT = 0.0f;       // 三窗之间平滑过渡的进度 ∈ [0,1]
+
+protected:
+    // 派生类（DeliveryScene）在结算动画里调用
+    void setSettling(bool on) { m_settling = on; }
+    void setLidAngle(float deg) { m_lidAngleDeg = deg; }
+    void setSettleProgress(float p) { m_settleProgress = p; }
+    void setSettleCamBlend(float b) { m_settleCamBlend = std::clamp(b, 0.0f, 1.0f); }
+    void setSettleZoomT(float t) { m_settleZoomT = std::clamp(t, 0.0f, 1.0f); }
+    bool isSettling() const { return m_settling; }
+    virtual void drawPostOverlay(const ui::Rect&, int) {}
+
     // CSV 列号
     struct Cols {
         int x = -1, z = -1, heading = -1, speed = -1, kmh = -1, throttle = -1, brakeL = -1, brakeH = -1, steer = -1,
@@ -122,7 +143,7 @@ private:
 
     // GL 资源（第一次 render 时创建）
     bool m_glTried = false;
-    gfx::Shader m_lambert, m_ground;
+    gfx::Shader m_lambert, m_ground, m_shellFoil;
     gfx::Sky m_sky;           // T020：天空盒 + 旧的屏幕渐变（F001：和 sandbox 共用）
     gfx::Ibl m_ibl;           // T020：城市的 IBL（从天空烘出来）
     gfx::IblUniforms m_iblU;  // 这一帧各着色器的 IBL 参数
@@ -134,9 +155,13 @@ private:
     // T018：玩家骑手换成零件树（game/rider_rig）。下面三个只给画面用，不进 CSV
     gfx::Mesh m_cyl;                       // 车轮的 12 边形圆柱
     RiderRig m_rig;
+    BoxShell m_boxShell;
+    glm::mat4 m_boxWorld{1.f};
+    glm::vec3 m_eyeInBox{-.15f, .56f, 0.f};
     std::vector<glm::vec3> m_rigEuler;
     double m_wheelDist = 0.0, m_wheelDistPrev = 0.0;  // 车轮滚过的距离 m（沿车头方向，推车后退为负）
     int m_footSide = -1;                   // 这次撑地伸哪条腿：−1 左、+1 右（撑地开始那一步按倾角定）
+    ui::Layout m_rideLayout;
     gfx::Camera m_camera;
     ViewFrame m_frame;
 

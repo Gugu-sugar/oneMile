@@ -1,0 +1,9 @@
+# 第 1 单送达后停留，自动合盖。通过项目根目录的 settle-preview.cmd 启动。
+{"format":"delivery-replay","version":1,"scene":"delivery","tuningHash":"","seed":5}
+0 -
+360 W
+944 S
+1444 -
+2350 ENTER
+2360 -
+2620 END

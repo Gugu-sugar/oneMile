@@ -17,6 +17,7 @@ struct CliArgs {
     std::string record;             // 录制输入到文件
     std::string replay;             // 从文件回放输入（代替键盘）
     bool hidden = false;            // 不显示窗口
+    bool framing = false;           // 启动时直接进入 F1 构图面板
     int fpsCap = 0;                 // 限制渲染帧率（>0 时自动关闭 vsync）
     bool fast = false;              // 不看真实时间，每渲染帧固定推进 kFastStepsPerFrame 步
     std::string root;               // 项目根目录（默认为编译时的 PROJECT_ROOT）

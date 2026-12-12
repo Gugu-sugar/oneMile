@@ -7,6 +7,8 @@
 #include "core/input.h"
 #include "core/rng.h"
 
+namespace ui { struct Layout; }
+
 namespace core {
 
 class Metrics;
@@ -29,6 +31,8 @@ public:
     virtual void writeMetrics(Metrics&) const {}
     virtual void render(const RenderContext& ctx, double alpha) = 0;
     virtual void debugUI() {}
+    // 只读这一帧实际画出的骑行三窗，供调参面板标注和拖动分隔线。
+    virtual const ui::Layout* rideLayout() const { return nullptr; }
 };
 
 // 创建场景时框架传进来的配置（T010）。种子来自 --seed 或回放文件头的 seed 字段，

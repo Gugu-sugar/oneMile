@@ -22,6 +22,7 @@ public:
     struct Entry {
         Type type = Type::Float;
         std::array<double, 3> value{};  // Float 只用 [0]
+        std::array<double, 3> savedValue{};  // 最近一次加载或成功保存的值，供分组撤销
         double min = 0, max = 1;
         std::string desc;
         bool humanOwned = false;  // 文件里的 "_owner": "human"
@@ -49,6 +50,7 @@ public:
     // 面板用：直接改值并标记为「面板改过」
     std::map<std::string, Entry>& entries() { return m_entries; }
     void markEdited(const std::string& key);
+    void revertEdit(const std::string& key);
     bool dirty() const { return m_dirty; }
 
     // 文件被外部修改时重新加载；返回是否重载了

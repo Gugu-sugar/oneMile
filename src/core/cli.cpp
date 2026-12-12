@@ -60,6 +60,7 @@ bool parseCli(int argc, const char* const* argv, CliArgs& a, std::string& err) {
         else if (opt == "--replay") { if (!value(v)) return false; a.replay = v; }
         else if (opt == "--root") { if (!value(v)) return false; a.root = v; }
         else if (opt == "--hidden") a.hidden = true;
+        else if (opt == "--framing") a.framing = true;
         else if (opt == "--fast") a.fast = true;
         else if (opt == "--gl-selftest") a.glSelfTest = true;
         else if (opt == "--playtest") a.playtest = true;
@@ -90,6 +91,7 @@ const char* cliUsage() {
            "  --set 组.名=值      临时覆盖一个 tuning 参数（可多次，不写回文件），如 --set cars.enabled=0\n"
            "  --record <txt>      录制输入\n"
            "  --replay <txt>      回放输入（回放到 END 后自动退出）\n"
+           "  --framing           直接打开 F1 构图面板，隐藏运行状态（配合 --scene city 或 delivery）\n"
            "  --hidden            不显示窗口\n"
            "  --fps-cap N         限制渲染帧率（会关闭 vsync）\n"
            "  --fast              不看真实时间，尽快跑完（无头测试用）\n"

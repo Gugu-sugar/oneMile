@@ -35,7 +35,6 @@ constexpr glm::vec3 kDark(0.15f, 0.15f, 0.17f);
 constexpr glm::vec3 kRider(0.20f, 0.35f, 0.65f);
 constexpr glm::vec3 kPants(0.18f, 0.20f, 0.28f);
 constexpr glm::vec3 kSkin(0.85f, 0.68f, 0.55f);
-constexpr glm::vec3 kBoxSize(0.46f, 0.46f, 0.46f);
 constexpr glm::vec3 kBoxColor(0.95f, 0.75f, 0.10f);
 
 }  // namespace
@@ -104,6 +103,12 @@ RideFlatScene::RideFlatScene() {
     t.def("layout.right_frac", lp.rightFrac, 0.1, 0.6, "右栏（手机 + 保温箱）占窗口宽度的比例");
     t.def("layout.phone_frac", lp.phoneFrac, 0.1, 0.9, "手机面板占右栏高度的比例（其余是保温箱）");
     t.def("layout.gap", lp.gap, 0.0, 32.0, "各块之间的缝隙（像素）");
+    // T027 结算动画参数
+    t.def("settle.cam_side", 2.2, 0.5, 8.0, "下车相机在车右侧的起始距离 m，转向箱口时逐渐靠近");
+    t.def("settle.cam_up", 1.55, 0.3, 5.0, "下车相机起始高度 m，靠近箱口时逐渐抬高");
+    t.def("settle.cam_back", 1.9, 0.0, 6.0, "下车相机在车后方的起始距离 m，随后绕向车前");
+    t.def("settle.cam_fov", 50.0, 20.0, 90.0, "结算相机的垂直视角（度）");
+    t.def("settle.anim_s", 1.8, 0.5, 5.0, "下车开箱动画总时长 s（前 65% 下车走到车尾，后 35% 掀盖）");
     reset();
 }
 
@@ -244,6 +249,7 @@ void RideFlatScene::writeMetrics(core::Metrics& m) const {
 void RideFlatScene::initGL() {
     m_glTried = true;
     m_lambert.load("shaders/lambert.vert", "shaders/lambert.frag");
+    m_shellFoil.load("shaders/box_mat.vert", "shaders/box_mat.frag");
     m_ground.load("shaders/lambert.vert", "shaders/ground.frag");  // 地面复用 lambert 的顶点着色器
     std::vector<gfx::Vertex> v;
     std::vector<uint32_t> i;
@@ -348,23 +354,44 @@ void RideFlatScene::render(const core::RenderContext& ctx, double alpha) {
     if (ctx.width <= 0 || ctx.height <= 0) return;
     const auto& t = core::Tuning::instance();
 
-    // ---- 三栏布局（D012）：窗口尺寸 → 三个矩形，每块用自己的视口和宽高比 ----
+    // ---- 三栏布局（D012）与 T027 结算放大平滑过渡 ----
     ui::LayoutParams lp;
     lp.rightFrac = t.f("layout.right_frac");
     lp.phoneFrac = t.f("layout.phone_frac");
     lp.gap = static_cast<int>(std::lround(t.f("layout.gap")));
-    const ui::Layout L = ui::computeLayout(ctx.width, ctx.height, ui::LayoutMode::Split, lp);
+    m_rideLayout = ui::computeSettleLayout(glm::smoothstep(0.f, 1.f, m_settleZoomT), ctx.width, ctx.height, lp);
+    const auto& L = m_rideLayout;
+    const bool rideReady = !L.ride.empty() && m_post.begin(L.ride.w, L.ride.h);
+    if (rideReady) drawRide(L.ride, alpha);
 
-    // T019：骑行格先画进 HDR 画布（和左格一样大），再色调映射到左格
-    if (!L.ride.empty() && m_post.begin(L.ride.w, L.ride.h)) {
-        drawRide(L.ride, alpha);
+    // 观察窗中把城市变换到箱内坐标系。路面、车体、餐品共用同一个深度缓冲。
+    box::BoxScene::Surroundings scene{m_eyeInBox, [&](const glm::mat4& vp, const glm::vec3& eye, const std::function<void()>& contents) {
+        const auto saved = m_frame;
+        m_frame.viewProj = m_frame.cullViewProj = m_frame.rideViewProj = vp * glm::inverse(m_boxWorld);
+        m_frame.eye = m_frame.rideEye = glm::vec3(m_boxWorld * glm::vec4(eye,1));
+        glEnable(GL_DEPTH_TEST);
+        drawGround();
+        drawPlayer(m_renderState, alpha, contents);
+        m_frame = saved;
+    }};
+    if (!L.box.empty()) m_box.renderTo(L.box.x, L.box.y, L.box.w, L.box.h, alpha, rideReady ? &scene : nullptr);
+
+    // 等箱内这一帧的灯光、阴影和湿痕就绪，再补画左窗的餐品。保留原车体深度。
+    if (rideReady) {
+        if (m_lidAngleDeg > 0.f) {
+            m_post.rebind();
+            const auto eye = glm::vec3(glm::inverse(m_boxWorld) * glm::vec4(m_frame.eye,1));
+            m_box.drawCargo(m_frame.viewProj * m_boxWorld, eye, alpha);
+        }
         m_post.resolveTo(L.ride.x, L.ride.y, L.ride.w, L.ride.h);
     }
-    // 保温箱：先画进自己的 HDR 画布，再色调映射到右下格
-    m_box.renderTo(L.box.x, L.box.y, L.box.w, L.box.h, alpha);
-    glViewport(0, 0, ctx.width, ctx.height);  // 交还整个窗口（ImGui 会画满全屏）
-    if (!L.phone.empty()) drawPhonePanel(L.phone, ctx.height);
-    if (!L.ride.empty()) drawRideHud(L.ride, ctx.height, alpha);  // T013（D047）
+    glViewport(0, 0, ctx.width, ctx.height);
+    if (!m_settling) {
+        if (!L.phone.empty()) drawPhonePanel(L.phone, ctx.height);
+        if (!L.ride.empty()) drawRideHud(L.ride, ctx.height, alpha);
+    } else if (!L.phone.empty()) {
+        drawPostOverlay(L.phone, ctx.height);
+    }
 }
 
 void RideFlatScene::drawRide(const ui::Rect& r, double alpha) {
@@ -378,6 +405,7 @@ void RideFlatScene::drawRide(const ui::Rect& r, double alpha) {
     s.heading = lerp(m_prev.heading, m_curr.heading, alpha);
     s.lean = lerp(m_prev.lean, m_curr.lean, alpha);
     s.pitch = lerp(m_prev.pitch, m_curr.pitch, alpha);  // T012
+    m_renderState = s;
     const double camYaw = lerp(m_camYawPrev, m_camYaw, alpha);
 
     // ---- 相机：在车后上方，看向车前方一点（不跟随倾斜） ----
@@ -392,6 +420,26 @@ void RideFlatScene::drawRide(const ui::Rect& r, double alpha) {
                       glm::vec3(0, static_cast<float>(t.f("cam.look_height")), 0);
     // T011：车和相机之间隔着楼时把相机拉近（默认不改）。起点取车上方 look_height 处
     m_camera.eye = clipCamera(camPos + glm::vec3(0, static_cast<float>(t.f("cam.look_height")), 0), m_camera.eye);
+    // T027 结算相机：骑手下车时把相机平滑拉到车的右后方，同时看清骑手和掀开的箱子
+    if (m_settleCamBlend > 1e-4f) {
+        const float b = m_settleCamBlend * m_settleCamBlend * (3.0f - 2.0f * m_settleCamBlend);
+        const double h = s.heading;
+        const glm::vec3 fwd(-std::sin(h), 0.0f, -std::cos(h));     // 车头方向 (-z)
+        const glm::vec3 left(-std::cos(h), 0.0f, std::sin(h));
+        const float cs = static_cast<float>(t.f("settle.cam_side"));
+        const float cu = static_cast<float>(t.f("settle.cam_up"));
+        const float cb = static_cast<float>(t.f("settle.cam_back"));
+        const glm::vec3 boxW = carPos - fwd * static_cast<float>(t.f("ride.box_back")) +
+                               left * 0.20f + glm::vec3(0.0f, static_cast<float>(t.f("ride.box_height")), 0.0f);
+        // 从车尾绕到骑手对侧，避免肩背盖住握点。靠近时抬高机位，窄窗仍能看清人车。
+        const float reveal = glm::smoothstep(.28f, .72f, m_settleProgress);
+        glm::vec3 settleEye = carPos - fwd * (cb * (1.f - 1.40f * reveal)) - left * cs * (1.f - .44f * reveal)
+                             + glm::vec3(0.0f, cu + 1.95f * reveal, 0.0f);
+        settleEye = clipCamera(boxW, settleEye);  // 不穿进旁边楼房
+        m_camera.fovYDeg = glm::mix(m_camera.fovYDeg, static_cast<float>(t.f("settle.cam_fov")), b);
+        m_camera.eye = glm::mix(m_camera.eye, settleEye, b);
+        m_camera.target = glm::mix(m_camera.target, boxW, b);
+    }
     // 宽高比按左格算：用整个窗口的宽高比会把画面横向压扁
     m_frame.rideViewProj = m_camera.proj(r.aspect()) * m_camera.view();
     m_frame.viewProj = m_frame.rideViewProj;
@@ -463,21 +511,22 @@ void RideFlatScene::renderShadowMap(const glm::vec3& carPos, const glm::vec3& ca
     m_post.rebind();  // 回到 HDR 画布（天空已经画好了，不清屏）
 }
 
-void RideFlatScene::drawPlayer(const ride::Vehicle::State& s, double alpha) {
+void RideFlatScene::drawPlayer(const ride::Vehicle::State& s, double alpha, const std::function<void()>& contents) {
+    const bool onboard = static_cast<bool>(contents);
     const auto& t = core::Tuning::instance();
     const glm::vec3 carPos(s.pos);
     // ---- 骑手 + 电瓶车（T018：零件树）：每个零件的模型矩阵 = 车身变换（平移 · 航向 · 倾斜 · 俯仰）
     //      × 一路连乘下来的节点矩阵（bike → pelvis → thigh → shin → foot …）× 零件自己的平移 · 缩放 ----
     if (m_lambert.loaded()) {
         applyFrameUniforms(m_lambert);
-        const glm::quat q(ride::Vehicle::orientationOf(s));
+        // T027：结算下车时视觉上把车身倾角平滑回正（停车状态，不改物理状态）
+        ride::Vehicle::State drawS = s;
+        if (m_settling) {
+            const float upright = std::clamp(m_settleProgress / 0.16f, 0.0f, 1.0f);
+            drawS.lean *= (1.0 - upright);
+        }
+        const glm::quat q(ride::Vehicle::orientationOf(drawS));
         const glm::mat4 body = glm::translate(glm::mat4(1.0f), carPos) * glm::mat4_cast(q);
-        auto drawBox = [&](const glm::vec3& center, const glm::vec3& size, const glm::vec3& color) {
-            const glm::mat4 model = body * glm::translate(glm::mat4(1.0f), center) * glm::scale(glm::mat4(1.0f), size);
-            m_lambert.set("uModel", model);
-            m_lambert.set("uColor", color);
-            m_cube.draw();
-        };
         // 单脚撑地（T003b）：一侧的腿按关键帧伸出去点地再收回（伸 0.2 s、收 0.3 s），代替以前凭空出现的竖腿。
         // 伸出去的方向 = 世界竖直向下、往外偏 15°，换到车身坐标系（车是斜的，腿相对车身要多张开）
         const float footTime = static_cast<float>(t.f("ride.foot_time"));
@@ -485,7 +534,14 @@ void RideFlatScene::drawPlayer(const ride::Vehicle::State& s, double alpha) {
         const glm::vec3 legDir = RiderRig::legDirection(glm::mat3_cast(q), m_footSide, 15.0f);
         const double dist = lerp(m_wheelDistPrev, m_wheelDist, alpha);
         const float wheel = static_cast<float>(-std::fmod(dist / RiderRig::kWheelR, 2.0 * 3.14159265358979));
-        m_rig.posePlayer(wheel, w, m_footSide, legDir, m_rigEuler);
+        // T027：结算动画期间用 poseSettle（真正下车走到车尾并抬手掀盖），否则用骑行姿势
+        glm::vec3 pelvisOffset(0.0f);
+        if (m_settling) {
+            float lidOut = 0.0f;
+            m_rig.poseSettle(m_settleProgress, m_rigEuler, pelvisOffset, lidOut);
+        } else {
+            m_rig.posePlayer(wheel, w, m_footSide, legDir, m_rigEuler);
+        }
         glm::vec3 pal[kColCount];
         pal[kColFrame] = kFrame;
         pal[kColDark] = kDark;
@@ -495,24 +551,112 @@ void RideFlatScene::drawPlayer(const ride::Vehicle::State& s, double alpha) {
         pal[kColSkin] = kSkin;
         pal[kColHelmet] = kRider;
         pal[kColBox] = kBoxColor;
+        pal[kColTail] = {1.f, .08f, .035f};
+        pal[kColTread] = {.27f,.275f,.29f};
         // T019 材质：车架是金属（高光带车架的颜色），头盔、箱子是光滑的塑料壳，其余（衣服、轮胎、皮肤）用默认的哑光
         const float rough = static_cast<float>(t.f("mat.rough"));
         const float frameRough = static_cast<float>(t.f("mat.frame_rough"));
         const float frameMetal = static_cast<float>(t.f("mat.frame_metal"));
         const float shellRough = static_cast<float>(t.f("mat.helmet_rough"));
-        m_rig.emit(body, m_rigEuler, RiderRig::kPlayer, [&](RigMesh mesh, const glm::mat4& model, int color) {
-            const bool frame = color == kColFrame, shell = color == kColHelmet || color == kColBox;
-            m_lambert.set("uRoughness", frame ? frameRough : shell ? shellRough : rough);
+        auto drawPart = [&](RigMesh mesh, const glm::mat4& model, int color) {
+            const bool frame = color == kColFrame, plastic = color == kColHelmet || color == kColBox;
+            m_lambert.set("uRoughness", frame ? frameRough : plastic ? shellRough : rough);
             m_lambert.set("uMetallic", frame ? frameMetal : 0.0f);
             m_lambert.set("uModel", model);
             m_lambert.set("uColor", pal[color]);
             (mesh == RigMesh::Cyl ? static_cast<const gfx::Mesh&>(m_cyl) : m_cube).draw();
+        };
+        const auto g = box::BoxScene::readGeometry();
+        const float boxH = static_cast<float>(t.f("ride.box_height"));
+        const float boxB = static_cast<float>(t.f("ride.box_back"));
+        const glm::vec3 center(0, boxH, boxB);
+        const auto base = glm::translate(body, center);
+        if (onboard) {
+            m_rig.emitBike(body, m_rigEuler, drawPart);
+        } else if (m_settling) {
+            RiderRig::Contact hands;
+            hands.weight = glm::smoothstep(.53f, .65f, m_settleProgress);
+            for (int i = 0; i < 2; ++i) hands.hand[i] = center + BoxShell::grip(g, m_lidAngleDeg, i == 1);
+            m_rig.emitSettle(body, m_rigEuler, pelvisOffset, drawPart, &hands);
+            m_eyeInBox = glm::vec3(glm::inverse(base) * glm::vec4(m_rig.eyePosition(), 1));
+        } else {
+            m_rig.emit(body, m_rigEuler, RiderRig::kPlayer, drawPart);
+        }
+        m_boxWorld = base;
+        m_boxShell.prepare(g);
+        auto finish = [&](BoxShell::Part part, glm::vec3 color, float grain, float metal = 0.f) {
+            m_lambert.set("uColor", color);
+            m_lambert.set("uRoughness", grain);
+            m_lambert.set("uMetallic", metal);
+            m_boxShell.draw(part);
+        };
+        const glm::vec3 binding(.125f, .15f, .19f), silver(.78f, .80f, .82f);
+        m_lambert.set("uModel", base);
+        finish(BoxShell::Body, kBoxColor, shellRough);
+        finish(BoxShell::Reflector, {.98f, .98f, .94f}, .28f);
+        finish(BoxShell::Trim, binding, .64f);
+        // 货架顶面 y = 0.745 m，底座填满箱底到货架之间的高度。
+        const float support = boxH + g.floorY() - BoxShell::baseDepth - RiderRig::kRackTop;
+        if (support > 0) {
+            const auto pad = glm::translate(body, glm::vec3(0, RiderRig::kRackTop + .5f * support, boxB));
+            m_lambert.set("uModel", glm::scale(pad, glm::vec3(std::min(.30f, g.innerWidth), support,
+                                                             std::min(.40f, g.innerWidth))));
+            m_cube.draw();
+        }
+        const bool interiorVisible = onboard || m_lidAngleDeg > 0.f;
+        auto lining = [&](BoxShell::Part part, const glm::mat4& model) {
+            if (!interiorVisible) return;
+            if (!m_frame.shadowPass && m_shellFoil.loaded() && m_box.bindShellFoil(m_shellFoil)) {
+                applyFrameUniforms(m_shellFoil);
+                m_shellFoil.set("uModel", model);
+                m_shellFoil.set("uNormalMat", model);
+                m_boxShell.draw(part);
+                m_lambert.use();
+            } else {
+                m_lambert.set("uModel", model);
+                finish(part, silver, .42f, .48f);
+            }
+        };
+        lining(BoxShell::Foil, base);
+        if (onboard) {
+            contents();  // 餐品先写入深度，右下窗的后壁和盖板最后混合。
+            glEnable(GL_DEPTH_TEST);
+            applyFrameUniforms(m_lambert);
+        }
+        // 先找出每个像素最近的表面，再只混合一次。防止外皮、铝膜、标志多层相叠遮住餐品。
+        auto layer = [](float opacity, auto draw) {
+            if (opacity <= 0.f) return;
+            if (opacity >= 1.f) { draw(); return; }
+            glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+            draw();
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            glDepthFunc(GL_EQUAL);
+            glEnable(GL_BLEND);
+            glBlendColor(0,0,0,opacity);
+            glBlendFuncSeparate(GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA, GL_ZERO, GL_ONE);
+            draw();
+            glDisable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glDepthFunc(GL_LESS);
+        };
+        const float rear = onboard ? glm::mix(static_cast<float>(t.f("boxview.near_wall_alpha")), 1.f,
+                                               glm::smoothstep(.3f, .65f, m_settleZoomT)) : 1.f;
+        layer(rear, [&] {
+            m_lambert.set("uModel", base);
+            finish(BoxShell::RearBody, kBoxColor, shellRough);
+            finish(BoxShell::RearReflector, {.98f, .98f, .94f}, .28f);
+            finish(BoxShell::RearTrim, binding, .64f);
+            lining(BoxShell::RearFoil, base);
         });
-        // 保温箱：位置与 BoxInput 计算用的箱子中心一致
-        m_lambert.set("uRoughness", shellRough);
-        m_lambert.set("uMetallic", 0.0f);
-        drawBox(glm::vec3(0.0f, static_cast<float>(t.f("ride.box_height")), static_cast<float>(t.f("ride.box_back"))),
-                kBoxSize, kBoxColor);
+        const auto lid = base * BoxShell::lidTransform(g, m_lidAngleDeg);
+        layer(onboard ? m_box.lidOpacity() : 1.f, [&] {
+            m_lambert.set("uModel", lid);
+            finish(BoxShell::Lid, kBoxColor, shellRough);
+            finish(BoxShell::Pin, silver, .35f, .76f);
+            finish(BoxShell::Seal, binding, .64f);
+            lining(BoxShell::Liner, lid);
+        });
+        m_lambert.set("uMetallic", 0.f);
         m_lambert.set("uRoughness", rough);
     }
 }

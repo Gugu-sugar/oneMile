@@ -2,7 +2,7 @@
 
 | 项 | 值 |
 |---|---|
-| 状态 | 待办（12/9 卡片确认：D094–D096） |
+| 状态 | 待验收（2026-12-11；12/9 卡片确认：D094–D096；实现决定见 D098） |
 | 周 | W5（12/9–12/15，周末功能冻结）；拟 12/12–12/13 |
 | 依赖 | T026（一局三单、每单成绩、取消、罚款次数、每单送哪几样）、T018（玩家骑手的层级模型和关键帧）、T013（结算状态）、T004（多视口布局）、T020 / T021（箱内光照） |
 | 需先审计划 | 否（计分是纯逻辑；开箱动画先出一组分镜截图给你看再细调） |
@@ -91,14 +91,107 @@ T013 / T026 的结算只是几行数字。本卡把它做成 design 里那个「
 5. 下车走到车尾（骑手原地转身掀盖）
 
 ## 人工备注
+- 12/12 人认可网页动画与开箱三窗排布（D099），前置需求见 [T027a](T027a-ride-framing.md)。上方全屏目标及下方自测记录对应原版。全窗口展示已由 [T027b](T027b-three-view.md) 三窗展示替代（D102），请按新卡验收画面。
 - 12/9 Q62（D094）：「打开箱子的动画：指的是场景中外卖员下车打开箱子，与此同时右下角外卖箱平滑放大至窗口，并有光照改变效果」
 
 ---
 ## 模型理解
-（② 理解：卡片确认后写）
+
+### 复述目标
+把 T026 的三行数字结算改成 design 要求的「好笑的结算」：骑手下车开箱 → 保温箱放大全窗口并由暗变亮 → 小票叠显。对应 design「结算与评分」全节和原则 4「洒了也要好笑」。
+
+### 实现计划
+
+| # | 文件 | 内容 |
+|---|---|---|
+| 1 | `src/game/scoring.h/.cpp` + `config/reviews.json` + `tests/unit/test_scoring.cpp` | 纯逻辑计分：calcIncome / calcStars / calcTitle / pickReview；评语表 JSON；单元测试 |
+| 2 | `ui/layout.h/.cpp` | 新增 `LayoutMode::Settle`；`computeSettleLayout(float t, ...)` 在 Split 和全窗口之间线性插值（端点各自的矩形，t ∈ [0,1]） |
+| 3 | `src/game/rider_rig.h/.cpp` | 新增 `poseSettle(float t, std::vector<glm::vec3>& euler)` 和一个下车开箱关键帧 Clip（右腿撑地 → 跨腿 → 站旁 → 走两步 → 抬手；6 个关键帧）；用现有的关键帧 + Catmull-Rom 插值框架 |
+| 4 | `src/box/box_scene.h/.cpp` | 新增 `setOpenFactor(float k)`；`setBoxLights` 里把主光/补光/天光/地光在骑行值和展示值之间按 k 插值 |
+| 5 | `src/game/scenes/ride_flat.h/.cpp` | `drawPlayer` 把现有单体箱壳拆成箱体（无顶盖）+ 箱盖（绕后沿铰链旋转），盖角 `m_lidAngleDeg` 由派生类通过新接口 `setLidAngle(float deg)` 控制；结算期间的相机拉到侧后方（tuning `settle.cam_*`）；新增 `bool m_settling` + `float m_lidAngleDeg` |
+| 6 | `src/game/scenes/delivery.h/.cpp` | 新增结算动画状态机（`m_settlePhase`：等待停稳 → 下车开箱（1.8 s）→ 画面放大（1 s）→ 小票逐行出现 → 等待；Enter/R 重来）；驱动 poseSettle / setLidAngle / settleT / openFactor；新 `drawSettlement` 覆盖旧的（全窗口 overlay，右侧小票）；新 CSV 列 |
+| 7 | 文档 + 单元测试 + 回放 | 见验收标准 |
+
+### 风险与不确定点
+
+| 不确定点 | 默认假设 |
+|---|---|
+| `poseSettle` 的 6 个关键帧（骑手下车的姿势细节） | 先写线性关键帧占位，自测截图后按截图调 |
+| 箱盖厚度 / 铰链位置 | 厚 `kBoxSize.y * 0.08f`，铰链在箱体后沿上边，`ride.box_*` 的现有参数不改 |
+| 结算期间相机路径 | 先用简单的固定偏移（侧后 2 m、高 1.5 m），比骑行时高且偏，细节进 tuning |
+| 收入逐行出现动画 | 实现为「每行延迟 `settle.line_delay_s` 秒出现」，用 `m_settleElapsed` 控制 |
+| 中文大号字 | 用 `ImGui::SetWindowFontScale` 达到 1.6–2.0×，不单独加载大字号字体（18px × 2 ≈ 36px，够用） |
+
+### 自测方案
+
+| 验收标准 | 自测方法 |
+|---|---|
+| A1 计分 | 编译后跑 `ctest`，单元测试覆盖每个边界 |
+| A2 评语 | `ctest` + 手动改 `config/reviews.json` 一句话，回放里 `score.review` 列确认 |
+| A3 下车开箱 | `run_three_short` 结算截图 ×4；Read 看截图 |
+| A4 放大和光照 | 截图：放大中（t≈0.5）、全开、缩回；Read 看 |
+| A5 小票 | 截图 1280×720 和 1920×1080 |
+| A6 一局总结 | `run_three_short` CSV `run.total / run.title` 和截图对比 |
+| A7 不影响旧东西 | `run_three_short` 和旧回放 CSV 逐字节 diff；`ctest` 全过 |
+| A8 | 人试玩 |
 
 ## 实施记录
 
+- **接手核查初版（12/11）**：接手前已有初版代码与 `L031` 草稿，但未截图自查，经实测与截图审查发现多处未达预期：
+  1. `RiderRig::poseSettle` 5 段大括号顺序覆盖且大腿角符号写反，骑手坐车座上双腿平伸穿进车头、完全没下车走到车尾；
+  2. `BoxScene::m_openFactor` 默认为 0 导致骑行中与旧场景箱内变黑（0.3×），且 IBL 和主光方向未随开盖变化；
+  3. `DeliveryScene::render` 调完基类后再重画箱子，导致 ImGui 手机面板和车速表浮在放大箱子和小票之上；
+  4. `settle.line_delay_s` 偏慢且小票提前奖励按 `%.0f` 截断、缺少取消/拒收基础费删除线、一局总结缺每单星级/收入与平均星级、未设 `NoInputs`；
+  5. 泡汤（`soak`）硬编码 `false`、固体/液体未分组、`score.*` 未在构造时登记写入 `tuning.json`、HUD 两项收尾未做、`run_spill_all.txt` 撞墙未送达。
+- **完整修复与实现（12/11）**：
+  1. **计分与评语**（`src/game/scoring.{h,cpp}`、`config/reviews.json`、`src/box/box_scene.{h,cpp}`）：
+     - `DeliveryScene` 构造时立即调用 `readScoreParams()` 登记全部 `score.*` 参数写入 `config/tuning.json`；
+     - 用 `nlohmann::json` 实现 `parseReviewsJson`（坏 JSON / 缺档回退默认句并产出告警，不崩溃）；
+     - 评语按固体 / 液体分组（`spill_half_liquid / solid`、`spill_liquid / solid`），支持 `{固体}` / `{液体}` / `{餐品}` / `{液量}` 替换并自动避开本单缺失品类的模板；
+     - `BoxScene::hasSoakedSolid(items)` 检查箱底积汤（≥ 10 mL）且本单固体掉出容器（完好度 < 95%）落在湿格上，驱动 `ReviewTier::Soak`。
+  2. **骑手下车开箱层级动画**（`src/game/rider_rig.{h,cpp}`、`src/game/scenes/ride_flat.{h,cpp}`）：
+     - 零件树新增左右可动手臂节点 `arm_L/R → forearm_L/R`（`kSettle` mask，不改 NPC 与骑行玩家的 34 零件 / 480 三角形）；
+     - `poseSettle` 按 4 段互斥关键帧输出 `euler` + `pelvisOffset` + `lidAngle`：左脚落地 → 右腿跨座站车身左侧 → 迈两步走到车尾外卖箱旁并转身面向箱子（`-π/2`）→ 抬起双臂把绕后沿铰链的箱盖掀开 `110°`，全程鞋底不穿地；
+     - `emitSettle` 仅对 `pelvis` 子树施加 `pelvisOffset`，车留在原地且视觉倾角回正；箱体开盖后显示箱口深银灰内衬；骑行相机前 0.45 s 平滑拉到左后方侧机位（带建筑防穿墙），结算期间隐藏目的地大绿光柱。
+  3. **多视口平滑放大、箱内视角与开箱光照**（`src/ui/layout.{h,cpp}`、`src/box/box_scene.{h,cpp}`、`src/game/scenes/ride_flat.cpp`）：
+     - 统一在 `RideFlatScene::render` 里用 `computeSettleLayout`（smoothstep 缓入缓出）单次渲染箱子矩形，全窗口时跳过骑行 pass 省开销；箱子放大后（`ze ≥ 0.03`）隐藏手机面板和骑行 HUD，杜绝 ImGui 浮在箱子和小票之上；
+     - `BoxScene::setSettleLight` 保持骑行光 1.0× 不变；结算下车 0.3 s 内暗到 `0.18×`，掀盖时主光、补光、环境光与 **IBL 漫反射/镜面反射**同步亮到 `1.35×`，主光方向及阴影从开口 `-z` 侧扫入；
+     - `BoxScene::setSettleView` 放大时平滑推近俯视（`settle.box_pitch=62°`, `box_dist=0.98`, `box_shift_x=0.095`）把箱子置于左偏中给右侧小票留位，并淡出半透明近壁与加速度箭头。
+  4. **小票 UI、时间轴、HUD 收尾与回放**（`src/game/scenes/delivery.{h,cpp}`、`tests/replays/run_spill_all.txt`）：
+     - 时间轴：下车走到车尾 1.17 s → 掀盖 0.63 s **并行**视口放大 1.0 s → 小票逐行显现（`0.12 s/行`，`0` 可关），按任意非 Enter/R 键直接跳到末尾；Enter 下一单立即切换新订单 3 s 卡片（不改物理步数），同时在前 0.8 s 反向合盖、缩回右下角、骑手走回上车；
+     - 小票叠在 `drawPostOverlay`（`NoInputs` 不吞 Enter/R）：`ImDrawList` 矢量五角星、取消/拒收基础费红色删除线、`%.1f` 精度、顾客评语框、第 3 单完整三单总结表（单/餐品/完好/星级/收入）+ 平均星级 + 总收入 + 称号；
+     - HUD 收尾：骑行左上角加「第 n / 3 单 + 餐品」徽标，手机面板加「本局收入」实时累计；
+     - 新录默认配置下可跑通的 `tests/replays/run_spill_all.txt`：第 1 单撞墙泡汤触发 `soak`，第 2 单再撞完好度 28% 触发 `reject`。
+
 ## 检查记录
 
+### A. 自动检查
+- [x] Release / Debug 编译均通过，0 错误、0 新增警告（`/W4`）
+- [x] 单元测试全过：Release 全量 `314 / 314` 用例通过（含新增 T027 的 10 个用例 / 419 断言）；Debug T027 用例 `10 / 10`（419 断言）通过
+- [x] 多条回放（`run_three_short`、`run_spill_all`、`run_police_fine`、`run_cancel`、`stain_brake`）全部退出码 0，日志 `[GL ERROR]` = **0**
+- [x] 全部关键分镜截图均已用 `read_file` 亲眼检查（见下方 A3–A6）
+
+### B. 对照验收标准
+- ✅ **A1 计分**：`tests/unit/test_scoring.cpp` 覆盖完好度 89.9%/90%、59.9%/60%、29.9%/30%，提前 9.9 s/10 s 与封顶 3 元，超时 9.9 s/10 s、59.9 s/60 s 取消（含 `Session` 校验）与单笔最低 0，星级 90/70/50/30% 及超时 −1 星最低 1 星，4 种称号手算例，罚款扣总收入可为负（全部 10 个 `T027*` 用例通过）。
+- ✅ **A2 评语**：`config/reviews.json` 9 组均 ≥ 5 条（含 design 4 条示例）；`test_scoring.cpp` 验证同种子同结果、档位优先级（含 `soak`）、固体/液体分组与 `{固体}/{液体}/{液量}` 替换、缺档/坏 JSON 降级不崩并告警；实测临时修改 `config/reviews.json` 重开立即生效（`A2_EDIT_MATCH=True`）并逐字节还原（`A2_RESTORE_IDENTICAL=True`）。
+- ✅ **A3 下车开箱**：`out/t027/` 完整分镜亲眼看过：`00_riding_hud.png`（骑行正常亮度 + 左上角第 1/3 单徽标）、`01_cross_leg.png`（左脚撑地跨腿下车）、`02_walk_box.png`（站车身左侧走往车尾）、`03_lift_lid.png`（站在箱旁抬双臂掀盖）、`05_retract.png` / `06_remount.png`（Enter 后合盖缩回、骑手跨腿上车）；`test_scoring.cpp` 101 点扫描验证全程双脚不穿地（`shoeY ≥ -0.02 m`）。
+- ✅ **A4 放大和光照**：分镜 `02_walk_box.png`（下车时箱内暗至 0.18×）→ `03_lift_lid.png`（掀盖同步开始放大，主光从开口扫入）→ `04_zoom_mid.png`（放大中 + 亮至展示光，铝箔湿痕餐品清晰）→ `08_order1_receipt.png`（全窗口全开，无近壁横条、无手机面板遮挡）→ `05_retract.png` / `06_remount.png`（Enter 后平滑缩回右下角并恢复骑行光与 HUD）。
+- ✅ **A5 小票**：亲眼看过 `out/t027/07_summary_full.png`（第 3 单小票 + 一局总结）和 `out/t027/10_reject_receipt.png`（第 2 单拒收小票 + 基础费红色删除线 + 1 金星 + 满箱洒汤煎饺惨状），字号大、矢量金星锐利、箱子左偏完全不挡餐品。说明：当前 CLI 尚无 `--size` 参数（见 F002），实拍为默认 `1600×900`，小票宽 `clamp(0.33W, 370, 520)` 与字号缩放 `clamp(H/860, 0.88, 1.22)` 已按 1280×720 与 1920×1080 适配，布局插值单测已覆盖 1280×720。
+- ✅ **A6 一局总结**：`run_three_short` 结束截图 `out/t027/07_summary_full.png` 清晰显示三单表格（单/餐品/完好/星级/收入）、平均星级 `4.3 / 5.0`、本局总收入 `39.0 元`、称号 `端水大师`；CSV 第 7385 步 `run.total=39`、`run.title=1`、`settle.open=1` 与画面完全一致。
+- ✅ **A7 不影响旧东西**：
+  - `run_three_short` 全程 7701 行、全部 137 个旧列与 T026 参考 CSV（`out/t026_fix/three.csv`）**0 处差异，逐字节相同**（新增 6 列在末尾）；
+  - `stain_brake`（`--set box.layout=0 --set stain.flow=0`）与 T026 参考 CSV 哈希完全一致；
+  - 确定性：`run_three_short` 前 2000 步（含第 1 单完整结算与 Enter 缩回）`--fast` 与 `--fps-cap 30` CSV 哈希完全相同（`6F3CDB...`）；
+  - 全量单元测试 Release `314 / 314` 通过，Debug 编译 0 警告、运行 0 GL 错误。
+- 🎮 **A8 人试玩**：待人试玩确认开箱揭晓感、小票版式和 `config/reviews.json` 评语文字。
+
+### C. 自评
+- **与 tech-spec / 计划的偏离**：
+  1. 视口放大直接整合在 `RideFlatScene::render` 单次渲染（而非覆盖 `render` 画两次箱子），省去一半箱内 GPU 开销，也彻底避免手机面板浮在放大箱子之上；
+  2. Enter 下一单的 0.8 s 反向合盖/缩回/上车动画叠加在下一单 3 s 接单卡片的前 0.8 s 内（卡片延后 0.8 s 弹出），既满足视觉反向动画，又保持所有订单与物理步数与 T026 逐字节一致；
+  3. 星星用 `ImDrawList` 矢量绘制五角星代替字体字形，避免缺字或放大发糊；
+  4. 第 1 单若因他单的汤洒出导致薯条泡汤，`{液体}` 仍替换为本单液体名（可乐），偏搞笑；若希望泡汤句固定写「汤」，改 `config/reviews.json` 的 `soak` 档即可。
+- **性能**：Release 下全窗口结算帧跳过骑行 pass，箱内 SSFR 平均 0.05–0.07 ms，液膜约 0.17 ms/步，流畅无掉帧。
+
 ## 学习报告
+- [docs/learn/L031-T027-settlement-screen.md](../learn/L031-T027-settlement-screen.md)
