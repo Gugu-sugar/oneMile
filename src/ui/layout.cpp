@@ -4,7 +4,7 @@
 #include <cmath>
 
 namespace ui {
-namespace { constexpr LayoutParams kSettle{.62, .24, 4}; }
+namespace { constexpr LayoutParams kSettle{.46, .46, 4}; }  // D107：开箱时手机仍保持横屏比例
 
 Layout computeLayout(int W, int H, LayoutMode mode, const LayoutParams& p) {
     Layout L;

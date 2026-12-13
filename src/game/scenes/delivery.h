@@ -13,6 +13,7 @@
 #include "game/session.h"
 #include "gfx/instancing.h"
 #include "gfx/shader.h"
+#include "ui/phone_ui.h"
 
 namespace game {
 
@@ -27,6 +28,7 @@ public:
     void fixedUpdate(const core::InputState& input, double dt) override;
     void writeMetrics(core::Metrics& m) const override;
     void debugUI() override;
+    core::KeyBits takeUiKeys() override { return m_phone.takeKeys(); }
 
     const Session& session() const { return m_session; }
     const OrderPlan& plan() const { return m_plan; }
@@ -35,9 +37,8 @@ public:
 protected:
     const char* phoneTitle() const override { return "外卖"; }
     void drawPhoneContents() override;
+    bool usesPhoneApp() const override { return true; }
     void drawWorld() override;
-    void drawRideHud(const ui::Rect& r, int windowHeight, double alpha) override;
-    void drawPostOverlay(const ui::Rect& phone, int windowHeight) override;
     void beforeVehicleStep(ride::VehicleControls& c, double dt) override;
     // T026 一局三单（run.enabled = 1）：R 还原本单开始时的箱子快照；路况按第几单加码
     void resetBoxForRestart() override;
@@ -53,15 +54,11 @@ private:
     OrderParams readOrderParams(int order = 0) const;  // T026：order = 1..3 时时限系数取难度表（一局开着时）
     RunTable readRunTable() const;
     FoodFractions foodFractions() const;
-    void drawRunTable() const;  // 一局结束：三单的小表（T027：仅非 runOn 时仍用旧实现）
     SessionRules readRules() const;
     NavParams readNavParams() const;
     bool inRing() const;
     void updateNav();
-    void drawArrow(Turn t, float cx, float cy, float size) const;
-    void drawCard(float x0, float y0, float x1, float y1) const;
-    void drawSettlement(float x0, float y0, float x1, float y1) const;
-    // T027 结算动画（在 fixedUpdate 推进，保证 CSV 确定性；在 drawPostOverlay 里叠小票）
+    // T027 结算动画在固定步推进，由 T028 手机呈现小票。
     void resetSettleState();                  // 立即复位结算动画与箱内光照/视角
     void startCloseSettle();                  // Enter 下一单：启动反向合盖/缩回/上车收尾动画
     void skipSettleToEnd();                   // 按任意非 Enter/R 键直接跳到全开 + 完整小票
@@ -76,6 +73,7 @@ private:
     DistanceField m_field;
     NavInfo m_nav;
     Session m_session;
+    ui::PhoneState m_phone;  // T028：仅显示状态与通知，不进入模拟/CSV
     int m_orderIndex = 0;
     double m_startY = 0.0;  // 下一单的起点高度（车停在人行道上时不是 0）
     // T026 一局三单
@@ -117,7 +115,7 @@ private:
     // 计分结果（每单结算时更新；m_runScore 在一局里随时保持累计总收入）
     OrderScore m_orderScore;
     RunScore m_runScore;
-    int m_settledOrderItems = 0;     // 刚结算那一单的餐品位掩码（小票抬头显示用）
+    double m_baseFee = 0;           // 记录计分当步的基础费用，供明细显示
     std::string m_reviewText;        // 本单的顾客评语（pickReview 生成，回放可复现）
     ReviewTable m_reviews;           // 评语表（从 config/reviews.json 加载，构造时一次）
     std::uint64_t m_sceneSeed = 0;   // 场景种子（评语抽选的随机流种子，回放文件头决定）

@@ -189,7 +189,7 @@ int runApp(const CliArgs& args) {
                 finished = true;
                 break;
             }
-            const KeyBits down = replaying ? replay.downAt(step) : liveDown;
+            const KeyBits down = replaying ? replay.downAt(step) : static_cast<KeyBits>(liveDown | scene->takeUiKeys());
             const InputState input = tracker.next(down);
             recorder.record(step, down);
             scene->fixedUpdate(input, kPhysicsDt);

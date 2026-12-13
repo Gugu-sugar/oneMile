@@ -28,12 +28,6 @@ glm::vec3 toVec3(const std::array<double, 3>& c) {
     return {static_cast<float>(c[0]), static_cast<float>(c[1]), static_cast<float>(c[2])};
 }
 
-// 秒 → "m:ss"
-void fmtTime(char* buf, size_t n, double s) {
-    const int t = static_cast<int>(std::floor(std::max(0.0, s) + 0.5));
-    std::snprintf(buf, n, "%d:%02d", t / 60, t % 60);
-}
-
 // 一个绕 Y 轴转 yaw、中心在 c、尺寸 size 的盒子
 gfx::InstanceData box(const glm::vec3& c, float yaw, const glm::vec3& size, const glm::vec3& color) {
     gfx::InstanceData d;
@@ -67,6 +61,7 @@ double foodValue(const FoodFractions& f, int b) {
 }  // namespace
 
 DeliveryScene::DeliveryScene(std::uint64_t seed) : CityScene(seed), m_picker(seed), m_sceneSeed(seed) {
+    ui::registerPhoneTuning();
     auto& t = core::Tuning::instance();
     const OrderParams op;
     t.def("order.dist_min", op.distMin, 50.0, 3000.0, "路线长度下限 m（design：600–800；起点和目的地一起抽，D055）");
@@ -263,6 +258,7 @@ void DeliveryScene::beginOrder(const OrderPlan& plan, BoxStart box) {
     // 重新摆也就顺带把上一单撞乱的杂物放回原位（默认假设 8）
     setClutterSpots({plan.start.world, plan.dest.world});
     clearSwarm();  // T018：骑手群是事件，每单开始时清空（随机数流接着往下走）
+    m_phone.reset();
     m_session.restart(plan.limitS);
     ++m_orderIndex;
     updateNav();
@@ -334,6 +330,7 @@ void DeliveryScene::beforeVehicleStep(ride::VehicleControls& c, double /*dt*/) {
 void DeliveryScene::fixedUpdate(const core::InputState& input, double dt) {
     using core::Key;
     if (input.wasPressed(Key::Restart)) {
+        m_phone.reset();
         // 基类会把车放回本单起点、箱子复原（一局开着时还原本单开始时的快照）；这里只把这一单的计时清零
         m_session.restart(m_plan.limitS);
         resetSettleState();
@@ -417,7 +414,7 @@ void DeliveryScene::fixedUpdate(const core::InputState& input, double dt) {
         const SessionResult& res = m_session.result();
         const ScoreParams sp = readScoreParams();
         const int items = m_runOn ? orderItems(m_run.order()) : (kFoodSoup | kFoodFries);
-        m_settledOrderItems = items;
+        m_baseFee = sp.baseFee;
         m_orderScore = calcOrderScore(sp, res, m_runOn ? m_fines : 0);
         const bool soaked = boxScene().hasSoakedSolid(items);
         const ReviewTier tier = reviewTier(sp, res, soaked);
@@ -437,6 +434,7 @@ void DeliveryScene::fixedUpdate(const core::InputState& input, double dt) {
         m_reviewTier = static_cast<int>(tier);
         m_reviewTierIdx = idxOut;
         // 启动结算动画状态机（阶段 1：下车走到车尾 + 掀盖 + 同步放大）
+        m_phone.page = ui::PhonePage::Navigation;
         m_settlePhase = 1;
         m_settleElapsed = 0.0;
         m_settleProg = 0.0f;
@@ -474,6 +472,15 @@ void DeliveryScene::fixedUpdate(const core::InputState& input, double dt) {
     }
     // T027：结算动画状态机在 fixedUpdate 里推进（保证 CSV 确定性）
     if (m_settlePhase > 0) tickSettle(dt);
+    // T028：只观察已有结果；通知按物理时间过期，渲染帧率不参与事件判定。
+    ui::PhoneObservation notice;
+    const auto& phoneRide = rideState();
+    notice.crash = phoneRide.crashTimer>0; notice.walking = phoneRide.walking; notice.foot = phoneRide.footTimer>0;
+    notice.police = m_policeNear>=0 && m_policeNear<=core::Tuning::instance().f("police.warn_m");
+    notice.late = m_session.phase()==Session::Phase::Riding && m_session.time()>m_session.limit();
+    notice.fines = m_fines; notice.fineYuan = core::Tuning::instance().f("police.fine_yuan");
+    notice.phase = static_cast<int>(m_session.phase()); notice.canceled = m_session.result().canceled;
+    m_phone.observe(notice,simTime(),core::Tuning::instance().f("phone.notice_s"));
 }
 
 void DeliveryScene::registerMetrics(core::Metrics& m) {
@@ -658,36 +665,6 @@ void DeliveryScene::drawPolice() {
 
 // ---------------------------------------------------------------- T027 结算动画与小票
 
-namespace {
-
-// 用 ImDrawList 画一个锐利矢量五角星（不依赖字体字形，任意分辨率都清晰）
-void drawStarIcon(ImDrawList* dl, ImVec2 c, float outerR, bool filled) {
-    constexpr float kInnerRatio = 0.42f;
-    ImVec2 pts[10];
-    for (int i = 0; i < 10; ++i) {
-        const float ang = -static_cast<float>(kPi) * 0.5f + static_cast<float>(i) * static_cast<float>(kPi) / 5.0f;
-        const float r = (i % 2 == 0) ? outerR : outerR * kInnerRatio;
-        pts[i] = ImVec2(c.x + r * std::cos(ang), c.y + r * std::sin(ang));
-    }
-    if (filled) {
-        const ImU32 fillCol = IM_COL32(255, 206, 56, 255);
-        const ImU32 edgeCol = IM_COL32(215, 148, 20, 255);
-        for (int i = 0; i < 10; ++i) {
-            dl->AddTriangleFilled(c, pts[i], pts[(i + 1) % 10], fillCol);
-        }
-        dl->AddPolyline(pts, 10, edgeCol, ImDrawFlags_Closed, 1.3f);
-    } else {
-        const ImU32 fillCol = IM_COL32(55, 60, 70, 150);
-        const ImU32 edgeCol = IM_COL32(140, 146, 158, 220);
-        for (int i = 0; i < 10; ++i) {
-            dl->AddTriangleFilled(c, pts[i], pts[(i + 1) % 10], fillCol);
-        }
-        dl->AddPolyline(pts, 10, edgeCol, ImDrawFlags_Closed, 1.3f);
-    }
-}
-
-}  // namespace
-
 void DeliveryScene::resetSettleState() {
     m_settlePhase = 0;
     m_settleElapsed = 0.0;
@@ -829,374 +806,44 @@ void DeliveryScene::tickSettle(double dt) {
     }
 }
 
-void DeliveryScene::drawPostOverlay(const ui::Rect& phone, int windowHeight) {
-    float x, y, right, bottom;
-    rectToImGui(phone, windowHeight, x, y, right, bottom);
-    const float w = right - x, h = bottom - y;
-    if (w < 2 || h < 2) return;
-    auto* dl = ImGui::GetBackgroundDrawList();
-    const ImU32 white = IM_COL32(242,245,249,255), muted = IM_COL32(177,193,211,255);
-    const ImU32 green = IM_COL32(104,231,171,255), gold = IM_COL32(255,206,86,255);
-    const ImU32 alert = IM_COL32(255,142,112,255), line = IM_COL32(62,78,96,255);
-    const float s = std::min(w / (m_settlePhase == 1 || m_settlePhase == 4 ? 740.f : 990.f), h / 216.f);
-    const float pad = 25*s;
-    dl->PushClipRect({x,y},{right,bottom},true);
-    dl->AddRectFilled({x,y},{right,bottom},IM_COL32(18,27,39,255));
-    // 以格子为边界绘制，字号跟随可用宽高，长评语按实际字形宽度缩放。
-    auto text = [&](float left, float width, float row, float size, ImU32 color, const std::string& str, bool alignRight=false) {
-        ImFont* font = ImGui::GetFont();
-        float px = size * s;
-        const float tw = font->CalcTextSizeA(px, 1e6f, 0, str.c_str()).x;
-        const float fit = std::min(1.f, width / std::max(1.f, tw));
-        px *= fit;
-        dl->AddText(font, px, {left + (alignRight ? width - tw * fit : 0.f), y + h*row - px*.5f}, color, str.c_str());
-    };
-    char buf[256];
-    const int order = m_runOn ? m_run.order() : m_orderIndex;
-    const bool returning = m_settlePhase == 4;
-    const bool done = m_settlePhase == 2 || m_settlePhase == 3;
-    const bool summary = done && m_runOn && m_run.finished();
-    const auto foods = m_runOn ? foodList(returning ? orderItems(order) : m_settledOrderItems) : "汤 + 薯条";
-    std::snprintf(buf, sizeof(buf), "第 %d 单   /   %s", order, foods.c_str());
-    const float left = x + pad;
-    if (!done) {
-        text(left, w-2*pad, .24f, 28, muted, buf);
-        text(left, w-2*pad, .5f, 46, green, returning ? "准备出发" : m_session.result().canceled ? "订单取消" : "已到达");
-        text(left, w-2*pad, .73f, 25, white, returning ? "合盖上车" : "正在开箱检查餐品");
-        const float u = returning ? 1.f-m_settleProg : m_settleProg;
-        dl->AddRectFilled({left,bottom-4*s},{left+(w-2*pad)*u,bottom},green);
-        dl->PopClipRect();
-        return;
-    }
-
-    const auto& res = m_session.result();
-    const auto sp = readScoreParams();
-    const double delay = core::Tuning::instance().f("settle.line_delay_s");
-    auto shown = [&](int n) { return m_settlePhase == 3 || m_settleElapsed >= delay*n; };
-    const bool rejected = res.canceled || m_orderScore.rejected;
-    const auto state = res.canceled ? "订单取消" : m_orderScore.rejected ? "顾客拒收" : res.late() ? "超时送达" : "准时送达";
-    const float end = summary ? x + w*.61f - pad : right-pad;
-    const float span = end-left;
-    text(left,span*.28f,.18f,32, rejected || res.late() ? alert : green,state);
-    text(left+span*.29f,span*.37f,.18f,20,muted,buf);
-    if (shown(1)) {
-        const float radius = 10*s;
-        for (int i=0;i<5;++i)
-            drawStarIcon(dl,{end-(11.2f-2.5f*i)*radius,y+.18f*h},radius,i<m_orderScore.stars);
-        char ts[16],lim[16];
-        fmtTime(ts,sizeof(ts),res.timeS);
-        fmtTime(lim,sizeof(lim),res.limitS);
-        std::snprintf(buf,sizeof(buf),"用时 %s / %s     完好度 %.0f%%",ts,lim,res.integrity*100.);
-        text(left,span*.62f,.39f,22,white,buf);
-    }
-    if (shown(2)) {
-        std::snprintf(buf,sizeof(buf),"本单  %.1f 元",m_orderScore.income);
-        text(end-span*.36f,span*.36f,.39f,29,gold,buf,true);
-        std::snprintf(buf,sizeof(buf),"配送费 %.1f",sp.baseFee);
-        const float baseW = rejected ? 118*s : 0.f;
-        if (rejected) {
-            text(left,baseW,.56f,19,muted,buf);
-            dl->AddLine({left,y+h*.56f},{left+baseW-8*s,y+h*.56f},alert,2*s);
-            std::snprintf(buf,sizeof(buf),"  %s，收入为零",state);
-        } else {
-            std::snprintf(buf,sizeof(buf),"配送费 %.1f 元",sp.baseFee);
-        }
-        std::string details = buf;
-        auto delta = [&](const char* label, double amount) {
-            if (std::abs(amount) < 1e-6) return;
-            std::snprintf(buf,sizeof(buf),"     %s %+.1f 元",label,amount);
-            details += buf;
-        };
-        if (!rejected) {
-            delta(m_orderScore.integrityDelta < 0 ? "餐损" : "小费",m_orderScore.integrityDelta);
-            delta(m_orderScore.timeDelta < 0 ? "超时" : "提前奖励",m_orderScore.timeDelta);
-        }
-        if (m_runOn && m_fines > 0) {
-            std::snprintf(buf,sizeof(buf),"    总收入另扣罚款 %.1f",m_fines*sp.fineYuan);
-            details += buf;
-        }
-        text(left+baseW,span-baseW,.56f,19,muted,details);
-    }
-    dl->AddLine({left,y+.67f*h},{end,y+.67f*h},line);
-    if (shown(3)) text(left,span,.77f,21,white,"“"+m_reviewText+"”");
-    if (shown(4)) text(left,span,.92f,17,muted,summary ? "Enter  再来一局       R  重来第 3 单" : "Enter  下一单       R  重来本单");
-    if (summary && shown(4)) {
-        const float col = end+2*pad, cw = right-pad-col;
-        dl->AddLine({col-pad,y+14*s},{col-pad,bottom-14*s},line);
-        text(col,cw*.55f,.14f,23,gold,titleName(m_runScore.title));
-        std::snprintf(buf,sizeof(buf),"平均 %.1f 星",m_runScore.avgStars);
-        text(col+cw*.56f,cw*.44f,.14f,18,muted,buf,true);
-        for (int i=1;i<=Run::kOrders;++i) {
-            const auto& r = m_run.recordOf(i);
-            const auto& os = m_runScore.orders[static_cast<size_t>(i-1)];
-            const float row = .16f+.15f*i;
-            text(col,cw*.42f,row,18,white,foodList(r.items));
-            std::snprintf(buf,sizeof(buf),"%.0f%%   %d星   %.1f元",r.result.integrity*100.,os.stars,os.income);
-            text(col,.99f*cw,row,18,muted,buf,true);
-        }
-        std::snprintf(buf,sizeof(buf),"罚款 %.1f 元",m_runScore.totalFines*sp.fineYuan);
-        text(col,cw*.4f,.84f,17,muted,buf);
-        std::snprintf(buf,sizeof(buf),"共 %.1f 元",m_runScore.totalIncome);
-        text(col+cw*.41f,cw*.59f,.84f,26,gold,buf,true);
-    }
-    dl->PopClipRect();
-}
-
-void DeliveryScene::drawRideHud(const ui::Rect& r, int windowHeight, double alpha) {
-    RideFlatScene::drawRideHud(r, windowHeight, alpha);
-    float x0, y0, x1, y1;
-    rectToImGui(r, windowHeight, x0, y0, x1, y1);
-    // T027 HUD 收尾：骑行画面左上角显示「第 n / 3 单」（T026 只放在手机面板上）
-    if (m_runOn && m_settlePhase == 0) {
-        ImGui::SetNextWindowPos(ImVec2(x0 + 14.0f, y0 + 14.0f), ImGuiCond_Always);
-        ImGui::SetNextWindowBgAlpha(0.68f);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 6.0f));
-        ImGui::Begin("##order_badge", nullptr,
-                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-                     ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings |
-                     ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_AlwaysAutoResize);
-        ImGui::SetWindowFontScale(1.15f);
-        ImGui::TextColored(ImVec4(1.0f, 0.86f, 0.30f, 1.0f), "第 %d / %d 单", m_run.order(), Run::kOrders);
-        ImGui::SameLine();
-        ImGui::Text(" %s", foodList(orderItems(m_run.order())).c_str());
-        ImGui::End();
-        ImGui::PopStyleVar(2);
-    }
-    if (m_fineFlash > 0.0) {
-        // T026：罚款提示（骑行画面上方居中，红底）
-        ImGui::SetNextWindowPos(ImVec2((x0 + x1) * 0.5f, y0 + (y1 - y0) * 0.12f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-        ImGui::SetNextWindowBgAlpha(0.85f);
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.55f, 0.06f, 0.05f, 1.0f));
-        ImGui::Begin("##police_fine", nullptr,
-                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs |
-                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_AlwaysAutoResize);
-        ImGui::SetWindowFontScale(1.5f);
-        ImGui::Text("闯红灯！交警罚款 %.0f 元", core::Tuning::instance().f("police.fine_yuan"));
-        ImGui::End();
-        ImGui::PopStyleColor();
-    }
-    // 反向合盖缩回动画（阶段 4）完成后再弹新订单卡片，不和缩回画面撞在一起
-    if (m_session.phase() == Session::Phase::Card && m_settlePhase == 0) drawCard(x0, y0, x1, y1);
-    else if (m_session.phase() == Session::Phase::Settled) drawSettlement(x0, y0, x1, y1);
-}
-
-namespace {
-constexpr ImGuiWindowFlags kOverlayFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-                                           ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
-                                           ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoInputs |
-                                           ImGuiWindowFlags_AlwaysAutoResize;
-void beginOverlay(const char* id, float x0, float y0, float x1, float y1) {
-    ImGui::SetNextWindowPos(ImVec2((x0 + x1) * 0.5f, (y0 + y1) * 0.42f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowBgAlpha(0.88f);
-    ImGui::Begin(id, nullptr, kOverlayFlags);
-}
-}  // namespace
-
-void DeliveryScene::drawCard(float x0, float y0, float x1, float y1) const {
-    beginOverlay("##order_card", x0, y0, x1, y1);
-    char lim[16];
-    fmtTime(lim, sizeof(lim), m_plan.limitS);
-    ImGui::SetWindowFontScale(1.6f);
-    if (m_runOn) ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.25f, 1.0f), "新订单  第 %d / %d 单", m_run.order(), Run::kOrders);
-    else ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.25f, 1.0f), "新订单 #%d", m_orderIndex);
-    ImGui::SetWindowFontScale(1.15f);
-    ImGui::Separator();
-    if (m_runOn) {
-        ImGui::Text("餐品：%s", foodList(orderItems(m_run.order())).c_str());
-        if (m_run.order() < Run::kOrders) ImGui::TextDisabled("箱里还有后面几单的：%s", foodList(itemsLeftAt(m_run.order() + 1)).c_str());
-    } else {
-        ImGui::Text("餐品：一碗汤 + 一盒薯条");
-    }
-    ImGui::Text("目的地：地上的绿色光圈（看光柱）");
-    ImGui::Text("路线 %.0f m    时限 %s", m_plan.routeM, lim);
-    ImGui::Spacing();
-    ImGui::TextColored(ImVec4(0.6f, 0.9f, 1.0f, 1.0f), "%.0f 秒后出发", std::ceil(std::max(0.0, m_session.cardLeft(readRules()) - 1e-6)));
-    ImGui::TextDisabled("进光圈停稳就算送到");
-    ImGui::End();
-}
-
-void DeliveryScene::drawSettlement(float x0, float y0, float x1, float y1) const {
-    // T027：结算动画启动后（m_settlePhase > 0），旧的文本结算框被 drawSettleOverlay 覆盖，不再画
-    if (m_settlePhase > 0) return;
-    const SessionResult& res = m_session.result();
-    beginOverlay("##order_result", x0, y0, x1, y1);
-    char t[16], lim[16];
-    fmtTime(t, sizeof(t), res.timeS);
-    fmtTime(lim, sizeof(lim), res.limitS);
-    ImGui::SetWindowFontScale(1.6f);
-    if (!m_runOn) ImGui::TextColored(ImVec4(0.4f, 1.0f, 0.6f, 1.0f), "送达！第 %d 单", m_orderIndex);
-    else if (res.canceled) ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f), "订单已取消  第 %d / %d 单", m_run.order(), Run::kOrders);
-    else ImGui::TextColored(ImVec4(0.4f, 1.0f, 0.6f, 1.0f), "送达！第 %d / %d 单", m_run.order(), Run::kOrders);
-    ImGui::SetWindowFontScale(1.15f);
-    ImGui::Separator();
-    ImGui::Text("用时    %s   （时限 %s）", t, lim);
-    if (m_runOn) {
-        // T026：这一单送的几样各自的比例、罚款；一局结束时下面再列三单的小表
-        const OrderRecord& rec = m_run.recordOf(m_run.order());
-        if (res.canceled) ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f), "超时太久，顾客取消了订单");
-        else if (res.late()) ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f), "超时");
-        else ImGui::TextColored(ImVec4(0.4f, 1.0f, 0.6f, 1.0f), "准时");
-        for (int b = 0; b < 5; ++b)
-            if (rec.items & (1 << b)) ImGui::Text("%s    %.0f%%", kFoodName[b], foodValue(rec.food, b) * 100.0);
-        if (rec.fines > 0) ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "交警罚款  %d 次", rec.fines);
-        ImGui::SetWindowFontScale(1.4f);
-        ImGui::Text("完好度  %.0f%%", res.integrity * 100.0);
-        ImGui::SetWindowFontScale(1.0f);
-        if (m_run.finished()) drawRunTable();
-        ImGui::Spacing();
-        ImGui::TextDisabled(m_run.finished() ? "R 重来第 3 单      Enter 开新一局" : "R 重来这一单      Enter 下一单");
-        ImGui::End();
-        return;
-    }
-    if (res.late()) {
-        char over[16];
-        fmtTime(over, sizeof(over), res.timeS - res.limitS);
-        ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f), "超时 %s", over);
-    } else {
-        ImGui::TextColored(ImVec4(0.4f, 1.0f, 0.6f, 1.0f), "准时");
-    }
-    ImGui::Text("汤      %.0f%%", res.soup * 100.0);
-    ImGui::Text("薯条    %.0f%%", res.fries * 100.0);
-    ImGui::SetWindowFontScale(1.4f);
-    ImGui::Text("完好度  %.0f%%", res.integrity * 100.0);
-    ImGui::SetWindowFontScale(1.0f);
-    ImGui::Spacing();
-    ImGui::TextDisabled("R 重来这一单      Enter 下一单");
-    ImGui::End();
-}
-
-// T026：一局结束时的三单小表（T027 换成正式的一局总结）
-void DeliveryScene::drawRunTable() const {
-    ImGui::Spacing();
-    ImGui::SeparatorText("这一局");
-    if (!ImGui::BeginTable("##run_table", 5, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) return;
-    for (const char* h : {"单", "餐品", "用时 / 时限", "完好度", "罚款"}) ImGui::TableSetupColumn(h);
-    ImGui::TableHeadersRow();
-    for (int i = 1; i <= Run::kOrders; ++i) {
-        const OrderRecord& r = m_run.recordOf(i);
-        char t[16], lim[16];
-        fmtTime(t, sizeof(t), r.result.timeS);
-        fmtTime(lim, sizeof(lim), r.result.limitS);
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
-        ImGui::Text("%d", i);
-        ImGui::TableNextColumn();
-        ImGui::TextUnformatted(foodList(r.items).c_str());
-        ImGui::TableNextColumn();
-        if (r.result.canceled) ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f), "已取消");
-        else ImGui::Text("%s / %s", t, lim);
-        ImGui::TableNextColumn();
-        ImGui::Text("%.0f%%", r.result.integrity * 100.0);
-        ImGui::TableNextColumn();
-        ImGui::Text("%d", r.fines);
-    }
-    ImGui::EndTable();
-}
-
-void DeliveryScene::drawArrow(Turn turn, float cx, float cy, float s) const {
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImU32 col = turn == Turn::UTurn ? IM_COL32(255, 170, 60, 255) : IM_COL32(90, 205, 255, 255);
-    const float th = s * 0.13f;
-    auto line = [&](std::initializer_list<ImVec2> pts) {
-        dl->PathClear();
-        for (const auto& p : pts) dl->PathLineTo(p);
-        dl->PathStroke(col, 0, th);
-    };
-    switch (turn) {
-        case Turn::Straight:
-            line({ImVec2(cx, cy + 0.45f * s), ImVec2(cx, cy - 0.2f * s)});
-            dl->AddTriangleFilled(ImVec2(cx, cy - 0.5f * s), ImVec2(cx - 0.25f * s, cy - 0.17f * s), ImVec2(cx + 0.25f * s, cy - 0.17f * s), col);
-            break;
-        case Turn::Left:
-        case Turn::Right: {
-            const float k = turn == Turn::Right ? 1.0f : -1.0f;  // 右转往 +x，左转镜像
-            line({ImVec2(cx - k * 0.15f * s, cy + 0.45f * s), ImVec2(cx - k * 0.15f * s, cy - 0.05f * s), ImVec2(cx + k * 0.2f * s, cy - 0.05f * s)});
-            dl->AddTriangleFilled(ImVec2(cx + k * 0.48f * s, cy - 0.05f * s), ImVec2(cx + k * 0.18f * s, cy - 0.3f * s),
-                                  ImVec2(cx + k * 0.18f * s, cy + 0.2f * s), col);
-            break;
-        }
-        case Turn::UTurn:
-            dl->PathClear();
-            dl->PathLineTo(ImVec2(cx + 0.25f * s, cy + 0.45f * s));
-            dl->PathLineTo(ImVec2(cx + 0.25f * s, cy - 0.1f * s));
-            dl->PathArcTo(ImVec2(cx, cy - 0.1f * s), 0.25f * s, 0.0f, -static_cast<float>(kPi), 16);  // 屏幕 y 向下：经过正上方
-            dl->PathLineTo(ImVec2(cx - 0.25f * s, cy + 0.12f * s));
-            dl->PathStroke(col, 0, th);
-            dl->AddTriangleFilled(ImVec2(cx - 0.25f * s, cy + 0.45f * s), ImVec2(cx - 0.5f * s, cy + 0.12f * s), ImVec2(cx, cy + 0.12f * s), col);
-            break;
-        case Turn::Arrive:
-            dl->AddCircle(ImVec2(cx, cy), 0.32f * s, IM_COL32(80, 255, 140, 255), 32, th);
-            dl->AddCircleFilled(ImVec2(cx, cy), 0.12f * s, IM_COL32(80, 255, 140, 255), 24);
-            break;
-    }
-}
-
 void DeliveryScene::drawPhoneContents() {
-    // T011：撞车和推车的状态放在最上面，玩家一眼就知道为什么动不了
-    const auto& s = vehicle().state();
-    if (s.crashTimer > 0)
-        ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.25f, 1.0f), "撞车！%.1f 秒后可以起步", s.crashTimer);
-    else if (s.walking)
-        ImGui::TextColored(ImVec4(0.4f, 0.85f, 1.0f, 1.0f), "推车中：S 后退  A/D 转车头  W 上车");
-
-    if (m_runOn) {
-        ImGui::Text("第 %d / %d 单   %s", m_run.order(), Run::kOrders, foodList(orderItems(m_run.order())).c_str());
-        // T027 HUD 收尾：手机面板显示本局累计收入
-        const double tot = m_runScore.totalIncome;
-        const ImVec4 incCol = (tot > 0.0) ? ImVec4(0.4f, 0.95f, 0.6f, 1.0f)
-                            : (tot < 0.0) ? ImVec4(1.0f, 0.4f, 0.3f, 1.0f)
-                                          : ImVec4(0.75f, 0.78f, 0.82f, 1.0f);
-        ImGui::TextColored(incCol, "本局收入  %.1f 元", tot);
-    } else {
-        ImGui::Text("订单 #%d   汤 + 薯条", m_orderIndex);
+    ui::PhoneData d;
+    const auto& s = rideState();
+    d.city = &layout(); d.route = &m_nav.route;
+    d.player = {s.pos.x,s.pos.z}; d.destination = m_plan.dest.world;
+    d.heading = s.heading; d.now = simTime();
+    d.remainingM = m_nav.remain; d.routeM = m_plan.routeM; d.turn = m_nav.turn; d.turnM = m_nav.turnDist;
+    d.phase = static_cast<int>(m_session.phase()); d.canceled = m_session.result().canceled;
+    d.leftS = m_session.limit()-m_session.time(); d.limitS = m_session.limit(); d.cardS = m_session.cardLeft(readRules());
+    d.order = m_runOn ? m_run.order() : m_orderIndex; d.orders = m_runOn ? Run::kOrders : m_orderIndex;
+    d.food = m_runOn ? foodList(orderItems(m_run.order())) : foodList(kFoodSoup|kFoodFries);
+    d.destinationLabel = ui::phoneDestinationLabel(layout(),m_plan.dest.world);
+    d.policeM = m_policeNear; d.fines = m_fines; d.fineYuan = m_fines*core::Tuning::instance().f("police.fine_yuan");
+    d.income = m_runOn ? m_runScore.totalIncome : (m_session.phase()==Session::Phase::Settled ? m_orderScore.income : 0);
+    d.crash = s.crashTimer>0; d.walking = s.walking; d.foot = s.footTimer>0;
+    d.run = m_runOn;
+    d.finished = m_runOn && m_run.finished();
+    d.cardDuration = readRules().cardS;
+    d.settlePhase = m_settlePhase;
+    d.settleElapsed = m_settleElapsed;
+    d.opening = m_settleProg;
+    d.lineDelay = core::Tuning::instance().f("settle.line_delay_s");
+    if (m_session.phase() == Session::Phase::Settled) {
+        d.result = m_session.result();
+        d.score = m_orderScore;
+        d.baseFee = m_baseFee;
+        d.review = m_reviewText;
     }
-    char buf[16];
-    switch (m_session.phase()) {
-        case Session::Phase::Card:
-            ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.25f, 1.0f), "接单中…… %.0f 秒后出发",
-                               std::ceil(std::max(0.0, m_session.cardLeft(readRules()) - 1e-6)));
-            break;
-        case Session::Phase::Riding: {
-            const double left = m_session.limit() - m_session.time();
-            ImGui::SetWindowFontScale(1.5f);
-            if (left >= 0) {
-                fmtTime(buf, sizeof(buf), left);
-                ImGui::Text("剩余 %s", buf);
-            } else {
-                fmtTime(buf, sizeof(buf), -left);
-                ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.25f, 1.0f), "超时 %s", buf);
-            }
-            ImGui::SetWindowFontScale(1.0f);
-            break;
-        }
-        case Session::Phase::Settled:
-            if (m_session.result().canceled) ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f), "订单已取消");
-            else ImGui::TextColored(ImVec4(0.4f, 1.0f, 0.6f, 1.0f), "已送达");
-            break;
+    d.totals = m_runScore;
+    d.totalFines = m_runScore.totalFines * core::Tuning::instance().f("police.fine_yuan");
+    if (m_runOn) for(int i=0;i<Run::kOrders;++i) {
+        d.integrity[i] = m_run.recordOf(i+1).result.integrity;
+        d.meals[i] = foodList(orderItems(i+1));
+        if(m_run.recordOf(i+1).done) ++d.completed;
+        d.orderIncome[static_cast<size_t>(i)] = m_runScore.orders[static_cast<size_t>(i)].income;
     }
-    ImGui::Separator();
-
-    // 导航箭头：占一块正方形区域，箭头画在中间
-    const float w = ImGui::GetContentRegionAvail().x;
-    const float size = std::min(w * 0.55f, 120.0f);
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    drawArrow(m_nav.turn, p.x + w * 0.5f, p.y + size * 0.55f, size);
-    ImGui::Dummy(ImVec2(w, size * 1.1f));
-    ImGui::SetWindowFontScale(1.3f);
-    switch (m_nav.turn) {
-        case Turn::Straight: ImGui::Text("沿路直行"); break;
-        case Turn::Left: ImGui::Text("前方 %.0f m 左转", m_nav.turnDist); break;
-        case Turn::Right: ImGui::Text("前方 %.0f m 右转", m_nav.turnDist); break;
-        case Turn::UTurn: ImGui::TextColored(ImVec4(1.0f, 0.67f, 0.25f, 1.0f), "掉头"); break;
-        case Turn::Arrive: ImGui::Text("目的地在前方 %.0f m", m_nav.turnDist); break;
-    }
-    ImGui::SetWindowFontScale(1.0f);
-    ImGui::Text("到目的地 %.0f m", m_nav.remain);
-    if (m_policeNear >= 0.0 && m_policeNear <= core::Tuning::instance().f("police.warn_m"))
-        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.2f, 1.0f), "前方 %.0f m 路口有交警", m_policeNear);
-    if (m_fines > 0) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.3f, 1.0f), "本单罚款 %d 次", m_fines);
-    ImGui::TextDisabled("R 重来这一单");
+    const ImVec2 pos=ImGui::GetWindowPos(), size=ImGui::GetWindowSize();
+    ui::drawPhone(d,m_phone,{pos.x,pos.y,size.x,size.y});
 }
 
 void DeliveryScene::debugUI() {

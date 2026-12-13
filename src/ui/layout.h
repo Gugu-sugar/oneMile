@@ -18,7 +18,7 @@ struct Rect {
 // 画面布局模式。骑行与开箱共用三窗，只改变分隔线位置。
 enum class LayoutMode {
     Split,   // 左：骑行主画面；右栏上：手机面板；右栏下：保温箱
-    Settle,  // T027：结算展示（右栏宽 62%，小票高 24%）
+    Settle,  // D107：结算展示（右栏宽与手机格高分别占窗口的 46%）
 };
 
 struct LayoutParams {

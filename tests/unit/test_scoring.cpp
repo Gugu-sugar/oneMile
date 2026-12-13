@@ -229,8 +229,9 @@ TEST_CASE("T027 布局插值：端点等于 Split / Settle，中间不越出窗�
     CHECK(L0s.box.w == L0.box.w); CHECK(L0s.box.h == L0.box.h);
 
     const auto L1 = ui::computeSettleLayout(1.0f, W, H, params);
-    CHECK(L1.box.w == 794);
-    CHECK(L1.phone.h == 173);
+    // D107：开箱时右上格继续容纳横屏 OneMile 手机。
+    CHECK(L1.box.w == 589);
+    CHECK(L1.phone.h == 331);
     CHECK(L1.ride.w + params.gap == L1.box.x);
     CHECK(L1.box.h + params.gap == L1.phone.y);
 
