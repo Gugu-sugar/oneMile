@@ -31,6 +31,8 @@ public:
     virtual void writeMetrics(Metrics&) const {}
     virtual void render(const RenderContext& ctx, double alpha) = 0;
     virtual void debugUI() {}
+    // 界面按钮产生的单步按键。只有实玩时在录制前消费，回放只读文件。
+    virtual KeyBits takeUiKeys() { return 0; }
     // 只读这一帧实际画出的骑行三窗，供调参面板标注和拖动分隔线。
     virtual const ui::Layout* rideLayout() const { return nullptr; }
 };

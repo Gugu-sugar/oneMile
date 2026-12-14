@@ -386,12 +386,8 @@ void RideFlatScene::render(const core::RenderContext& ctx, double alpha) {
         m_post.resolveTo(L.ride.x, L.ride.y, L.ride.w, L.ride.h);
     }
     glViewport(0, 0, ctx.width, ctx.height);
-    if (!m_settling) {
-        if (!L.phone.empty()) drawPhonePanel(L.phone, ctx.height);
-        if (!L.ride.empty()) drawRideHud(L.ride, ctx.height, alpha);
-    } else if (!L.phone.empty()) {
-        drawPostOverlay(L.phone, ctx.height);
-    }
+    if (!L.phone.empty()) drawPhonePanel(L.phone, ctx.height);
+    if (!m_settling && !L.ride.empty()) drawRideHud(L.ride, ctx.height, alpha);
 }
 
 void RideFlatScene::drawRide(const ui::Rect& r, double alpha) {
@@ -707,12 +703,21 @@ void RideFlatScene::drawPhonePanel(const ui::Rect& r, int windowHeight) {
     ImGui::SetNextWindowPos(ImVec2(static_cast<float>(r.x) / sx, static_cast<float>(r.toTopLeftY(windowHeight)) / sy));
     ImGui::SetNextWindowSize(ImVec2(static_cast<float>(r.w) / sx, static_cast<float>(r.h) / sy));
     ImGui::SetNextWindowBgAlpha(1.0f);
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
                                    ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
                                    ImGuiWindowFlags_NoBringToFrontOnFocus;
+    const bool app = usesPhoneApp();
+    if (app) {
+        flags |= ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
+                 ImGuiWindowFlags_NoNavInputs | ImGuiWindowFlags_NoNavFocus;
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0,0));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.f);
+    }
     ImGui::Begin(phoneTitle(), nullptr, flags);
     drawPhoneContents();
     ImGui::End();
+    if (app) ImGui::PopStyleVar(3);
 }
 
 void RideFlatScene::drawPhoneContents() {

@@ -40,6 +40,7 @@ protected:
     virtual void resetBoxForRestart() { m_box.reset(); }
     virtual const char* phoneTitle() const { return "手机（占位）"; }
     virtual void drawPhoneContents();
+    virtual bool usesPhoneApp() const { return false; }  // T028：delivery 使用完整自绘手机，测试场景沿用原面板
 
     // T010：城市场景在骑行画面里加东西用的钩子。画面顺序：天空 → adjustView → drawGround → drawWorld → 车。
     struct ViewFrame {
@@ -131,7 +132,6 @@ protected:
     void setSettleCamBlend(float b) { m_settleCamBlend = std::clamp(b, 0.0f, 1.0f); }
     void setSettleZoomT(float t) { m_settleZoomT = std::clamp(t, 0.0f, 1.0f); }
     bool isSettling() const { return m_settling; }
-    virtual void drawPostOverlay(const ui::Rect&, int) {}
 
     // CSV 列号
     struct Cols {
