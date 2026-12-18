@@ -36,7 +36,7 @@ double policeAheadM(const std::vector<glm::dvec2>& route, const ride::TrafficLig
 // 这一步闯的红灯（RedRunDetector 返回的来车方向）是不是交警路口
 bool isPoliceLight(const ride::TrafficLights& lights, int approach, const std::vector<PolicePost>& posts);
 
-// ---- 模型：站着的交警（箱子拼的），原点在两脚之间的地面，正面朝 −Z ----
+// ---- 模型：站着的交警（近档共用圆肩体），原点在两脚之间的地面，正面朝 −Z ----
 //     root ── pelvis ─┬─ torso ─┬─ head          （头 + 白帽）
 //                     │         ├─ arm_R         （右臂：抬起指挥）
 //                     │         └─ arm_L
@@ -48,7 +48,7 @@ public:
     enum Color : int { kVest = 0, kPants, kSkin, kWhite, kColorCount };
     struct Part {
         int node = 0;
-        glm::mat4 local{1.0f};  // 单位立方体 → 这块零件（相对节点）
+        glm::mat4 local{1.0f};  // 单位圆肩体 → 这块零件（相对节点）
         int color = kVest;
     };
     static constexpr float kPeriod = 4.0f;  // 指挥动作一圈多少秒

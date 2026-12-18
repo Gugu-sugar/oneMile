@@ -66,3 +66,24 @@ $E --scene <场景> --replay tests/replays/<回放>.txt --fast --hidden --log ou
 ### T027b 三窗开箱
 
 根目录运行 `settle-preview.cmd`。它会用 `settle_preview.txt` 加载种子 5 的短路线，关闭车流、骑手群及调参面板。第一单送达后停留到第 2350 步，回放自动按 Enter 合盖，2620 步退出。覆盖值仅本次有效。观察右下窗路面和车座、左窗掀盖握点以及合盖后的原始骑行比例。
+
+## T029d 样板街画面与开销评测
+
+Release 从根目录运行。先预热 C、A、B，再轮换顺序。计时与截图分开，串行执行，停止其它 GPU 工作。无需为试玩调整配置。
+
+```powershell
+New-Item -ItemType Directory -Force out/t029d | Out-Null
+$base=@('--scene','delivery','--playtest','--replay','tests/replays/run_three_short.txt','--hidden','--steps','4100','--set','order.dist_min=50','--set','order.dist_max=60','--set','cars.enabled=0','--set','swarm.enabled=0')
+foreach($tag in 'Cw','Aw','Bw','A1','B1','C1','C2','B2','A2','A3','B3','C3') {
+    $extra=@()
+    if ($tag.StartsWith('A')) { $extra=@('--set','street.enabled=0') }
+    if ($tag.StartsWith('B')) { $extra=@('--set','street.facades=0') }
+    & build/Release/delivery.exe @base @extra --fast --set street.profile=1 *> "out/t029d/$tag.log"
+    if ($LASTEXITCODE) { throw $tag }
+    Select-String -Path "out/t029d/$tag.log" -Pattern 'T029d Z[01] (frames|scene|parts|main|shadow)'
+}
+```
+
+A 关街段，B 只开地面，C 为默认。Z0 步号 2590–2790，Z1 为 3510–4100，frames 是有效 / 提交，missed 是队列满，invalid 为配对异常，pairs 为有效区段数。默认阴影和路面事件开启，A/B 每帧 7 对，C 为 15 对。ms 是相邻渲染入口间隔，slow 为超过 1/60 秒的数量。cpu_us、gpu_us、draws、tris、leaf_B 依次是提交微秒、GPU 微秒、绘制次数、提交三角形、叶实例上传字节，均为中位数 / P95。scene 外层只计时间。其余分组与数据见 [T029d](../../docs/tasks/T029d-street-review.md)。
+
+正常速度把 --fast 换为 --fps-cap 60，限帧等待不计入性能判断。截图按 T029 共用四步，玩家转角换为 out/playtest_20261215_154246.txt 和 4200、4202、4204 步。默认车流另去掉 cars 和 swarm 两项。CSV 回归保留 4100 步，完整组分别开关计时，核对文件哈希。

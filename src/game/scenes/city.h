@@ -8,6 +8,10 @@
 #include "game/swarm_fx.h"
 #include "game/traffic_fx.h"
 #include "game/scenes/ride_flat.h"
+#include "game/scenes/street_shop.h"
+#include "game/scenes/street_tree.h"
+#include "game/scenes/street_profile.h"
+#include <memory>
 #include "gfx/instancing.h"
 #include "ride/city_gen.h"
 #include "ride/clutter.h"
@@ -141,6 +145,29 @@ private:
     // GL 资源
     bool m_cityGlTried = false;
     gfx::Shader m_instShader;
+    gfx::Shader m_streetShader;
+    gfx::InstancedMesh m_trimMesh;
+    Batch m_trim, m_treeSoil;
+    gfx::Texture2D m_aggregate;
+    trees::Grove m_trees;
+    std::unique_ptr<street::Profile> m_profile;
+    bool m_rideGround=false;
+    bool m_streetTried = false;
+    int m_streetMode = 0;
+    bool m_cityFinish=false, m_sample=false;
+    Batch m_skyline, m_outerGround;
+    double m_treeGap = 0;
+    glm::vec3 m_teal{}, m_orange{};
+    void buildStreet();
+    // 对应 street.frag 中 uKind 从 5 开始的各材质，使用同一立方体网格分批提交。
+    enum ShopPart { ShopSolid, ShopGlass, ShopLamp, ShopFront, ShopBlade, ShopAwning, ShopMenu, ShopFan, ShopPoster, ShopShutter, ShopCount };
+    Batch m_shopParts[ShopCount];
+    ShopLayout m_shop;
+    gfx::Texture2D m_shopText;
+    bool m_shopOn=false, m_lettersTried=false;
+    float m_signScale=1, m_shopBay=0, m_shopAnchor=0, m_shopDepth=0;
+    void buildShop();
+    void bindStreet(float kind);
     gfx::InstancedMesh m_groundMesh, m_buildingMesh, m_culledMesh, m_roadFxMesh, m_trafficMesh, m_lampMesh;
 
     // 剔除统计（渲染侧，不进逐步 CSV；面板实时显示，退出时打一行日志）

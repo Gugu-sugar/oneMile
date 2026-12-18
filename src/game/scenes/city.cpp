@@ -1,4 +1,7 @@
 #include "game/scenes/city.h"
+#include "game/scenes/street.h"
+#include "game/scenes/street_materials.h"
+#include <chrono>
 
 #include <glad/gl.h>
 #include <imgui.h>
@@ -64,6 +67,18 @@ void CityScene::Batch::cull(const glm::mat4& viewProj, bool keepCulled) {
 CityScene::CityScene(std::uint64_t seed) : m_seed(seed) {
     auto& t = core::Tuning::instance();
     const ride::CityParams d;
+    t.def("street.shop_anchor",.33,0,1,"沿街选楼位置比例，默认 0.33");
+    t.def("street.shop_depth_m",1.05,.8,1.2,"取餐口内退深度（米），默认 1.05");
+    t.def("street.sign_scale",1,.8,1.2,"面馆侧招尺寸倍率，默认 1");
+    t.def("street.city_enabled",1,0,1,"全城铺装、立面和外圈远景，默认开，关闭保留原样板");
+    t.def("street.profile",0,0,1,"样板街回放分段计时，默认关，退出汇报中位数和 P95");
+    t.def("street.enabled", 1, 0, 1, "种子 5 内街样板，默认开启");
+    t.def("street.facades", 1, 0, 1, "样板启用时增加立面、店面和行道树，关闭只看地面");
+    t.def("street.grain", 1, 0, 2, "沥青骨料的明暗与微法线强度，默认 1");
+    t.def("street.bay_m", 3.2, 2, 5, "沿街窗格目标开间（米），按立面宽度取整");
+    t.def("street.tree_gap_m", 11, 7, 20, "行道树间隔（米），默认 11");
+    t.defColor("street.teal", {.06,.49,.45}, "样板北侧店面与雨棚颜色（sRGB）");
+    t.defColor("street.orange", {.91,.38,.15}, "样板南侧店面与雨棚颜色（sRGB）");
     t.def("city.block_m", d.blockM, 30.0, 120.0, "街区边长 m（两条路的路缘之间，含人行道）");
     t.def("city.major_w", d.majorW, 6.0, 30.0, "大路车行道宽 m（双向两车道，不含人行道）");
     t.def("city.minor_w", d.minorW, 3.0, 20.0, "小路车行道宽 m（不含人行道）");
@@ -257,6 +272,13 @@ void CityScene::regenerate(const ride::CityParams& p) {
     const auto& t = core::Tuning::instance();
     m_ground.clear();
     m_buildings.clear();
+    m_skyline.clear();
+    m_outerGround.clear();
+    skyline(m_layout,m_seed,[this](auto c,auto s,auto color){ m_skyline.add(c,s,color); });
+    // 与城内分块共用地面批次，顶面低于道路。只画一次，不叠加调试网格。
+    const glm::vec2 mid((m_layout.mapMin+m_layout.mapMax)*.5);
+    const float span=float(m_layout.mapMax.x-m_layout.mapMin.x)+600.f;
+    m_outerGround.add({mid.x,kFallbackPlaneY-.5f,mid.y},{span,1.f,span},{.49f,.48f,.44f});
     using K = ride::CityArea::Kind;
     for (const auto& a : m_layout.areas) {
         float top = 0;
@@ -286,6 +308,7 @@ void CityScene::regenerate(const ride::CityParams& p) {
         m_buildings.add({static_cast<float>(c.x), h * 0.5f, static_cast<float>(c.y)},
                         {static_cast<float>(s.x), h, static_cast<float>(s.y)}, v.color);
     }
+    if (m_streetTried) buildStreet();
     // T011：碰撞体和画面读同一份「体」数据（D043）
     rebuildTraffic(readTrafficTuning());  // 碰撞体（楼房 + 边界墙 + 灯杆）在这里一起建
     rebuildCars(readCarTuning());         // T016：车道读灯的停止线，放在灯之后
@@ -489,11 +512,50 @@ void CityScene::render(const core::RenderContext& ctx, double alpha) {
         m_lampMesh.create(v, i);
     }
     if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) m_debugToggle = !m_debugToggle;
+    const auto& tuning = core::Tuning::instance();
+    if(tuning.f("street.profile")>.5) {
+        if(!m_profile) m_profile=std::make_unique<street::Profile>(ctx.width,ctx.height);
+        m_profile->beginFrame(m_steps);
+    } else if(m_profile) m_profile.reset();
+    m_rideGround=false;
+    m_streetMode = 0;
+    m_sample=m_seed==5 && tuning.f("street.enabled")>.5 && !debugView();
+    m_cityFinish=tuning.f("street.city_enabled")>.5 && !debugView();
+    if (m_sample || m_cityFinish) {
+        if (!m_streetTried) {
+            m_streetTried = true;
+            const auto begin=std::chrono::steady_clock::now();
+            const auto gravel=street::aggregate(m_seed);
+            const auto ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin);
+            m_aggregate.create(gravel,false);
+            std::fprintf(stderr,"[INFO] T029c 骨料 %dx%d 生成 %.2f ms\n",gravel.width,gravel.height,ms.count());
+            m_streetShader.load("shaders/street.vert", "shaders/street.frag");
+            std::vector<gfx::Vertex> v;
+            std::vector<uint32_t> i;
+            gfx::Mesh::cubeData(v, i);
+            m_trimMesh.create(v, i);
+        }
+        const bool shop=m_sample && tuning.f("street.facades")>.5;
+        if (shop && !m_lettersTried) {
+            m_lettersTried=true;
+            m_shopText.create(shopLetters(),false);
+        }
+        if (m_sample && (shop!=m_shopOn || (shop && (m_shopAnchor!=float(tuning.f("street.shop_anchor")) ||
+            m_shopDepth!=float(tuning.f("street.shop_depth_m")) || m_shopBay!=float(tuning.f("street.bay_m")) ||
+            m_signScale!=float(tuning.f("street.sign_scale")))) ||
+            m_treeGap != tuning.f("street.tree_gap_m") || m_teal != toVec3(tuning.color("street.teal")) ||
+            m_orange != toVec3(tuning.color("street.orange")))) buildStreet();
+        if (m_streetShader.loaded()) m_streetMode = shop ? 2 : 1;
+        else m_cityFinish=false;
+    }
     m_alpha = alpha;  // T016：画车时插值用
     RideFlatScene::render(ctx, alpha);
+    if(m_profile) m_profile->finishFrame();
 }
 
 void CityScene::adjustView(ViewFrame& f, float aspect) {
+    m_rideGround=true; // adjustView 后首次画地面是骑行视图，随后是箱外背景
+    if (m_streetMode == 2) m_trees.select(f.rideEye);
     if (!debugView()) return;
     // 俯视调试相机：在地图中心的正上方往下看，整座城都在画面里，屏幕上方是 -Z（出生时的车头方向）。
     // 只换「画面用的」矩阵，f.rideViewProj / f.cullViewProj 不动，所以剔除结果和骑行视角完全一样
@@ -513,18 +575,112 @@ void CityScene::adjustView(ViewFrame& f, float aspect) {
     f.fogDensity = 0.0f;  // 几百米高往下看，雾会把整座城盖住
 }
 
+void CityScene::bindStreet(float kind) {
+    const StreetSample s(m_layout);
+    const auto& t = core::Tuning::instance();
+    applyFrameUniforms(m_streetShader);
+    m_streetShader.set("uKind", kind);
+    m_streetShader.set("uCity",m_cityFinish?1.f:0.f);
+    m_streetShader.set("uSample",m_sample?float(m_streetMode):0.f);
+    m_streetShader.set("uOrigin",glm::vec2(m_layout.mapMin));
+    m_streetShader.set("uGrid",glm::vec3(m_params.majorW,m_params.minorW,m_params.blockM));
+    m_streetShader.set("uStreet", glm::vec3(s.start, s.end, s.axis));
+    m_streetShader.set("uWidths", glm::vec2(s.halfWidth, s.walk));
+    m_streetShader.set("uGrain", float(t.f("street.grain")));
+    m_streetShader.set("uStonePeriod", street::kAggregateMeters);
+    m_streetShader.set("uPitSpacing",m_streetMode==2 ? float(m_treeGap) : 0.f);
+    m_streetShader.set("uBay", float(t.f("street.bay_m")));
+    m_streetShader.set("uStop", float(t.f("traffic.stop_line_m")));
+    m_streetShader.set("uShop",m_streetMode==2 ? glm::vec3(m_shop.left,m_shop.right,m_shop.z) : glm::vec3(0));
+    m_streetShader.set("uCounterX",(m_shop.left+m_shop.right)*.5f+m_shop.shift()-1.f);
+    m_streetShader.set("uLetters",m_shopText.valid()?1.f:0.f);
+    m_streetShader.set("uTeal", m_teal);
+    m_streetShader.set("uOrange", m_orange);
+}
+
+void CityScene::buildStreet() {
+    const auto& t = core::Tuning::instance();
+    m_treeGap = t.f("street.tree_gap_m");
+    m_teal = toVec3(t.color("street.teal"));
+    m_orange = toVec3(t.color("street.orange"));
+    m_shopOn=t.f("street.facades")>.5;
+    m_shopAnchor=float(t.f("street.shop_anchor"));
+    m_shopDepth=float(t.f("street.shop_depth_m"));
+    m_shopBay=float(t.f("street.bay_m"));
+    m_signScale=float(t.f("street.sign_scale"));
+    m_shop=m_shopOn ? selectShop(m_layout,m_shopAnchor,m_shopDepth,true) : ShopLayout{};
+    for(auto& part:m_shopParts) part.clear();
+    if (m_shop) {
+        buildShop();
+        std::fprintf(stderr,"[INFO] T029a 选中 #%d 净宽 %.2f m\n",m_shop.index,m_shop.width());
+    }
+    m_trim.clear();
+    m_trees.clear();
+    m_treeSoil.clear();
+    const StreetSample s(m_layout);
+    for (const auto& volume : m_layout.volumes) {
+        if(m_shop && &volume==&m_layout.volumes[size_t(m_shop.index)]) continue;
+        const auto r = ride::boundsOf(volume.footprint);
+        if (!s.frontage(r) || volume.height < 4.0) continue;
+        const float x = float(r.center().x), w = float(r.size().x);
+        const float dir = r.center().y < s.axis ? 1.f : -1.f;
+        const float z = float(dir > 0 ? r.max.y : r.min.y);
+        const glm::vec3 cloth = dir > 0 ? m_teal : m_orange;
+        // 棚顶向街道倾斜，外侧包边。所有突出部分都在车手头顶之上。
+        m_trim.add({x,2.91f,z+dir*.58f},{w-.18f,.09f,1.22f},cloth);
+        auto& roof = m_trim.all.back().model;
+        roof[2].y = -.34f * dir;
+        m_trim.spheres.back().w += .34f;
+        m_trim.add({x,2.64f,z+dir*1.16f},{w-.18f,.24f,.08f},cloth);
+        m_trim.add({x,2.55f,z+dir*1.17f},{w-.16f,.034f,.09f},{1.f,.87f,.61f});
+        m_trim.add({x,3.96f,z+dir*.12f},{w,.16f,.36f},{.83f,.79f,.70f});
+        // 低楼层给窗台真实厚度，让太阳投出窄阴影。
+        const float h = float(volume.height);
+        const float floorH = std::max(2.6f,(h-4.f)/std::max(1.f,std::round((h-4.f)/3.f)));
+        for (float y = 4.47f; y < std::min(14.f,h); y += floorH)
+            m_trim.add({x,y,z+dir*.09f},{w,.11f,.24f},{.81f,.78f,.68f});
+    }
+    if (s.walk < 2.f) return;
+    // 树池沿用原有树位，四块压边围住下沉土面。
+    for (float side : {-1.f, 1.f}) {
+        const float z = s.axis + side*(s.halfWidth+s.walk-.48f);
+        int slot=0;
+        for (float x = s.start + (side < 0 ? 8.f : 11.f); x < s.end-5.f; x += float(m_treeGap),++slot) {
+            const glm::vec3 stone(.61f,.58f,.52f);
+            for(float sign:{-1.f,1.f}) {
+                m_trim.add({x,.215f,z+sign*.403f},{1.12f,.13f,.094f},stone);
+                m_trim.add({x+sign*.512f,.215f,z},{.096f,.13f,.708f},stone*.93f);
+            }
+            m_treeSoil.add({x,.20f,z},{.93f,.105f,.714f},{.365f,.255f,.156f});
+            m_trees.plant(m_seed,int(side),slot,{x,.25f,z});
+        }
+    }
+}
+
 void CityScene::drawGround() {
     // 兜底平面的深度往后推：偏移 = factor × 斜率 + units × 最小可分辨深度差，所以斜着看、离得远时推得更多
     glEnable(GL_POLYGON_OFFSET_FILL);
     glPolygonOffset(4.0f, 16.0f);
-    drawGroundPlane(kFallbackPlaneY);
+    if(!m_cityFinish) drawGroundPlane(kFallbackPlaneY);
     glDisable(GL_POLYGON_OFFSET_FILL);
     if (!m_instShader.loaded()) return;
+    const auto ground=m_rideGround?street::Ground:street::BoxGround;
+    m_rideGround=false;
+    if(m_profile) m_profile->start(ground);
     m_ground.cull(viewFrame().cullViewProj, false);
+    if(m_cityFinish) m_ground.visible.push_back(m_outerGround.all.front());
     m_groundMesh.setInstances(m_ground.visible);
     applyFrameUniforms(m_instShader);
     m_instShader.set("uOverrideAlpha", 0.0f);
+    GLint prior=0;
+    if (m_streetMode) {
+        bindStreet(0);
+        glGetIntegeri_v(GL_TEXTURE_BINDING_2D,10,&prior);
+        m_aggregate.bind(10);
+    }
     m_groundMesh.draw();
+    if(m_streetMode) glBindTextureUnit(10,GLuint(prior));
+    if(m_profile) m_profile->stopMesh(ground,false,m_groundMesh);
 }
 
 void CityScene::drawWorld() {
@@ -533,12 +689,60 @@ void CityScene::drawWorld() {
     // 不画调试叠加层，不记统计（LOD 换档次数例外，见骑手群那里）
     const bool shadow = viewFrame().shadowPass;
     const bool dbg = debugView() && !shadow;
+    if(m_profile) m_profile->start(street::Buildings,shadow);
     m_buildings.cull(viewFrame().cullViewProj, dbg);
+    if(m_cityFinish && !shadow) {
+        m_skyline.cull(viewFrame().cullViewProj,false);
+        m_buildings.visible.insert(m_buildings.visible.end(),m_skyline.visible.begin(),m_skyline.visible.end());
+    }
     m_buildingMesh.setInstances(m_buildings.visible);
     applyFrameUniforms(m_instShader);
     m_instShader.set("uOverrideAlpha", 0.0f);
     const long long before = m_buildingMesh.drawCalls();
+    if (m_streetMode == 2 || m_cityFinish) bindStreet(1);
     m_buildingMesh.draw();  // 所有看得见的楼房：一次 draw call
+    if(m_profile) m_profile->stopMesh(street::Buildings,shadow,m_buildingMesh);
+    if (m_streetMode == 2) {
+        if(m_profile) m_profile->start(street::Trim,shadow);
+        m_trim.cull(viewFrame().cullViewProj, false);
+        m_trimMesh.setInstances(m_trim.visible);
+        m_streetShader.set("uKind", 2.f);
+        m_trimMesh.draw();
+        if(m_profile) m_profile->stopMesh(street::Trim,shadow,m_trimMesh);
+        if (m_shop) {
+            street::Sample work;
+            if(m_profile) m_profile->start(street::Shop,shadow);
+            GLint previous=0;
+            glGetIntegeri_v(GL_TEXTURE_BINDING_2D,9,&previous);
+            m_shopText.bind(9);
+            int part=0;
+            for(auto& batch:m_shopParts) {
+                // 14 留给树皮。
+                m_streetShader.set("uKind",part==ShopShutter ? 15.f : float(5+part));
+                ++part;
+                batch.cull(viewFrame().cullViewProj,false);
+                if(batch.visible.empty()) continue;
+                m_trimMesh.setInstances(batch.visible);
+                m_trimMesh.draw();
+                if(m_profile) work.add(street::Profile::work(m_trimMesh));
+            }
+            glBindTextureUnit(9,GLuint(previous));
+            if(m_profile) m_profile->stop(street::Shop,shadow,work);
+        }
+        if(m_profile) m_profile->start(street::Soil,shadow);
+        m_treeSoil.cull(viewFrame().cullViewProj,false);
+        m_trimMesh.setInstances(m_treeSoil.visible);
+        m_streetShader.set("uKind",16.f);
+        m_trimMesh.draw();
+        if(m_profile) {
+            m_profile->stopMesh(street::Soil,shadow,m_trimMesh);
+            m_profile->start(street::Trees,shadow);
+        }
+        const auto tree=m_trees.draw(m_streetShader,viewFrame().cullViewProj,shadow);
+        if(m_profile) m_profile->stop(street::Trees,shadow,{0,0,tree.draws,tree.tris,tree.leaves});
+        m_instShader.use();  // 路面事件、信号灯和车流继续用原程序
+    }
+    if(m_cityFinish && m_streetMode!=2) m_instShader.use();
     if (!shadow) {
         m_buildingDrawsLastFrame = m_buildingMesh.drawCalls() - before;
         ++m_statFrames;
@@ -548,8 +752,12 @@ void CityScene::drawWorld() {
     // T012 路面事件：总共几百个实例，不做剔除，一次 draw call。关掉 city.road_events 时不画
     const bool events = road() != nullptr;
     if (events) {
+        if(m_profile) m_profile->start(street::Road,shadow);
         m_roadFxMesh.setInstances(m_roadFx);
+        if (m_streetMode) bindStreet(4);  // 同一批里只给样板街路缘斜板补接缝
         m_roadFxMesh.draw();
+        if (m_streetMode) m_instShader.use();
+        if(m_profile) m_profile->stopMesh(street::Road,shadow,m_roadFxMesh);
     }
 
     // T015 红绿灯：灯杆、灯箱、停止线（每根灯杆 10 个盒子，几百个实例，和路面事件一样不剔除，一次 draw call）；

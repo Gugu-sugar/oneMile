@@ -31,12 +31,13 @@ namespace game {
 //     混合到「在世界里接近竖直、略向外撑」的姿势。
 //
 // LOD（阶段 ③）：同一棵树上挂三套 NPC 零件，用 mask 选：
-//   · kNpc  近档：全部零件（34 个，车轮 12 边形圆柱 + 辐条、曲柄、手臂），全部动画；
+//   · kNpc  近档：全部零件（43 个，车轮 12 边形圆柱 + 辐条、曲柄、手臂），全部动画；
 //   · kMid  中档：7 个零件（两个 6 边形车轮、车架、外卖箱、躯干、头盔、腿并成的一块），只转车轮；
 //   · kFar  远档：2 个盒子（人、车），不动。
-enum class RigMesh : int { Cube = 0, Cyl = 1, Cyl6 = 2 };
+// 从 Head 起是玩家专用网格，顶点直接用关节局部坐标（米）。
+enum class RigMesh : int { Cube, Cyl, Cyl6, Rounded, Head, Jacket, Hip, Thigh, Shin, Shoe, Sleeve, Forearm, Glove, Count };
 
-enum RigColor : int { kColFrame = 0, kColDark, kColWheel, kColJacket, kColPants, kColSkin, kColHelmet, kColBox, kColTail, kColTread, kColCount };
+enum RigColor : int { kColFrame = 0, kColDark, kColWheel, kColJacket, kColPants, kColSkin, kColHelmet, kColBox, kColTail, kColTread, kColTape, kColPanel, kColCount };
 
 struct RigPart {
     int node = 0;

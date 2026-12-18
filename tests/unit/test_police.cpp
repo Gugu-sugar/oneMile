@@ -83,3 +83,29 @@ TEST_CASE("T026 交警模型：右臂按 4 s 一圈抬起、放下") {
     m.pose(4.0f, e);
     CHECK(e[static_cast<size_t>(m.armR())].z == doctest::Approx(0.05f));  // 一圈回到原处
 }
+
+TEST_CASE("T030 交警白手套从腰侧抬起，帽和躯干保持高度") {
+    PoliceModel model;
+    std::vector<glm::vec3> pose;
+    for (float t : {0.f,1.45f,4.f}) {
+        model.pose(t,pose);
+        glm::vec3 hand(0);
+        float crown = 0.f;
+        int parts = 0;
+        model.emit(glm::mat4(1),pose,[&](const glm::mat4& m,int color) {
+            ++parts;
+            if (color != PoliceModel::kWhite) return;
+            if (m[3].x > hand.x) hand = glm::vec3(m[3]);
+            crown = std::max(crown,m[3].y);
+        });
+        CHECK(parts == 28);
+        CHECK(crown == doctest::Approx(1.77f));
+        if (t == 1.45f) {
+            CHECK(hand.x > .8f);
+            CHECK(hand.y > 1.3f);
+        } else {
+            CHECK(hand.x < .3f);
+            CHECK(hand.y < .9f);
+        }
+    }
+}

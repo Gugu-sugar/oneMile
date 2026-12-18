@@ -57,6 +57,13 @@ int main(int argc, char** argv) {
     core::CliArgs args;
 #ifdef DELIVERY_PACK
     args.playtest = true;  // 试玩包双击即进入试玩
+#elif defined(NDEBUG)
+    // 开发版 Release 双击直接试玩样板所在城市。带参数的回放和测试保持原入口。
+    if (argc == 1) {
+        args.playtest = true;
+        args.scene = "delivery";
+        args.seed = 5;
+    }
 #endif
     std::string err;
     if (!core::parseCli(argc, argv, args, err)) {

@@ -93,17 +93,33 @@ PoliceModel::PoliceModel() {
     const int legL = m_rig.add("leg_L", pelvis, {-0.1f, 0.0f, 0.0f});
     const int legR = m_rig.add("leg_R", pelvis, {0.1f, 0.0f, 0.0f});
 
-    m_parts.push_back({torso, boxAt({0.0f, 0.3f, 0.0f}, {0.4f, 0.6f, 0.24f}), kVest});    // 荧光背心
-    m_parts.push_back({torso, boxAt({0.0f, 0.03f, 0.0f}, {0.36f, 0.08f, 0.22f}), kPants});  // 腰带
-    m_parts.push_back({head, boxAt({0.0f, 0.11f, 0.0f}, {0.19f, 0.22f, 0.2f}), kSkin});
-    m_parts.push_back({head, boxAt({0.0f, 0.245f, -0.02f}, {0.24f, 0.06f, 0.27f}), kWhite});  // 白帽，帽檐朝前
-    for (int arm : {m_armR, m_armL}) {
-        m_parts.push_back({arm, boxAt({0.0f, -0.27f, 0.0f}, {0.1f, 0.54f, 0.11f}), kVest});
-        m_parts.push_back({arm, boxAt({0.0f, -0.6f, 0.0f}, {0.1f, 0.12f, 0.1f}), kWhite});  // 白手套
+    // 近档沿用四种制服色，深蓝肩部与袖子同色，白色横带在阴影里也能读出。
+    auto part = [&](int node, glm::vec3 center, glm::vec3 size, int color) {
+        m_parts.push_back({node,boxAt(center,size),color});
+    };
+    part(torso,{0,.295f,0},{.438f,.576f,.281f},kVest);
+    part(torso,{0,.512f,0},{.525f,.157f,.263f},kPants);
+    part(torso,{0,.383f,0},{.454f,.055f,.294f},kWhite);
+    part(torso,{0,.180f,0},{.442f,.046f,.285f},kWhite);
+    part(torso,{0,.055f,0},{.411f,.088f,.276f},kPants);
+    part(torso,{0,.578f,0},{.209f,.118f,.184f},kPants);
+    part(head,{0,.099f,-.012f},{.193f,.231f,.213f},kSkin);
+    part(head,{0,.116f,-.105f},{.173f,.045f,.051f},kPants);
+    part(head,{0,.202f,0},{.243f,.063f,.247f},kPants);
+    part(head,{0,.188f,-.109f},{.241f,.032f,.171f},kPants);
+    part(head,{0,.25f,-.01f},{.299f,.099f,.293f},kWhite);
+    part(head,{0,.207f,-.126f},{.042f,.043f,.024f},kVest);
+    for (int arm : {m_armR,m_armL}) {
+        part(arm,{0,-.127f,0},{.149f,.381f,.156f},kPants);
+        part(arm,{0,-.418f,0},{.118f,.323f,.125f},kPants);
+        part(arm,{0,-.465f,0},{.125f,.035f,.134f},kVest);
+        part(arm,{0,-.602f,0},{.119f,.168f,.112f},kWhite);
+        part(arm,{0,-.59f,-.054f},{.064f,.086f,.058f},kWhite);
     }
-    for (int leg : {legL, legR}) {
-        m_parts.push_back({leg, boxAt({0.0f, -0.45f, 0.0f}, {0.15f, 0.9f, 0.17f}), kPants});
-        m_parts.push_back({leg, boxAt({0.0f, -0.88f, -0.04f}, {0.13f, 0.06f, 0.26f}), kPants});  // 鞋
+    for (int leg : {legL,legR}) {
+        part(leg,{0,-.21f,0},{.186f,.501f,.218f},kPants);
+        part(leg,{0,-.634f,0},{.149f,.496f,.17f},kPants);
+        part(leg,{0,-.865f,-.057f},{.16f,.11f,.294f},kPants);
     }
 
     // 右臂绕 z 往外抬（Rz 正：朝下的手臂转向 +x），0 → 1.45 rad（约 83°）→ 停 → 放下；左臂轻轻摆

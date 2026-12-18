@@ -177,16 +177,33 @@ RiderRig::RiderRig() {
     add(m_crank, RigMesh::Cube, box({0.13f, -0.5f * kCrankR, 0.0f}, {0.03f, kCrankR, 0.03f}), kColDark, kNpc);
     add(m_crank, RigMesh::Cube, box({-0.16f, kCrankR, 0.0f}, {0.08f, 0.02f, 0.07f}), kColDark, kNpc);
     add(m_crank, RigMesh::Cube, box({0.16f, -kCrankR, 0.0f}, {0.08f, 0.02f, 0.07f}), kColDark, kNpc);
-    // 人：骨盆、躯干、头盔 + 脸
-    add(m_pelvis, RigMesh::Cube, box({0.0f, 0.0f, 0.02f}, {0.30f, 0.14f, 0.26f}), kColPants);
-    add(m_torso, RigMesh::Cube, box({0.0f, 0.28f, 0.0f}, {0.38f, 0.56f, 0.24f}), kColJacket);
-    add(m_head, RigMesh::Cube, box({0.0f, 0.13f, 0.01f}, {0.25f, 0.24f, 0.27f}), kColHelmet);
-    add(m_head, RigMesh::Cube, box({0.0f, 0.10f, -0.07f}, {0.19f, 0.13f, 0.15f}), kColSkin);
+    // NPC 近档的衣身、肩袖和头盔共用一个圆肩体。背箱仍固定在车上。
+    auto rounded = [&](int node, glm::vec3 center, glm::vec3 size, int color) {
+        add(node,RigMesh::Rounded,box(center,size),color,kNpc);
+    };
+    add(m_bike,RigMesh::Cube,box({0,1.196f,.20f},{.455f,.036f,.435f}),kColPanel,kNpc);
+    add(m_bike,RigMesh::Cube,box({0,1.095f,.20f},{.446f,.033f,.426f}),kColTape,kNpc);
+    rounded(m_pelvis,{0,0,.018f},{.344f,.163f,.267f},kColPants);
+    rounded(m_torso,{0,.24f,0},{.415f,.52f,.282f},kColJacket);
+    rounded(m_torso,{0,.492f,0},{.492f,.192f,.272f},kColPanel);
+    rounded(m_torso,{0,.417f,0},{.459f,.042f,.294f},kColTape);
+    rounded(m_head,{0,.075f,-.026f},{.193f,.211f,.215f},kColSkin);
+    rounded(m_head,{0,.192f,.009f},{.281f,.174f,.315f},kColHelmet);
+    rounded(m_head,{0,.146f,.009f},{.286f,.032f,.319f},kColTape);
+    rounded(m_head,{0,.148f,-.135f},{.247f,.032f,.151f},kColDark);
+    rounded(m_head,{0,.101f,-.112f},{.193f,.062f,.075f},kColDark);
+    const glm::mat4 identity(1);
+    add(m_pelvis, RigMesh::Hip, identity, kColPants, player);
+    add(m_torso, RigMesh::Jacket, identity, kColJacket, player);
+    add(m_head, RigMesh::Head, identity, kColSkin, player);
     // 腿：大腿、小腿是从关节往下的方块，脚（鞋）往前伸
     for (int i = 0; i < 2; ++i) {
-        add(m_thigh[i], RigMesh::Cube, box({0.0f, -0.5f * kThigh, 0.0f}, {0.13f, kThigh + 0.04f, 0.14f}), kColPants);
-        add(m_shin[i], RigMesh::Cube, box({0.0f, -0.5f * kShin, 0.0f}, {0.10f, kShin, 0.11f}), kColPants);
-        add(m_foot[i], RigMesh::Cube, box({0.0f, -0.03f, -0.06f}, {0.10f, 0.07f, 0.22f}), kColDark);
+        rounded(m_thigh[i],{0,-.5f*kThigh,0},{.159f,kThigh+.074f,.185f},kColPants);
+        rounded(m_shin[i],{0,-.5f*kShin,0},{.127f,kShin+.059f,.144f},kColPants);
+        rounded(m_foot[i],{0,-.028f,-.060f},{.115f,.096f,.256f},kColDark);
+        add(m_thigh[i], RigMesh::Thigh, identity, kColPants, player);
+        add(m_shin[i], RigMesh::Shin, identity, kColPants, player);
+        add(m_foot[i], RigMesh::Shoe, identity, kColDark, player);
     }
     // 骑行手臂：肩在躯干上，手在车把上（仅 kNpc | kPlayer）
     std::vector<glm::mat4> rest;
@@ -197,15 +214,27 @@ RiderRig::RiderRig() {
         const glm::vec3 shoulder(0.21f * sx, 0.50f, 0.0f);  // 躯干坐标系
         const glm::vec3 hand = glm::vec3(toTorso * glm::vec4(kHand.x * sx, kHand.y, kHand.z, 1.0f));
         const glm::vec3 e = elbow(shoulder, hand, kUpperArm, kForearm, glm::vec3(0.6f * sx, -1.0f, 0.5f));
-        add(m_torso, RigMesh::Cube, segment(shoulder, e, 0.10f), kColJacket, kNpc | kPlayer);
-        add(m_torso, RigMesh::Cube, segment(e, hand, 0.08f), kColJacket, kNpc | kPlayer);
-        add(m_torso, RigMesh::Cube, box(hand, glm::vec3(0.08f)), kColSkin, kNpc | kPlayer);
-    }
-    // T027 结算可动手臂：挂在 arm / forearm 节点上（仅 kSettle）
-    for (int i = 0; i < 2; ++i) {
-        add(m_arm[i], RigMesh::Cube, box({0.0f, -0.5f * kUpperArm, 0.0f}, {0.10f, kUpperArm, 0.10f}), kColJacket, kSettle);
-        add(m_forearm[i], RigMesh::Cube, box({0.0f, -0.5f * kForearm, 0.0f}, {0.08f, kForearm, 0.08f}), kColJacket, kSettle);
-        add(m_forearm[i], RigMesh::Cube, box({0.0f, -kForearm, 0.0f}, {0.08f, 0.08f, 0.08f}), kColSkin, kSettle);
+        // 肩头和胸前深色拼片同色，沿两段臂轴延伸，肘侧略重叠。
+        rounded(m_torso,shoulder+glm::vec3(0,-.02f,0),{.152f,.161f,.166f},kColPanel);
+        add(m_torso,RigMesh::Rounded,segment(shoulder,e,.131f)*glm::scale(identity,{1,1.16f,1}),kColJacket,kNpc);
+        add(m_torso,RigMesh::Rounded,segment(e,hand,.106f)*glm::scale(identity,{1,1.15f,1}),kColJacket,kNpc);
+        rounded(m_torso,hand,glm::vec3(.098f),kColDark);
+
+        // 袖管沿局部 -Y 延伸，起点对准肩或肘，末端始终落在下一关节。
+        auto sleeve = [](glm::vec3 a, glm::vec3 b, float length) {
+            auto m = segment(b, a, 1.f);
+            m[1] /= length;
+            m[3] = glm::vec4(a,1);
+            return m;
+        };
+        const auto wrist = glm::translate(identity, glm::vec3(0,-kForearm,0));
+        const auto fore = sleeve(e, hand, kForearm);
+        add(m_torso, RigMesh::Sleeve, sleeve(shoulder, e, kUpperArm), kColJacket, kPlayer);
+        add(m_torso, RigMesh::Forearm, fore, kColJacket, kPlayer);
+        add(m_torso, RigMesh::Glove, fore*wrist, kColDark, kPlayer);
+        add(m_arm[i], RigMesh::Sleeve, identity, kColJacket, kSettle);
+        add(m_forearm[i], RigMesh::Forearm, identity, kColJacket, kSettle);
+        add(m_forearm[i], RigMesh::Glove, wrist, kColDark, kSettle);
     }
 
     // ---- 中档（kMid，7 个零件）：车轮换 6 边形、没有辐条；车架 + 座垫 + 货架并成一块；腿并成一块挂在车身上

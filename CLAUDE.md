@@ -58,6 +58,8 @@
 
 ## 常用命令（在 bash 中、项目根目录下执行；T002a 已验证）
 
+D110 起双击 build/Release/delivery.exe 进入种子 5 正常配送。双击根目录「街道试玩.cmd」走短单路线看第二单面馆，临时关闭车流与骑手群。Debug 和带参数的命令保持原入口。
+
 ```bash
 CM="/d/Program Files/VisualStudio/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe"
 CT="/d/Program Files/VisualStudio/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/ctest.exe"

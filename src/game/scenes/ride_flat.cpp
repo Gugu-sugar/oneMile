@@ -32,7 +32,7 @@ double lerp(double a, double b, double t) { return a + (b - a) * t; }
 constexpr glm::vec3 kWheel(0.08f, 0.08f, 0.09f);
 constexpr glm::vec3 kFrame(0.78f, 0.20f, 0.18f);
 constexpr glm::vec3 kDark(0.15f, 0.15f, 0.17f);
-constexpr glm::vec3 kRider(0.20f, 0.35f, 0.65f);
+constexpr glm::vec3 kRider(0.20f, 0.46f, 0.84f);
 constexpr glm::vec3 kPants(0.18f, 0.20f, 0.28f);
 constexpr glm::vec3 kSkin(0.85f, 0.68f, 0.55f);
 constexpr glm::vec3 kBoxColor(0.95f, 0.75f, 0.10f);
@@ -257,6 +257,7 @@ void RideFlatScene::initGL() {
     m_cube.create(v, i);
     cylinderData(12, v, i);
     m_cyl.create(v, i);
+    m_playerMeshes.create();
     gfx::Mesh::planeData(2000.0f, v, i);
     m_plane.create(v, i);
     glCreateVertexArrays(1, &m_emptyVao);
@@ -554,11 +555,22 @@ void RideFlatScene::drawPlayer(const ride::Vehicle::State& s, double alpha, cons
         const float frameRough = static_cast<float>(t.f("mat.frame_rough"));
         const float frameMetal = static_cast<float>(t.f("mat.frame_metal"));
         const float shellRough = static_cast<float>(t.f("mat.helmet_rough"));
+        glm::mat4 jacket(1);
+        Elbows elbows{};
+        int armCount = 0;
         auto drawPart = [&](RigMesh mesh, const glm::mat4& model, int color) {
+            if (mesh == RigMesh::Jacket) jacket = model;
+            // 前臂原点就是逆运动学修正后的肘点。上臂从肩口直接放样到肘，不再叠画封闭袖管。
+            if (mesh == RigMesh::Sleeve) return;
+            if (mesh == RigMesh::Forearm) elbows[armCount++] = glm::vec3(model[3]);
             const bool frame = color == kColFrame, plastic = color == kColHelmet || color == kColBox;
-            m_lambert.set("uRoughness", frame ? frameRough : plastic ? shellRough : rough);
             m_lambert.set("uMetallic", frame ? frameMetal : 0.0f);
             m_lambert.set("uModel", model);
+            if (mesh >= RigMesh::Head) {
+                m_playerMeshes.draw(mesh, m_lambert, pal[color], rough, shellRough);
+                return;
+            }
+            m_lambert.set("uRoughness", frame ? frameRough : plastic ? shellRough : rough);
             m_lambert.set("uColor", pal[color]);
             (mesh == RigMesh::Cyl ? static_cast<const gfx::Mesh&>(m_cyl) : m_cube).draw();
         };
@@ -577,6 +589,12 @@ void RideFlatScene::drawPlayer(const ride::Vehicle::State& s, double alpha, cons
             m_eyeInBox = glm::vec3(glm::inverse(base) * glm::vec4(m_rig.eyePosition(), 1));
         } else {
             m_rig.emit(body, m_rigEuler, RiderRig::kPlayer, drawPart);
+        }
+        if (armCount == 2) {
+            for (auto& elbow : elbows) elbow = glm::transpose(glm::mat3(jacket)) * (elbow - glm::vec3(jacket[3]));
+            m_lambert.set("uMetallic",0.f);
+            m_lambert.set("uModel",jacket);
+            m_playerMeshes.drawSleeves(elbows,m_lambert,pal[kColJacket],rough);
         }
         m_boxWorld = base;
         m_boxShell.prepare(g);

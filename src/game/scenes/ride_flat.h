@@ -2,6 +2,7 @@
 #include <functional>
 #include "box/box_scene.h"
 #include "game/rider_rig.h"
+#include "game/character_mesh.h"
 #include "game/box_shell.h"
 #include "core/scene.h"
 #include "gfx/camera.h"
@@ -151,6 +152,7 @@ protected:
     gfx::PostProcess m_post;  // T019：骑行格先画进 HDR 画布，再色调映射到左格
     gfx::ShadowMap m_shadowMap;  // T021：太阳的阴影图（shadow.size²）
     gfx::Mesh m_cube, m_plane;
+    PlayerMeshes m_playerMeshes;
     unsigned m_emptyVao = 0;
     // T018：玩家骑手换成零件树（game/rider_rig）。下面三个只给画面用，不进 CSV
     gfx::Mesh m_cyl;                       // 车轮的 12 边形圆柱

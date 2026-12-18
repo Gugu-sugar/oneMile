@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "game/rider_rig.h"
+#include "game/character_mesh.h"
 #include "game/swarm_fx.h"
 #include "gfx/dreamcar/dream_car.h"
 #include "gfx/lod.h"
@@ -109,7 +110,7 @@ TEST_CASE("LOD 选档：从 0 m 走到 150 m 再走回来，每道门槛往外�
 
 TEST_CASE("骑手 LOD：三档的零件数、三角形数（手算），三角形数和网格数据一致") {
     const game::SwarmRenderer sr;  // 不建 GL 资源（第一次 draw 才建）
-    CHECK(sr.partsPerRider(0) == 34);
+    CHECK(sr.partsPerRider(0) == 43);
     CHECK(sr.partsPerRider(1) == 7);
     CHECK(sr.partsPerRider(2) == 2);
     // 网格：立方体 12 个三角形；n 边形圆柱 = 侧面 2n + 两个端面各 n = 4n
@@ -121,8 +122,19 @@ TEST_CASE("骑手 LOD：三档的零件数、三角形数（手算），三角�
     CHECK(idx.size() / 3 == 48);
     game::cylinderData(6, v, idx);
     CHECK(idx.size() / 3 == 24);
-    // 近档：2 个 12 边形车轮 + 32 个立方体 = 96 + 384 = 480；中档：2 个 6 边形车轮 + 5 个立方体 = 48 + 60 = 108；远档 24
-    CHECK(sr.trianglesPerRider(0) == 2 * 48 + 32 * 12);
+    // 近档：2 个 12 边形车轮 + 18 个立方体 + 23 个圆肩体；中档：2 个 6 边形车轮 + 5 个立方体 = 48 + 60 = 108；远档 24
+    CHECK(sr.trianglesPerRider(0) == 2 * 48 + 18 * 12 + 23 * 64);
+    CHECK(sr.trianglesPerRider(0) <= 2000);
+    const auto& body = game::roundedBody();
+    REQUIRE(body.indices.size() == 3*64);
+    for (auto i : body.indices) REQUIRE(i < body.vertices.size());
+    for (size_t j = 0; j < body.indices.size(); j += 3) {
+        const auto& a = body.vertices[body.indices[j]];
+        const auto& b = body.vertices[body.indices[j+1]];
+        const auto& c = body.vertices[body.indices[j+2]];
+        CHECK(glm::length(a.normal) == doctest::Approx(1.f));
+        CHECK(glm::dot(glm::cross(b.pos-a.pos,c.pos-a.pos),a.normal+b.normal+c.normal) > 0);
+    }
     CHECK(sr.trianglesPerRider(1) == 2 * 24 + 5 * 12);
     CHECK(sr.trianglesPerRider(2) == 2 * 12);
     MESSAGE("每人三角形：近 ", sr.trianglesPerRider(0), "  中 ", sr.trianglesPerRider(1), "  远 ", sr.trianglesPerRider(2));

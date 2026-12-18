@@ -4,6 +4,7 @@
 #include <cmath>
 #include "box/box_scene.h"
 #include "game/box_shell.h"
+#include "game/character_mesh.h"
 #include "game/rider_rig.h"
 #include "core/tuning.h"
 
@@ -98,6 +99,7 @@ TEST_CASE("T027b 掀盖手腕跟随真实铰链，头部视点随车转动") {
     g.innerHeight = .38f;
     const glm::vec3 center(0,1,.15f);
     const auto root = glm::rotate(glm::translate(glm::mat4(1), glm::vec3(20,0,-7)),1.2f,glm::vec3(0,1,0));
+    const auto sleeve = game::buildCharacterPart(game::RigMesh::Forearm);
     std::vector<glm::vec3> angles;
     for (int i=0; i<=100; ++i) {
         glm::vec3 offset;
@@ -106,17 +108,33 @@ TEST_CASE("T027b 掀盖手腕跟随真实铰链，头部视点随车转动") {
         game::RiderRig::Contact c;
         c.weight = 1;
         for (int j=0; j<2; ++j) c.hand[j] = center + Shell::grip(g,110*lid,j==1);
-        rig.emitSettle(glm::mat4(1),angles,offset,[](auto,const auto&,int){},&c);
+        // 将前臂顶点逆变换回合盖时的箱体坐标，排除袖口穿入盖板的情况。
+        const auto unlid = glm::inverse(Shell::lidTransform(g,110*lid));
+        const float edge = .5f*g.innerWidth+g.wallThickness+.004f;
+        float penetration = 0;
+        rig.emitSettle(glm::mat4(1),angles,offset,[&](auto mesh,const glm::mat4& m,int){
+            if (mesh != game::RigMesh::Forearm) return;
+            for (const auto& surface : sleeve) for (const auto& v : surface.vertices) {
+                const auto p = unlid * glm::vec4(glm::vec3(m*glm::vec4(v.pos,1))-center,1);
+                penetration = std::max(penetration, std::min({edge-std::abs(p.x), edge-std::abs(p.z),
+                    p.y-.5f*g.innerHeight, .5f*g.innerHeight+.040f-p.y}));
+            }
+        },&c);
+        INFO("sample ",i,", lid ",lid);
+        CHECK(penetration == 0.f);
         const auto eye = rig.eyePosition();
         CHECK(eye.y > center.y + .5f*g.innerHeight);
-        std::vector<glm::vec3> skin;
-        rig.emitSettle(root,angles,offset,[&](auto,const glm::mat4& m,int color){
-            if (color == game::kColSkin) skin.emplace_back(m[3]);
+        std::vector<glm::vec3> hands;
+        int heads = 0;
+        rig.emitSettle(root,angles,offset,[&](auto mesh,const glm::mat4& m,int){
+            if (mesh == game::RigMesh::Head) ++heads;
+            if (mesh == game::RigMesh::Glove) hands.emplace_back(m[3]);
         },&c);
-        REQUIRE(skin.size() == 3); // 面部、左手、右手
+        REQUIRE(heads == 1);
+        REQUIRE(hands.size() == 2);
         CHECK(glm::distance(rig.eyePosition(),glm::vec3(root*glm::vec4(eye,1))) < .0001f);
         for (int j=0; j<2; ++j)
-            CHECK(glm::distance(skin[j+1],glm::vec3(root*glm::vec4(c.hand[j],1))) < .0001f);
+            CHECK(glm::distance(hands[j],glm::vec3(root*glm::vec4(c.hand[j],1))) < .0001f);
     }
 }
 

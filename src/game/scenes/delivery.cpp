@@ -1,4 +1,5 @@
 #include "game/scenes/delivery.h"
+#include "game/character_mesh.h"
 
 #include <glad/gl.h>
 #include <imgui.h>
@@ -571,6 +572,7 @@ void DeliveryScene::drawWorld() {
         m_ringMesh.create(v, i);
         m_beamMesh.create(v, i);
         m_policeMesh.create(v, i);
+        m_policeNearMesh.create(roundedBody().vertices,roundedBody().indices);
     }
     if (!m_shader.loaded()) return;
     if (!m_police.empty()) drawPolice();  // T026：交警有影子，所以在阴影 pass 里也画
@@ -639,6 +641,7 @@ void DeliveryScene::drawPolice() {
     const glm::vec3 colors[PoliceModel::kColorCount] = {toVec3(t.color("police.vest_color")), toVec3(t.color("police.pants_color")),
                                                         toVec3(t.color("police.skin_color")), glm::vec3(0.95f)};
     const double lod = t.f("police.lod_m");
+    std::vector<gfx::InstanceData> nearParts;
     const glm::vec3 eye = viewFrame().eye;
     std::vector<gfx::InstanceData> inst;
     std::vector<glm::vec3> euler;
@@ -655,12 +658,14 @@ void DeliveryScene::drawPolice() {
             continue;
         }
         m_policeModel.pose(static_cast<float>(simTime()) + 0.37f * static_cast<float>(p.light % 7), euler);
-        m_policeModel.emit(root, euler, [&](const glm::mat4& m, int c) { inst.push_back({m, colors[c]}); });
+        m_policeModel.emit(root, euler, [&](const glm::mat4& m, int c) { nearParts.push_back({m, colors[c]}); });
     }
     applyFrameUniforms(m_shader);
     m_shader.set("uOverrideAlpha", 0.0f);
     m_policeMesh.setInstances(inst);
     m_policeMesh.draw();
+    m_policeNearMesh.setInstances(nearParts);
+    m_policeNearMesh.draw();
 }
 
 // ---------------------------------------------------------------- T027 结算动画与小票

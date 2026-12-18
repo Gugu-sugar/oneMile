@@ -1,4 +1,5 @@
 #include "game/swarm_fx.h"
+#include "game/character_mesh.h"
 
 #include <algorithm>
 #include <cmath>
@@ -117,7 +118,8 @@ int SwarmRenderer::trianglesPerRider(int lvl) const {
     int n = 0;
     for (const RigPart& p : m_rig.parts()) {
         if (!(p.mask & kLodMask[std::clamp(lvl, 0, 2)])) continue;
-        n += p.mesh == RigMesh::Cube ? 12 : p.mesh == RigMesh::Cyl ? 4 * 12 : 4 * 6;
+        n += p.mesh == RigMesh::Rounded ? int(roundedBody().indices.size()/3) :
+             p.mesh == RigMesh::Cube ? 12 : p.mesh == RigMesh::Cyl ? 4 * 12 : 4 * 6;
     }
     return n;
 }
@@ -135,6 +137,7 @@ void SwarmRenderer::draw(gfx::Shader& sh, const ride::RiderSwarm& sw, const std:
         m_cyl.create(v, idx);
         cylinderData(6, v, idx);
         m_cyl6.create(v, idx);
+        m_rounded.create(roundedBody().vertices,roundedBody().indices);
     }
     const auto& t = core::Tuning::instance();
     const double pedalM = t.f("swarm.pedal_m"), scanFrom = t.f("swarm.scan_from_m"), scanTo = t.f("swarm.scan_to_m");
@@ -152,6 +155,7 @@ void SwarmRenderer::draw(gfx::Shader& sh, const ride::RiderSwarm& sw, const std:
     m_instCube.clear();
     m_instCyl.clear();
     m_instCyl6.clear();
+    m_instRounded.clear();
     m_lastVisible = 0;
     for (int& c : m_levelCount) c = 0;
     for (int& c : m_levelParts) c = 0;
@@ -202,7 +206,9 @@ void SwarmRenderer::draw(gfx::Shader& sh, const ride::RiderSwarm& sw, const std:
         // 零件树的原点在后轮着地点，骑手的位置是车的中心：往后挪半个轴距
         const glm::mat4 root = base * glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 0.6f));
         const glm::vec3 jacket = kJacket[static_cast<size_t>(std::clamp(r.color, 0, 5))];
-        glm::vec3 pal[kColCount];
+        glm::vec3 pal[kColCount]{};
+        pal[kColTape] = glm::vec3(.96f,.96f,.90f);
+        pal[kColPanel] = jacket*.52f;
         pal[kColFrame] = kSpoke;
         pal[kColDark] = kBike;
         pal[kColWheel] = kWheel;
@@ -224,16 +230,18 @@ void SwarmRenderer::draw(gfx::Shader& sh, const ride::RiderSwarm& sw, const std:
             gfx::InstanceData d;
             d.model = model;
             d.color = pal[color];
-            (mesh == RigMesh::Cyl ? m_instCyl : mesh == RigMesh::Cyl6 ? m_instCyl6 : m_instCube).push_back(d);
+            (mesh == RigMesh::Rounded ? m_instRounded : mesh == RigMesh::Cyl ? m_instCyl :
+             mesh == RigMesh::Cyl6 ? m_instCyl6 : m_instCube).push_back(d);
             ++m_levelParts[lvl];
         });
     }
     m_headYaw.swap(keep);  // 消失的骑手的状态一起丢掉
     m_lod.swap(keepLod);
-    m_lastParts = static_cast<int>(m_instCube.size() + m_instCyl.size() + m_instCyl6.size());
+    m_lastParts = static_cast<int>(m_instCube.size() + m_instCyl.size() + m_instCyl6.size() + m_instRounded.size());
     m_lastTris = 0;
     m_lastDraws = 0;
-    for (auto [mesh, inst] : {std::pair{&m_cube, &m_instCube}, std::pair{&m_cyl, &m_instCyl}, std::pair{&m_cyl6, &m_instCyl6}}) {
+    for (auto [mesh, inst] : {std::pair{&m_cube, &m_instCube}, std::pair{&m_cyl, &m_instCyl}, std::pair{&m_cyl6, &m_instCyl6},
+                              std::pair{&m_rounded,&m_instRounded}}) {
         mesh->setInstances(*inst);
         mesh->draw();  // 实例数为 0 时不发 draw call
         m_lastTris += static_cast<long long>(mesh->indexCount() / 3) * static_cast<long long>(inst->size());

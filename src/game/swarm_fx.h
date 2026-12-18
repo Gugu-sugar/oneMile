@@ -32,7 +32,7 @@ struct RiderPrev {
 // LOD（阶段 ③）：按骑手到骑行相机的距离分三档——近档全零件 + 全部动画，中档 7 个零件只转车轮，
 // 远档 2 个盒子不动，再远不画；每个骑手记住上一帧的档位，切换带迟滞（gfx::pickLod）。
 // 不管哪一档、哪个骑手，同一种网格（立方体、12 边形圆柱、6 边形圆柱）都塞进同一个实例缓冲，
-// 一种网格一次 draw call（最多 3 次）：LOD 省的是三角形和实例数，不是 draw call。
+// 加上近档人物的圆肩体，一种网格一次 draw call，最多 4 次。
 class SwarmRenderer {
 public:
     // playerPos = 玩家车身中心（世界 XZ），扭头看玩家用；simNow = 这一帧对应的场景时间 s（两步之间插值），
@@ -55,8 +55,8 @@ public:
 
 private:
     bool m_tried = false;
-    gfx::InstancedMesh m_cube, m_cyl, m_cyl6;
-    std::vector<gfx::InstanceData> m_instCube, m_instCyl, m_instCyl6;
+    gfx::InstancedMesh m_cube, m_cyl, m_cyl6, m_rounded;
+    std::vector<gfx::InstanceData> m_instCube, m_instCyl, m_instCyl6, m_instRounded;
     std::unordered_map<int, int> m_lod;  // 每个骑手（uid）上一帧的档位（0 近 / 1 中 / 2 远 / 3 不画）：纯画面状态
     int m_levelCount[4] = {0, 0, 0, 0}, m_levelParts[3] = {0, 0, 0};
     long long m_lastTris = 0;

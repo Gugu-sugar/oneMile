@@ -1,0 +1,3041 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>OneMile 人物模型调整器 · T030</title>
+<style>
+:root {
+  --bg: #11151d;
+  --panel: #181e29;
+  --panel2: #202837;
+  --border: #2c3648;
+  --text: #e6ecf5;
+  --muted: #8f9bb0;
+  --accent: #3b82f6;
+  --accent2: #f59e0b;
+  --danger: #ef4444;
+  --ok: #22c55e;
+  --radius: 6px;
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; width: 100%; height: 100%;
+  background: var(--bg); color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  font-size: 13px; overflow: hidden; user-select: none;
+}
+#app { display: flex; flex-direction: column; width: 100%; height: 100%; }
+
+/* 顶栏 */
+header {
+  height: 44px; flex: 0 0 44px;
+  background: var(--panel); border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; gap: 6px; padding: 0 12px;
+  overflow-x: auto; white-space: nowrap;
+}
+.brand {
+  font-weight: 700; font-size: 14px; letter-spacing: .3px;
+  display: flex; align-items: center; gap: 6px; margin-right: 6px;
+}
+.brand .dot { width: 10px; height: 10px; border-radius: 3px; background: var(--accent2); display: inline-block; }
+.sep { width: 1px; height: 22px; background: var(--border); margin: 0 4px; flex: 0 0 1px; }
+.btn {
+  background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 4px 9px; font-size: 12px; cursor: pointer;
+  transition: background .12s, border-color .12s;
+}
+.btn:hover { background: #2a3447; border-color: #425069; }
+.btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.btn.primary:hover { background: #2563eb; }
+.btn.warn { background: #3b2a14; border-color: #925c14; color: #fbbf24; }
+.btn.danger { background: #361920; border-color: #7f1d1d; color: #fca5a5; }
+.btn.sm { padding: 2px 7px; font-size: 11px; }
+.btn:disabled { opacity: .4; cursor: default; }
+.spacer { flex: 1; }
+
+/* 主区域 */
+main { flex: 1; display: flex; min-height: 0; }
+#viewport-wrap {
+  flex: 1; position: relative; min-width: 300px; background: #0e131b; overflow: hidden;
+}
+canvas#gl { width: 100%; height: 100%; display: block; cursor: grab; }
+canvas#gl:active { cursor: grabbing; }
+
+/* 视口叠加控件 */
+.hud-top-left {
+  position: absolute; top: 10px; left: 10px; pointer-events: none;
+  display: flex; flex-direction: column; gap: 4px;
+}
+.badge-pill {
+  background: rgba(17, 21, 29, .78); border: 1px solid rgba(255,255,255,.1);
+  backdrop-filter: blur(6px); border-radius: 999px;
+  padding: 4px 10px; font-size: 11px; color: var(--muted); width: fit-content;
+}
+.badge-pill strong { color: var(--text); font-weight: 600; }
+
+.hud-bottom {
+  position: absolute; left: 10px; right: 10px; bottom: 10px;
+  display: flex; flex-direction: column; gap: 6px; pointer-events: none;
+}
+.pose-bar {
+  pointer-events: auto; align-self: flex-start;
+  background: rgba(24, 30, 41, .88); border: 1px solid var(--border);
+  backdrop-filter: blur(8px); border-radius: 8px; padding: 8px 10px;
+  display: flex; flex-direction: column; gap: 6px; max-width: 100%;
+}
+.pose-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pose-row label { color: var(--muted); font-size: 11px; }
+.pose-sliders { display: grid; grid-template-columns: repeat(3, minmax(150px, 1fr)); gap: 6px 12px; padding-top: 4px; border-top: 1px solid var(--border); }
+.mini-slider { display: flex; align-items: center; gap: 6px; font-size: 11px; }
+.mini-slider span.k { width: 58px; color: var(--muted); flex-shrink: 0; }
+.mini-slider input[type=range] { flex: 1; min-width: 60px; accent-color: var(--accent); }
+.mini-slider span.v { width: 38px; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* 右侧检查器 */
+aside {
+  width: 390px; flex: 0 0 390px;
+  background: var(--panel); border-left: 1px solid var(--border);
+  display: flex; flex-direction: column; min-height: 0;
+}
+.section-title {
+  font-size: 11px; text-transform: uppercase; letter-spacing: .6px;
+  color: var(--muted); margin-bottom: 6px; display: flex; align-items: center; justify-content: space-between;
+}
+.part-grid {
+  padding: 10px 12px 8px; border-bottom: 1px solid var(--border);
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px;
+}
+.part-btn {
+  background: var(--panel2); border: 1px solid var(--border); color: var(--text);
+  border-radius: var(--radius); padding: 5px 6px; font-size: 12px; cursor: pointer;
+  text-align: center; transition: .12s;
+}
+.part-btn:hover { background: #293346; }
+.part-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+
+.tabs {
+  display: flex; border-bottom: 1px solid var(--border); background: #141923;
+}
+.tab {
+  flex: 1; text-align: center; padding: 8px 6px; font-size: 12px; cursor: pointer;
+  color: var(--muted); border-bottom: 2px solid transparent; transition: .12s;
+}
+.tab:hover { color: var(--text); }
+.tab.active { color: #fff; border-bottom-color: var(--accent); font-weight: 600; }
+
+.panel-scroll {
+  flex: 1; overflow-y: auto; padding: 10px 12px 16px; display: flex; flex-direction: column; gap: 10px;
+}
+.panel-scroll::-webkit-scrollbar { width: 6px; }
+.panel-scroll::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+
+.card {
+  background: var(--panel2); border: 1px solid var(--border);
+  border-radius: 8px; padding: 9px 10px; display: flex; flex-direction: column; gap: 7px;
+}
+
+/* 2D 轮廓编辑器 */
+.profile-wrap {
+  background: #10151f; border: 1px solid var(--border); border-radius: 6px;
+  position: relative; overflow: hidden;
+}
+canvas#profile2d { width: 100%; height: 170px; display: block; cursor: crosshair; }
+.profile-hint {
+  position: absolute; top: 5px; right: 7px; font-size: 10px; color: var(--muted); pointer-events: none;
+}
+
+/* 子网格切换条 */
+.sub-pills { display: flex; gap: 4px; flex-wrap: wrap; }
+
+/* Ring / Oval 列表 */
+.item-list {
+  max-height: 145px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px;
+  padding-right: 2px;
+}
+.item-list::-webkit-scrollbar { width: 5px; }
+.item-list::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+.list-row {
+  display: flex; align-items: center; gap: 6px; padding: 4px 7px;
+  border-radius: 5px; background: #161c27; border: 1px solid transparent; cursor: pointer;
+  font-size: 11.5px; font-variant-numeric: tabular-nums;
+}
+.list-row:hover { background: #1f2838; }
+.list-row.active { background: #1d3254; border-color: var(--accent); }
+.swatch-dot { width: 11px; height: 11px; border-radius: 3px; border: 1px solid rgba(255,255,255,.28); flex-shrink: 0; }
+.list-row .idx { color: var(--muted); width: 22px; }
+.list-row .meta { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 精细参数滑块 */
+.ctrl-row {
+  display: grid; grid-template-columns: 78px 1fr 64px; align-items: center; gap: 6px;
+}
+.ctrl-row label { color: #cbd5e1; font-size: 12px; }
+.ctrl-row input[type=range] { width: 100%; accent-color: var(--accent); margin: 0; }
+.ctrl-row input[type=number] {
+  width: 64px; background: #111621; border: 1px solid var(--border); color: var(--text);
+  border-radius: 4px; padding: 3px 5px; font-size: 11.5px; text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.ctrl-row input[type=number]:focus { outline: none; border-color: var(--accent); }
+
+.swatch-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.swatch-btn {
+  display: flex; align-items: center; gap: 5px; padding: 4px 6px;
+  background: #141a24; border: 1px solid var(--border); border-radius: 5px;
+  color: var(--text); font-size: 11px; cursor: pointer;
+}
+.swatch-btn:hover { background: #1f2838; }
+.swatch-btn.active { border-color: #fff; background: #263550; }
+
+.check-row { display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
+.check-row input { accent-color: var(--accent); }
+
+/* 模态框 */
+.modal-mask {
+  position: fixed; inset: 0; background: rgba(0,0,0,.62);
+  display: none; align-items: center; justify-content: center; z-index: 50;
+}
+.modal-mask.open { display: flex; }
+.modal {
+  width: min(760px, 92vw); max-height: 85vh;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 20px 50px rgba(0,0,0,.5);
+}
+.modal-head {
+  padding: 11px 14px; border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: space-between; font-weight: 600;
+}
+.modal-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; flex: 1; min-height: 0; }
+.modal textarea {
+  width: 100%; height: 360px; background: #0d1118; color: #dbeafe;
+  border: 1px solid var(--border); border-radius: 6px; padding: 10px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; line-height: 1.45;
+  resize: vertical; user-select: text;
+}
+.modal-foot {
+  padding: 10px 14px; border-top: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+
+.toast {
+  position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(20px);
+  background: #1e293b; border: 1px solid var(--accent); color: #fff;
+  padding: 7px 14px; border-radius: 999px; font-size: 12px; opacity: 0;
+  pointer-events: none; transition: .2s; z-index: 100;
+}
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+details summary { cursor: pointer; color: var(--muted); font-size: 11.5px; }
+details[open] summary { margin-bottom: 6px; color: var(--text); }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="brand"><span class="dot"></span>OneMile 人物模型调整器</div>
+    <span class="sep"></span>
+    <button class="btn" data-cam="front" title="快捷键 1">正面</button>
+    <button class="btn" data-cam="back" title="快捷键 2">背面</button>
+    <button class="btn" data-cam="left" title="快捷键 3">左侧</button>
+    <button class="btn" data-cam="right" title="快捷键 4">右侧</button>
+    <button class="btn" data-cam="iso" title="快捷键 5">斜前</button>
+    <button class="btn" data-cam="top" title="快捷键 6">俯视</button>
+    <button class="btn" data-cam="focus" title="快捷键 F">聚焦当前部位</button>
+    <span class="sep"></span>
+    <button class="btn" id="btn-wire" title="快捷键 W">线框</button>
+    <button class="btn active" id="btn-bike">车与箱</button>
+    <button class="btn" id="btn-joints">关节点</button>
+    <button class="btn" id="btn-isolate">仅看此部位</button>
+    <span class="spacer"></span>
+    <button class="btn" id="btn-undo" title="Ctrl+Z">撤销</button>
+    <button class="btn" id="btn-redo" title="Ctrl+Y">重做</button>
+    <button class="btn warn" id="btn-reset">重置默认</button>
+    <button class="btn" id="btn-import">导入 JSON/C++</button>
+    <button class="btn primary" id="btn-export">导出 C++ / JSON</button>
+  </header>
+
+  <main>
+    <div id="viewport-wrap">
+      <canvas id="gl"></canvas>
+      <div class="hud-top-left">
+        <div class="badge-pill" id="hud-stats">加载中…</div>
+        <div class="badge-pill">操作：左键旋转 · 右键平移 · 滚轮缩放 · 点击 3D 模型选部位/圈 · 坐标系 +X右 +Y上 -Z前</div>
+      </div>
+
+      <div class="hud-bottom">
+        <div class="pose-bar">
+          <div class="pose-row">
+            <label>姿态：</label>
+            <button class="btn sm" data-pose="stand">站立</button>
+            <button class="btn sm active" data-pose="ride">骑行握把</button>
+            <button class="btn sm" data-pose="foot">压车撑地</button>
+            <button class="btn sm" data-pose="walk">下车步行</button>
+            <button class="btn sm" data-pose="open">开箱举臂</button>
+            <button class="btn sm" data-pose="custom">手动关节</button>
+            <span class="sep"></span>
+            <label id="pose-param-label">下车/撑地进度</label>
+            <input type="range" id="pose-param" min="0" max="1" step="0.01" value="0" style="width:120px;accent-color:var(--accent);" />
+            <span id="pose-param-val" style="width:36px;font-variant-numeric:tabular-nums;">0.00</span>
+            <button class="btn sm" id="btn-anim-play" title="播放/暂停姿态动画">▶</button>
+          </div>
+          <div class="pose-sliders" id="custom-pose-box" style="display:none;">
+            <div class="mini-slider"><span class="k">躯干前倾</span><input type="range" data-joint="torsoX" min="-55" max="20" step="1" value="0"><span class="v">0°</span></div>
+            <div class="mini-slider"><span class="k">头部偏航</span><input type="range" data-joint="headY" min="-60" max="60" step="1" value="0"><span class="v">0°</span></div>
+            <div class="mini-slider"><span class="k">头部俯仰</span><input type="range" data-joint="headX" min="-45" max="35" step="1" value="0"><span class="v">0°</span></div>
+            <div class="mini-slider"><span class="k">左肩抬举</span><input type="range" data-joint="armLX" min="-50" max="160" step="1" value="15"><span class="v">15°</span></div>
+            <div class="mini-slider"><span class="k">左肩外展</span><input type="range" data-joint="armLZ" min="-110" max="20" step="1" value="-8"><span class="v">-8°</span></div>
+            <div class="mini-slider"><span class="k">左肘弯曲</span><input type="range" data-joint="faLX" min="0" max="135" step="1" value="20"><span class="v">20°</span></div>
+            <div class="mini-slider"><span class="k">右肩抬举</span><input type="range" data-joint="armRX" min="-50" max="160" step="1" value="15"><span class="v">15°</span></div>
+            <div class="mini-slider"><span class="k">右肩外展</span><input type="range" data-joint="armRZ" min="-20" max="110" step="1" value="8"><span class="v">8°</span></div>
+            <div class="mini-slider"><span class="k">右肘弯曲</span><input type="range" data-joint="faRX" min="0" max="135" step="1" value="20"><span class="v">20°</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <aside>
+      <div class="part-grid" id="part-grid"></div>
+      <div class="tabs">
+        <div class="tab active" data-tab="rings">截面环 (Rings)</div>
+        <div class="tab" data-tab="ovals">细节块 (Ovals)</div>
+        <div class="tab" data-tab="style">袖型与配色</div>
+      </div>
+      <div class="panel-scroll" id="inspector"></div>
+    </aside>
+  </main>
+</div>
+
+<!-- 导出 / 导入弹窗 -->
+<div class="modal-mask" id="modal-mask">
+  <div class="modal">
+    <div class="modal-head">
+      <span id="modal-title">导出代码</span>
+      <button class="btn sm" id="modal-close">关闭</button>
+    </div>
+    <div class="modal-body">
+      <div class="pose-row" id="modal-mode-bar"></div>
+      <textarea id="modal-text" spellcheck="false"></textarea>
+    </div>
+    <div class="modal-foot">
+      <span id="modal-hint" style="color:var(--muted);font-size:11.5px;"></span>
+      <div style="display:flex;gap:6px;">
+        <button class="btn" id="modal-download" style="display:none;">下载文件</button>
+        <button class="btn primary" id="modal-action">复制</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+"use strict";
+
+/* ============================================================================
+ * 1. 基础数学工具（列主序 4x4 矩阵，与 GLM / OpenGL 1:1 对应）
+ * ============================================================================ */
+const TAU = Math.PI * 2;
+const DEG = Math.PI / 180;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const mix = (a, b, t) => a + (b - a) * t;
+const smoothstep = (e0, e1, x) => { const u = clamp((x - e0) / (e1 - e0), 0, 1); return u * u * (3 - 2 * u); };
+
+const v3 = (x = 0, y = 0, z = 0) => [x, y, z];
+const vAdd = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const vSub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const vScale = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+const vMul = (a, b) => [a[0] * b[0], a[1] * b[1], a[2] * b[2]];
+const vDot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const vCross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const vLen = (a) => Math.hypot(a[0], a[1], a[2]);
+const vNorm = (a) => { const l = vLen(a); return l > 1e-8 ? [a[0] / l, a[1] / l, a[2] / l] : [0, 1, 0]; };
+const vMix = (a, b, t) => [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)];
+
+function m4Ident() {
+  return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+}
+function m4Mul(a, b) {
+  const o = new Float32Array(16);
+  for (let c = 0; c < 4; ++c) {
+    const b0 = b[c*4], b1 = b[c*4+1], b2 = b[c*4+2], b3 = b[c*4+3];
+    o[c*4]   = a[0]*b0 + a[4]*b1 + a[8]*b2  + a[12]*b3;
+    o[c*4+1] = a[1]*b0 + a[5]*b1 + a[9]*b2  + a[13]*b3;
+    o[c*4+2] = a[2]*b0 + a[6]*b1 + a[10]*b2 + a[14]*b3;
+    o[c*4+3] = a[3]*b0 + a[7]*b1 + a[11]*b2 + a[15]*b3;
+  }
+  return o;
+}
+function m4Trans(x, y, z) {
+  const m = m4Ident(); m[12] = x; m[13] = y; m[14] = z; return m;
+}
+function m4Scale(x, y, z) {
+  const m = m4Ident(); m[0] = x; m[5] = y; m[10] = z; return m;
+}
+function m4RotX(a) {
+  const c = Math.cos(a), s = Math.sin(a), m = m4Ident();
+  m[5] = c; m[6] = s; m[9] = -s; m[10] = c; return m;
+}
+function m4RotY(a) {
+  const c = Math.cos(a), s = Math.sin(a), m = m4Ident();
+  m[0] = c; m[2] = -s; m[8] = s; m[10] = c; return m;
+}
+function m4RotZ(a) {
+  const c = Math.cos(a), s = Math.sin(a), m = m4Ident();
+  m[0] = c; m[1] = s; m[4] = -s; m[5] = c; return m;
+}
+function m4Local(t, e) {
+  return m4Mul(m4Trans(t[0], t[1], t[2]), m4Mul(m4RotY(e[1]), m4Mul(m4RotZ(e[2]), m4RotX(e[0]))));
+}
+function m4TransformPt(m, p) {
+  return [
+    m[0]*p[0] + m[4]*p[1] + m[8]*p[2] + m[12],
+    m[1]*p[0] + m[5]*p[1] + m[9]*p[2] + m[13],
+    m[2]*p[0] + m[6]*p[1] + m[10]*p[2] + m[14],
+  ];
+}
+function m4TransformDir(m, p) {
+  return [
+    m[0]*p[0] + m[4]*p[1] + m[8]*p[2],
+    m[1]*p[0] + m[5]*p[1] + m[9]*p[2],
+    m[2]*p[0] + m[6]*p[1] + m[10]*p[2],
+  ];
+}
+function m4InvRigid(m) {
+  // 对刚体矩阵（旋转+平移）求逆；通用求逆用于非均匀缩放
+  const out = new Float32Array(16);
+  const a00=m[0],a01=m[1],a02=m[2],a03=m[3], a10=m[4],a11=m[5],a12=m[6],a13=m[7],
+        a20=m[8],a21=m[9],a22=m[10],a23=m[11], a30=m[12],a31=m[13],a32=m[14],a33=m[15];
+  const b00=a00*a11-a01*a10, b01=a00*a12-a02*a10, b02=a00*a13-a03*a10,
+        b03=a01*a12-a02*a11, b04=a01*a13-a03*a11, b05=a02*a13-a03*a12,
+        b06=a20*a31-a21*a30, b07=a20*a32-a22*a30, b08=a20*a33-a23*a30,
+        b09=a21*a32-a22*a31, b10=a21*a33-a23*a31, b11=a22*a33-a23*a32;
+  let det = b00*b11 - b01*b10 + b02*b09 + b03*b08 - b04*b07 + b05*b06;
+  if (Math.abs(det) < 1e-12) return m4Ident();
+  det = 1 / det;
+  out[0] = (a11*b11 - a12*b10 + a13*b09)*det;
+  out[1] = (a02*b10 - a01*b11 - a03*b09)*det;
+  out[2] = (a31*b05 - a32*b04 + a33*b03)*det;
+  out[3] = (a22*b04 - a21*b05 - a23*b03)*det;
+  out[4] = (a12*b08 - a10*b11 - a13*b07)*det;
+  out[5] = (a00*b11 - a02*b08 + a03*b07)*det;
+  out[6] = (a32*b02 - a30*b05 - a33*b01)*det;
+  out[7] = (a20*b05 - a22*b02 + a23*b01)*det;
+  out[8] = (a10*b10 - a11*b08 + a13*b06)*det;
+  out[9] = (a01*b08 - a00*b10 - a03*b06)*det;
+  out[10]= (a30*b04 - a31*b02 + a33*b00)*det;
+  out[11]= (a21*b02 - a20*b04 - a23*b00)*det;
+  out[12]= (a11*b07 - a10*b09 - a12*b06)*det;
+  out[13]= (a00*b09 - a01*b07 + a02*b06)*det;
+  out[14]= (a31*b01 - a30*b03 - a32*b00)*det;
+  out[15]= (a20*b03 - a21*b01 + a22*b00)*det;
+  return out;
+}
+function m4Persp(fovyRad, aspect, near, far) {
+  const f = 1 / Math.tan(fovyRad * 0.5), nf = 1 / (near - far);
+  const m = new Float32Array(16);
+  m[0] = f / aspect; m[5] = f; m[10] = (far + near) * nf; m[11] = -1; m[14] = 2 * far * near * nf;
+  return m;
+}
+function m4LookAt(eye, target, up) {
+  const z = vNorm(vSub(eye, target));
+  const x = vNorm(vCross(up, z));
+  const y = vCross(z, x);
+  return new Float32Array([
+    x[0], y[0], z[0], 0,
+    x[1], y[1], z[1], 0,
+    x[2], y[2], z[2], 0,
+    -vDot(x, eye), -vDot(y, eye), -vDot(z, eye), 1
+  ]);
+}
+function m4FromBasis(x, y, z, pos) {
+  return new Float32Array([
+    x[0], x[1], x[2], 0,
+    y[0], y[1], y[2], 0,
+    z[0], z[1], z[2], 0,
+    pos[0], pos[1], pos[2], 1
+  ]);
+}
+function segmentMat(a, b, w) {
+  const d = vSub(b, a);
+  const len = Math.max(vLen(d), 1e-5);
+  const y = vScale(d, 1 / len);
+  const ref = Math.abs(y[0]) < 0.9 ? [1, 0, 0] : [0, 0, 1];
+  const z = vNorm(vCross(ref, y));
+  const x = vCross(y, z);
+  const mid = vScale(vAdd(a, b), 0.5);
+  return m4FromBasis(vScale(x, w), vScale(y, len), vScale(z, w), mid);
+}
+function sleeveMat(a, b, length) {
+  const m = segmentMat(b, a, 1);
+  m[4] /= length; m[5] /= length; m[6] /= length;
+  m[12] = a[0]; m[13] = a[1]; m[14] = a[2];
+  return m;
+}
+function solveElbow(s, h, l1, l2, hint) {
+  const d = vSub(h, s);
+  const len = vLen(d);
+  const r = Math.min(len, l1 + l2 - 1e-4);
+  if (r < 1e-5) return s;
+  const n = vScale(d, 1 / len);
+  const along = (l1*l1 - l2*l2 + r*r) / (2 * r);
+  const up = Math.sqrt(Math.max(0, l1*l1 - along*along));
+  let side = vSub(hint, vScale(n, vDot(hint, n)));
+  if (vDot(side, side) < 1e-8) {
+    side = vCross(n, Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]);
+  }
+  const perp = vNorm(side);
+  return vAdd(vAdd(s, vScale(n, along)), vScale(perp, up));
+}
+function solveLeg(dy, dz, l1, l2) {
+  let r = Math.hypot(dy, dz);
+  r = clamp(r, Math.abs(l1 - l2) + 1e-4, l1 + l2 - 1e-4);
+  const phi = Math.atan2(-dz, -dy);
+  const beta = Math.acos(clamp((l1*l1 + r*r - l2*l2) / (2 * l1 * r), -1, 1));
+  const gamma = Math.acos(clamp((l1*l1 + l2*l2 - r*r) / (2 * l1 * l2), -1, 1));
+  return [phi + beta, -(Math.PI - gamma)];
+}
+
+/* ============================================================================
+ * 2. 材质 Finish 定义 & 默认人物数据（1:1 对齐 src/game/character_mesh.cpp）
+ * ============================================================================ */
+const FINISHES = [
+  { id: 'Base',  label: '主体',   desc: '随部位底色（衣蓝/裤灰/肤色/鞋黑）' },
+  { id: 'Ink',   label: '深边',   desc: '深色包边/拉链/胶边' },
+  { id: 'Amber', label: '琥珀',   desc: 'OneMile 琥珀黄条纹' },
+  { id: 'Tape',  label: '银白',   desc: '反光银白条/徽记' },
+  { id: 'Shell', label: '盔壳',   desc: '头盔硬壳亮蓝' },
+  { id: 'Panel', label: '肩片',   desc: '夹克深蓝拼色' },
+  { id: 'Glass', label: '镜片',   desc: '烟色护目镜' },
+];
+const FINISH_INDEX = Object.fromEntries(FINISHES.map((f, i) => [f.id, i]));
+
+const PART_META = [
+  { id: 'Head',    name: '头盔/脸', baseKey: 'skin',   node: 'head' },
+  { id: 'Jacket',  name: '夹克',    baseKey: 'jacket', node: 'torso' },
+  { id: 'Hip',     name: '髋部',    baseKey: 'pants',  node: 'pelvis' },
+  { id: 'Thigh',   name: '大腿',    baseKey: 'pants',  node: 'thigh_L' },
+  { id: 'Shin',    name: '小腿',    baseKey: 'pants',  node: 'shin_L' },
+  { id: 'Shoe',    name: '鞋',      baseKey: 'dark',   node: 'foot_L' },
+  { id: 'Sleeve',  name: '上臂袖',  baseKey: 'jacket', node: 'arm_L' },
+  { id: 'Forearm', name: '前臂',    baseKey: 'jacket', node: 'forearm_L' },
+  { id: 'Glove',   name: '手套',    baseKey: 'dark',   node: 'forearm_L' },
+];
+
+const R = (y, rx, rz, finish = 'Base', z = 0, tilt = 0, dip = 0, shoulder = 0, underarm = 0) =>
+  ({ y, rx, rz, finish, z, tilt, dip, shoulder, underarm });
+
+const O = (name, finish, pos, radii, pitch = 0, roll = 0, mirror = false) =>
+  ({ name, finish, pos: [...pos], radii: [...radii], pitch, roll, mirror });
+
+function createDefaultModel() {
+  return {
+    version: 1,
+    sleeveMode: 'armhole', // 'armhole'（最新袖笼连续放样）| 'classic'（独立袖管）
+    coatHole: { enabled: true, bottom: 9, top: 16, side: 12 },
+    extras: { vent: true, zip: true, badge: true },
+    style: {
+      clothRough: 0.85,
+      shellRough: 0.30,
+      baseColors: {
+        jacket: [0.20, 0.46, 0.84],
+        pants:  [0.18, 0.20, 0.28],
+        skin:   [0.85, 0.68, 0.55],
+        dark:   [0.15, 0.15, 0.17],
+      },
+      swatches: {
+        Ink:   [0.065, 0.086, 0.14],
+        Amber: [1.00,  0.72,  0.08],
+        Tape:  [0.97,  0.97,  0.91],
+        Shell: [0.16,  0.44,  0.87],
+        Panel: [0.10,  0.225, 0.45],
+        Glass: [0.08,  0.16,  0.22],
+      }
+    },
+    parts: {
+      Head: {
+        lofts: [
+          {
+            name: '面部 (face)', segs: 20,
+            rings: [
+              R(0.003, 0.037, 0.042, 'Base', -0.048),
+              R(0.026, 0.071, 0.084, 'Base', -0.028),
+              R(0.081, 0.090, 0.103, 'Base', -0.013),
+              R(0.138, 0.094, 0.110, 'Base', -0.008),
+              R(0.180, 0.076, 0.085, 'Base',  0.000),
+            ]
+          },
+          {
+            name: '盔壳 (helmet)', segs: 40,
+            rings: [
+              R(0.097, 0.108, 0.131, 'Ink',   0.010, -0.052),
+              R(0.103, 0.122, 0.145, 'Ink',   0.010, -0.052),
+              R(0.119, 0.126, 0.150, 'Shell', 0.010, -0.050),
+              R(0.137, 0.132, 0.154, 'Tape',  0.009, -0.041),
+              R(0.149, 0.135, 0.157, 'Amber', 0.009, -0.038),
+              R(0.171, 0.136, 0.158, 'Shell', 0.009, -0.033),
+              R(0.188, 0.134, 0.155, 'Shell', 0.009, -0.029),
+              R(0.202, 0.131, 0.151, 'Shell', 0.010, -0.024),
+              R(0.232, 0.117, 0.137, 'Shell', 0.012, -0.015),
+              R(0.258, 0.090, 0.107, 'Shell', 0.014, -0.008),
+              R(0.276, 0.056, 0.067, 'Shell', 0.014, -0.003),
+              R(0.283, 0.022, 0.026, 'Shell', 0.014,  0.000),
+              R(0.284, 0.006, 0.007, 'Shell', 0.014,  0.000),
+            ]
+          }
+        ],
+        ovals: [
+          O('鼻尖',     'Base',  [0, 0.084, -0.113], [0.016, 0.023, 0.019], 0, 0, false),
+          O('嘴线',     'Ink',   [0, 0.050, -0.107], [0.020, 0.0025, 0.004], 0, 0, false),
+          O('后脑发',   'Ink',   [0, 0.085,  0.035], [0.098, 0.079, 0.084], 0, 0, false),
+          O('耳朵',     'Base',  [0.091, 0.078, -0.008], [0.014, 0.027, 0.016], 0, 0, true),
+          O('下颌绑带', 'Ink',   [0.081, 0.059, -0.043], [0.010, 0.065, 0.011], 0.46, -0.32, true),
+          O('护目镜片', 'Glass', [0.046, 0.119, -0.101], [0.055, 0.032, 0.029], 0.06, -0.07, true),
+          O('护目镜桥', 'Ink',   [0, 0.127, -0.117], [0.029, 0.009, 0.010], 0, 0, false),
+          O('帽檐底',   'Ink',   [0, 0.164, -0.124], [0.120, 0.011, 0.081], -0.11, 0, false),
+          O('帽檐顶',   'Shell', [0, 0.172, -0.124], [0.119, 0.010, 0.080], -0.11, 0, false),
+          O('耳侧旋钮', 'Ink',   [0.127, 0.124, -0.019], [0.008, 0.020, 0.020], 0, 0, true),
+          O('旋钮银点', 'Tape',  [0.134, 0.124, -0.019], [0.003, 0.011, 0.011], 0, 0, true),
+        ]
+      },
+      Jacket: {
+        lofts: [
+          {
+            name: '衣身 (kCoat)', segs: 48, isCoat: true,
+            rings: [
+              R(-0.030, 0.157, 0.116, 'Ink'),
+              R( 0.001, 0.166, 0.125, 'Panel'),
+              R( 0.019, 0.182, 0.138, 'Base'),
+              R( 0.061, 0.187, 0.140, 'Base'),
+              R( 0.092, 0.179, 0.126, 'Base'),
+              R( 0.113, 0.185, 0.132, 'Base'),
+              R( 0.171, 0.170, 0.113, 'Base'),
+              R( 0.225, 0.184, 0.125, 'Base'),
+              R( 0.254, 0.190, 0.133, 'Base'),
+              R( 0.330, 0.184, 0.133, 'Base'),
+              R( 0.373, 0.203, 0.134, 'Base'),
+              R( 0.411, 0.214, 0.135, 'Tape',  0, 0, 0.008),
+              R( 0.425, 0.216, 0.135, 'Amber', 0, 0, 0.008),
+              R( 0.479, 0.218, 0.131, 'Panel', 0, 0, 0.008),
+              R( 0.507, 0.216, 0.124, 'Panel'),
+              R( 0.533, 0.208, 0.116, 'Panel'),
+              R( 0.559, 0.186, 0.106, 'Panel'),
+              R( 0.576, 0.142, 0.096, 'Panel'),
+              R( 0.586, 0.105, 0.087, 'Panel'),
+              R( 0.589, 0.072, 0.066, 'Base'),
+            ]
+          },
+          {
+            name: '立领 (collar)', segs: 20,
+            rings: [
+              R(0.539, 0.110, 0.094, 'Ink'),
+              R(0.583, 0.106, 0.093, 'Ink'),
+              R(0.591, 0.110, 0.096, 'Panel'),
+              R(0.607, 0.107, 0.094, 'Panel'),
+              R(0.611, 0.094, 0.083, 'Base'),
+            ]
+          },
+          {
+            name: '脖颈内衬 (neck)', segs: 20,
+            rings: [
+              R(0.575, 0.063, 0.061, 'Ink'),
+              R(0.648, 0.069, 0.063, 'Base'),
+            ]
+          }
+        ],
+        ovals: [
+          O('拉链拉头', 'Tape', [0, 0.497, -0.131], [0.007, 0.021, 0.005], 0.17, 0, false),
+        ]
+      },
+      Hip: {
+        lofts: [{
+          name: '髋部 (hip)', segs: 20,
+          rings: [
+            R(-0.070, 0.113, 0.097),
+            R(-0.048, 0.155, 0.122),
+            R( 0.012, 0.171, 0.130),
+            R( 0.073, 0.156, 0.112),
+          ]
+        }],
+        ovals: []
+      },
+      Thigh: {
+        lofts: [{
+          name: '大腿 (thigh)', segs: 20,
+          rings: [
+            R(-0.467, 0.036, 0.040),
+            R(-0.440, 0.064, 0.068),
+            R(-0.394, 0.070, 0.076),
+            R(-0.335, 0.068, 0.072),
+            R(-0.168, 0.084, 0.098),
+            R(-0.040, 0.093, 0.111),
+            R( 0.025, 0.079, 0.093),
+          ]
+        }],
+        ovals: []
+      },
+      Shin: {
+        lofts: [{
+          name: '小腿 (shin)', segs: 20,
+          rings: [
+            R(-0.400, 0.043, 0.050, 'Ink'),
+            R(-0.359, 0.048, 0.053),
+            R(-0.350, 0.058, 0.059),
+            R(-0.317, 0.054, 0.057),
+            R(-0.284, 0.056, 0.060),
+            R(-0.155, 0.065, 0.073, 'Base', 0.013),
+            R(-0.084, 0.064, 0.072, 'Base', 0.010),
+            R(-0.020, 0.064, 0.063),
+            R( 0.035, 0.047, 0.051),
+          ]
+        }],
+        ovals: []
+      },
+      Shoe: {
+        lofts: [{
+          name: '运动鞋 (shoe)', segs: 20,
+          rings: [
+            R(-0.065, 0.049, 0.118, 'Ink',   -0.062),
+            R(-0.059, 0.057, 0.128, 'Tape',  -0.062),
+            R(-0.040, 0.057, 0.128, 'Base',  -0.062),
+            R(-0.018, 0.055, 0.119, 'Base',  -0.059),
+            R( 0.001, 0.055, 0.093, 'Base',  -0.035),
+            R( 0.042, 0.052, 0.069, 'Amber', -0.009),
+            R( 0.053, 0.050, 0.063, 'Ink',   -0.009),
+            R( 0.060, 0.047, 0.060, 'Ink',   -0.008),
+          ]
+        }],
+        ovals: []
+      },
+      Sleeve: {
+        lofts: [{
+          name: '独立上臂袖 (classic)', segs: 20,
+          rings: [
+            R(-0.342, 0.037, 0.037, 'Panel'),
+            R(-0.317, 0.059, 0.059, 'Panel'),
+            R(-0.281, 0.067, 0.068, 'Panel'),
+            R(-0.226, 0.062, 0.064, 'Base'),
+            R(-0.201, 0.069, 0.072, 'Base'),
+            R(-0.186, 0.065, 0.066, 'Base'),
+            R(-0.166, 0.070, 0.072, 'Base'),
+            R(-0.130, 0.069, 0.071, 'Base'),
+            R(-0.090, 0.060, 0.061, 'Base'),
+            R(-0.048, 0.044, 0.045, 'Base'),
+            R(-0.010, 0.027, 0.028, 'Base'),
+            R( 0.014, 0.016, 0.017, 'Base'),
+          ]
+        }],
+        ovals: []
+      },
+      Forearm: {
+        lofts: [{
+          name: '前臂袖 (forearm)', segs: 20,
+          rings: [
+            R(-0.278, 0.037, 0.038, 'Ink'),
+            R(-0.243, 0.039, 0.040, 'Tape'),
+            R(-0.230, 0.041, 0.042, 'Base'),
+            R(-0.221, 0.046, 0.047, 'Base'),
+            R(-0.194, 0.043, 0.045, 'Base'),
+            R(-0.165, 0.047, 0.049, 'Base'),
+            R(-0.087, 0.054, 0.057, 'Base'),
+            R(-0.040, 0.058, 0.061, 'Panel'),
+            R( 0.005, 0.056, 0.058, 'Panel'),
+            R( 0.034, 0.037, 0.038, 'Panel'),
+          ]
+        }],
+        ovals: []
+      },
+      Glove: {
+        lofts: [{
+          name: '手套 (glove)', segs: 16,
+          rings: [
+            R(-0.045, 0.021, 0.022, 'Base'),
+            R(-0.034, 0.039, 0.034, 'Base'),
+            R(-0.007, 0.046, 0.040, 'Base'),
+            R( 0.020, 0.043, 0.041, 'Ink'),
+            R( 0.040, 0.039, 0.039, 'Amber'),
+            R( 0.048, 0.038, 0.038, 'Base'),
+          ]
+        }],
+        ovals: [
+          O('拳峰护垫', 'Ink', [0, 0.005, -0.030], [0.030, 0.024, 0.017], -0.4, 0, false),
+        ]
+      }
+    }
+  };
+}
+
+/* ============================================================================
+ * 3. 几何放样生成器（1:1 复刻 character_mesh.cpp：loft / oval / vent / badge / sleeves）
+ * ============================================================================ */
+function ringPoint(r, a) {
+  const c = Math.cos(a), s = Math.sin(a);
+  const sh = r.shoulder || 0, ua = r.underarm || 0;
+  if (sh !== 0 || ua !== 0) {
+    const side = sh * s * s;
+    const u = (Math.abs(r.rx * s) - 0.162) / 0.048;
+    const fold = ua > 0 ? ua * Math.exp(-u * u) : 0;
+    return [
+      r.rx * s,
+      r.y + (r.tilt || 0) * c - (r.dip || 0) * Math.abs(c) - (0.022 + 0.020 * s * s * s * s) * side + 0.004 * fold,
+      (r.z || 0) + r.rz * c * (1 + 0.23 * side - 0.21 * fold) - 0.014 * side * side
+    ];
+  }
+  return [
+    r.rx * s,
+    r.y + (r.tilt || 0) * c - (r.dip || 0) * Math.abs(c),
+    (r.z || 0) + r.rz * c
+  ];
+}
+
+function makeSurfaces() {
+  return FINISHES.map(() => ({ pos: [], nrm: [], idx: [] }));
+}
+function pushVert(s, p, n) {
+  const idx = s.pos.length / 3;
+  s.pos.push(p[0], p[1], p[2]);
+  s.nrm.push(n[0], n[1], n[2]);
+  return idx;
+}
+
+function buildLoftInto(surfaces, rings, n, holeCfg) {
+  if (!rings || rings.length < 2) return;
+  const pt = (ri, j) => ringPoint(rings[ri], TAU * ((j + n) % n) / n);
+  const sample = (ri, i) => {
+    const across = vSub(pt(ri, i + 1), pt(ri, i - 1));
+    const up = vSub(pt(ri === rings.length - 1 ? ri : ri + 1, i), pt(ri === 0 ? ri : ri - 1, i));
+    return [pt(ri, i), vNorm(vCross(across, up))];
+  };
+  const useHole = !!(holeCfg && holeCfg.enabled);
+  const kSide = holeCfg ? holeCfg.side : 12;
+
+  for (let row = 0; row < rings.length - 1; ++row) {
+    const fi = FINISH_INDEX[rings[row].finish] ?? 0;
+    const s = surfaces[fi];
+    const start = s.pos.length / 3;
+    for (let i = 0; i < n; ++i) {
+      const [p0, n0] = sample(row, i);
+      const [p1, n1] = sample(row + 1, i);
+      pushVert(s, p0, n0);
+      pushVert(s, p1, n1);
+      const col = i % (2 * kSide);
+      if (useHole && row >= holeCfg.bottom && row < holeCfg.top && col >= (kSide >> 1) && col < ((3 * kSide) >> 1)) {
+        continue;
+      }
+      const a = start + 2 * i, b = start + 2 * ((i + 1) % n);
+      s.idx.push(a, b, a + 1, a + 1, b, b + 1);
+    }
+  }
+  // 顶底封口
+  for (const endIdx of [0, rings.length - 1]) {
+    const r = rings[endIdx];
+    const finRow = endIdx === 0 ? 0 : rings.length - 2;
+    const s = surfaces[FINISH_INDEX[rings[finRow].finish] ?? 0];
+    const rzSafe = Math.abs(r.rz) > 1e-5 ? r.rz : 1e-5;
+    const nrm = vScale(vNorm([0, 1, -(r.tilt || 0) / rzSafe]), endIdx === 0 ? -1 : 1);
+    const center = pushVert(s, [0, r.y, r.z || 0], nrm);
+    for (let i = 0; i < n; ++i) {
+      pushVert(s, ringPoint(r, TAU * i / n), nrm);
+    }
+    for (let i = 0; i < n; ++i) {
+      let a = center + 1 + i, b = center + 1 + ((i + 1) % n);
+      if (endIdx === 0) [a, b] = [b, a];
+      s.idx.push(center, a, b);
+    }
+  }
+}
+
+function buildOvalInto(surfaces, o, sideSign = 1) {
+  const s = surfaces[FINISH_INDEX[o.finish] ?? 0];
+  const p = [o.pos[0] * sideSign, o.pos[1], o.pos[2]];
+  const rad = o.radii;
+  const rot = m4Mul(m4RotZ((o.roll || 0) * sideSign), m4RotX(o.pitch || 0));
+  const n = 16, rows = 8;
+  const start = s.pos.length / 3;
+  for (let j = 0; j <= rows; ++j) {
+    const lat = TAU * (j / rows - 0.5) * 0.5;
+    const cl = Math.cos(lat), sl = Math.sin(lat);
+    for (let i = 0; i < n; ++i) {
+      const a = TAU * i / n;
+      const v = [Math.sin(a) * cl, sl, Math.cos(a) * cl];
+      const pos = vAdd(p, m4TransformDir(rot, vMul(v, rad)));
+      const nrm = vNorm(m4TransformDir(rot, vNorm([
+        v[0] / Math.max(rad[0], 1e-5),
+        v[1] / Math.max(rad[1], 1e-5),
+        v[2] / Math.max(rad[2], 1e-5)
+      ])));
+      pushVert(s, pos, nrm);
+      const u = start + j * n + i, b = start + j * n + ((i + 1) % n);
+      if (j && j < rows) s.idx.push(u, b, u + n);
+      if (j < rows - 1) s.idx.push(u + n, b, b + n);
+    }
+  }
+}
+
+function buildVentInto(surfaces, helmetRings, side) {
+  if (!helmetRings || helmetRings.length < 12) return;
+  const s = surfaces[FINISH_INDEX.Ink];
+  const start = s.pos.length / 3;
+  const centers = [0.51, 0.53, 0.57, 0.66, 0.89];
+  const widths  = [0.06, 0.146, 0.166, 0.148, 0.077];
+  for (let j = 0; j < 5; ++j) {
+    const ri = 6 + j;
+    const r = helmetRings[ri];
+    const rUp = helmetRings[Math.min(helmetRings.length - 1, ri + 1)];
+    const rDn = helmetRings[Math.max(0, ri - 1)];
+    for (let k = 0; k <= 4; ++k) {
+      const a = side * centers[j] + widths[j] * (0.5 * k - 1);
+      const along = vSub(ringPoint(r, a + 0.01), ringPoint(r, a - 0.01));
+      const up = vSub(ringPoint(rUp, a), ringPoint(rDn, a));
+      const nrm = vNorm(vCross(along, up));
+      pushVert(s, vAdd(ringPoint(r, a), vScale(nrm, 0.0018)), nrm);
+      const q = start + 5 * j + k;
+      if (j && k) s.idx.push(q - 6, q - 5, q - 1, q - 1, q - 5, q);
+    }
+  }
+}
+
+function buildBadgeInto(surfaces) {
+  const s = surfaces[FINISH_INDEX.Tape];
+  const strip = (x, y, w, slope, h) => {
+    const start = s.pos.length / 3;
+    for (let i = 0; i <= 8; ++i) {
+      for (const k of [0, 1]) {
+        const v = y + slope * i / 8 + k * h;
+        const u = x + w * i / 8 + 0.25 * (v - 0.329);
+        const a = Math.asin(clamp(u / 0.205, -0.99, 0.99));
+        const p = [u, v, 0.137 * Math.cos(a)];
+        const n = vNorm([u / 0.205, 0, 1.5 * Math.cos(a)]);
+        pushVert(s, p, n);
+      }
+      const j = start + 2 * i;
+      if (i) s.idx.push(j - 2, j, j - 1, j - 1, j, j + 1);
+    }
+  };
+  strip( 0.013, 0.276, 0.034, 0,     0.105);
+  strip(-0.025, 0.333, 0.039, 0.025, 0.023);
+  strip(-0.085, 0.331, 0.052, 0,     0.014);
+  strip(-0.065, 0.305, 0.057, 0,     0.014);
+}
+
+function buildZipInto(surfaces, coatRings) {
+  if (!coatRings || coatRings.length < 2) return;
+  const s = surfaces[FINISH_INDEX.Ink];
+  for (let i = 0; i < coatRings.length; ++i) {
+    const r = coatRings[i];
+    const q = s.pos.length / 3;
+    const p = [0, r.y - (r.dip || 0), (r.z || 0) - r.rz - 0.002];
+    pushVert(s, [p[0] + 0.009, p[1], p[2]], [0, 0, -1]);
+    pushVert(s, [p[0] - 0.009, p[1], p[2]], [0, 0, -1]);
+    if (i > 0) s.idx.push(q - 2, q - 1, q, q, q - 1, q + 1);
+  }
+}
+
+/* 无缝袖笼连肘放样：沿着 kCoat 左右袖笼边界点直接放样到两肘，色带顺着肩袖连续过渡 */
+function buildArmholeSleeves(model, elbowsInTorso) {
+  const surfaces = makeSurfaces();
+  const coat = model.parts.Jacket.lofts[0];
+  if (!coat || coat.rings.length < 18) return surfaces;
+  const rings = coat.rings;
+  const kSide = model.coatHole.side;
+  const n = 4 * kSide;
+  const kBot = clamp(model.coatHole.bottom, 1, rings.length - 3);
+  const kTop = clamp(model.coatHole.top, kBot + 2, rings.length - 1);
+
+  const pt = (ri, i) => ringPoint(rings[ri], TAU * ((i + n) % n) / n);
+
+  for (let sideIdx = 0; sideIdx < 2; ++sideIdx) {
+    const sx = sideIdx === 0 ? -1 : 1; // 0 = 左(-X), 1 = 右(+X)
+    const elbow = elbowsInTorso[sideIdx];
+    // 收集该侧袖笼边界环（从下沿→后侧→上沿→前侧，逆时针朝外）
+    // sin(a) > 0 对应 +X（右侧，i in [0, 2*kSide]），sin(a) < 0 对应 -X（左侧，i in [2*kSide, 4*kSide]）
+    const baseCol = sideIdx === 1 ? (kSide >> 1) : (2 * kSide + (kSide >> 1));
+    const colEnd = baseCol + kSide;
+    const loopPts = [];
+    const loopFin = [];
+
+    // 按袖笼四周顺序采样闭合环（使绕行方向朝向外侧）
+    if (sideIdx === 1) {
+      // +X 侧：下沿 i 从 colEnd -> baseCol，前侧 row 从 kBot -> kTop，上沿 i 从 baseCol -> colEnd，后侧 row 从 kTop -> kBot
+      for (let i = colEnd; i > baseCol; --i) { loopPts.push(pt(kBot, i)); loopFin.push(rings[kBot].finish); }
+      for (let r = kBot; r < kTop; ++r) { loopPts.push(pt(r, baseCol)); loopFin.push(rings[r].finish); }
+      for (let i = baseCol; i < colEnd; ++i) { loopPts.push(pt(kTop, i)); loopFin.push(rings[kTop - 1].finish); }
+      for (let r = kTop; r > kBot; --r) { loopPts.push(pt(r, colEnd)); loopFin.push(rings[r - 1].finish); }
+    } else {
+      // -X 侧：baseCol(前) -> colEnd(后) 在上沿，保证 tangArm × tangRing 朝外
+      for (let i = colEnd; i > baseCol; --i) { loopPts.push(pt(kBot, i)); loopFin.push(rings[kBot].finish); }
+      for (let r = kBot; r < kTop; ++r) { loopPts.push(pt(r, baseCol)); loopFin.push(rings[r].finish); }
+      for (let i = baseCol; i < colEnd; ++i) { loopPts.push(pt(kTop, i)); loopFin.push(rings[kTop - 1].finish); }
+      for (let r = kTop; r > kBot; --r) { loopPts.push(pt(r, colEnd)); loopFin.push(rings[r - 1].finish); }
+    }
+
+    const M = loopPts.length;
+    if (M < 4) continue;
+    // 计算袖笼中心与目标轴
+    let cen = [0, 0, 0];
+    for (const p of loopPts) cen = vAdd(cen, p);
+    cen = vScale(cen, 1 / M);
+
+    const axis = vSub(elbow, cen);
+    const armLen = Math.max(vLen(axis), 0.12);
+    const dir = vScale(axis, 1 / armLen);
+    // 构造肘部圆截面基底
+    const ref = Math.abs(dir[1]) < 0.85 ? [0, 1, 0] : [0, 0, 1];
+    const bU = vNorm(vCross(ref, dir));
+    const bV = vCross(dir, bU);
+
+    // 将每个袖笼点投影到 (bU, bV) 得到角度，保证与肘部圆截面无扭曲对齐
+    const loopAngles = loopPts.map(p => {
+      const rel = vSub(p, cen);
+      return Math.atan2(vDot(rel, bV), vDot(rel, bU));
+    });
+
+    // 沿臂长插值 7 圈（t = 0 在袖笼口，t = 1 在肘部下方略微重叠）
+    const steps = [
+      { t: 0.00, r: 0.000, fin: null },
+      { t: 0.16, r: 0.072, fin: 'carry' },
+      { t: 0.34, r: 0.070, fin: 'Base' },
+      { t: 0.54, r: 0.068, fin: 'Base' },
+      { t: 0.72, r: 0.064, fin: 'Base' },
+      { t: 0.90, r: 0.059, fin: 'Panel' },
+      { t: 1.06, r: 0.052, fin: 'Panel' },
+    ];
+
+    const grid = steps.map((st, si) => {
+      if (si === 0) return loopPts;
+      const cPos = vAdd(cen, vScale(dir, armLen * st.t));
+      const blend = smoothstep(0.0, 0.45, st.t);
+      return loopPts.map((lp, k) => {
+        const ang = loopAngles[k];
+        const circlePt = vAdd(cPos, vAdd(vScale(bU, Math.cos(ang) * st.r), vScale(bV, Math.sin(ang) * st.r)));
+        const carryPt = vAdd(lp, vScale(dir, armLen * st.t));
+        return vMix(carryPt, circlePt, blend);
+      });
+    });
+
+    // 法线与三角面
+    const getNormal = (si, k) => {
+      const pPrev = grid[si][(k - 1 + M) % M];
+      const pNext = grid[si][(k + 1) % M];
+      const sPrev = grid[Math.max(0, si - 1)][k];
+      const sNext = grid[Math.min(grid.length - 1, si + 1)][k];
+      const tangRing = vSub(pNext, pPrev);
+      const tangArm = vSub(sNext, sPrev);
+      return vNorm(vCross(tangArm, tangRing));
+    };
+
+    for (let si = 0; si < grid.length - 1; ++si) {
+      for (let k = 0; k < M; ++k) {
+        const k2 = (k + 1) % M;
+        let finName;
+        if (si === 0) {
+          finName = loopFin[k];
+        } else if (steps[si].fin === 'carry') {
+          finName = loopFin[k] === 'Panel' ? 'Panel' : 'Base';
+        } else {
+          finName = steps[si].fin || 'Base';
+        }
+        const s = surfaces[FINISH_INDEX[finName] ?? 0];
+        const base = s.pos.length / 3;
+        pushVert(s, grid[si][k], getNormal(si, k));
+        pushVert(s, grid[si][k2], getNormal(si, k2));
+        pushVert(s, grid[si + 1][k], getNormal(si + 1, k));
+        pushVert(s, grid[si + 1][k2], getNormal(si + 1, k2));
+        s.idx.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+      }
+    }
+  }
+  return surfaces;
+}
+
+function buildPartSurfaces(model, partId) {
+  const surfaces = makeSurfaces();
+  const part = model.parts[partId];
+  if (!part) return surfaces;
+  for (const lf of part.lofts) {
+    const hole = (partId === 'Jacket' && lf.isCoat && model.sleeveMode === 'armhole' && model.coatHole.enabled)
+      ? model.coatHole : null;
+    const segs = hole ? (4 * model.coatHole.side) : (lf.segs || 20);
+    buildLoftInto(surfaces, lf.rings, segs, hole);
+  }
+  for (const o of part.ovals) {
+    if (o.mirror) {
+      buildOvalInto(surfaces, o, -1);
+      buildOvalInto(surfaces, o, 1);
+    } else {
+      buildOvalInto(surfaces, o, 1);
+    }
+  }
+  if (partId === 'Head' && model.extras.vent && part.lofts[1]) {
+    buildVentInto(surfaces, part.lofts[1].rings, -1);
+    buildVentInto(surfaces, part.lofts[1].rings, 1);
+  }
+  if (partId === 'Jacket') {
+    if (model.extras.zip && part.lofts[0]) buildZipInto(surfaces, part.lofts[0].rings);
+    if (model.extras.badge) buildBadgeInto(surfaces);
+  }
+  return surfaces;
+}
+
+/* ============================================================================
+ * 4. 骨架与姿态解算（1:1 复刻 src/game/rider_rig.cpp）
+ * ============================================================================ */
+const RIG_CONST = {
+  wheelR: 0.26,
+  rackTop: 0.745,
+  hip: [0, 0.86, -0.36],
+  hipX: 0.11,
+  thigh: 0.42,
+  shin: 0.40,
+  playerAnkle: [0, 0.62, -0.74],
+  torsoLean: -0.35,
+  hand: [0.27, 1.12, -1.03],
+  upperArm: 0.30,
+  forearm: 0.30,
+  boxCenter: [0, 1.0, 0.15],
+  boxInnerW: 0.40,
+  boxInnerH: 0.38,
+  boxWall: 0.02,
+};
+
+const RIG_NODES = [
+  { name: 'bike',        parent: -1, t: [0, 0, 0] },
+  { name: 'rear_wheel',  parent: 0,  t: [0, RIG_CONST.wheelR, 0] },
+  { name: 'fork',        parent: 0,  t: [0, 0.78, -1.08] },
+  { name: 'front_wheel', parent: 2,  t: [0, RIG_CONST.wheelR - 0.78, -0.12] },
+  { name: 'pelvis',      parent: 0,  t: RIG_CONST.hip },
+  { name: 'torso',       parent: 4,  t: [0, 0.04, 0] },
+  { name: 'head',        parent: 5,  t: [0, 0.58, 0] },
+  { name: 'thigh_L',     parent: 4,  t: [-RIG_CONST.hipX, 0, 0] },
+  { name: 'shin_L',      parent: 7,  t: [0, -RIG_CONST.thigh, 0] },
+  { name: 'foot_L',      parent: 8,  t: [0, -RIG_CONST.shin, 0] },
+  { name: 'thigh_R',     parent: 4,  t: [ RIG_CONST.hipX, 0, 0] },
+  { name: 'shin_R',      parent: 10, t: [0, -RIG_CONST.thigh, 0] },
+  { name: 'foot_R',      parent: 11, t: [0, -RIG_CONST.shin, 0] },
+  { name: 'arm_L',       parent: 5,  t: [-0.21, 0.50, 0] },
+  { name: 'forearm_L',   parent: 13, t: [0, -RIG_CONST.upperArm, 0] },
+  { name: 'arm_R',       parent: 5,  t: [ 0.21, 0.50, 0] },
+  { name: 'forearm_R',   parent: 15, t: [0, -RIG_CONST.upperArm, 0] },
+];
+const N = Object.fromEntries(RIG_NODES.map((n, i) => [n.name, i]));
+const [SEAT_A, SEAT_K] = solveLeg(
+  RIG_CONST.playerAnkle[1] - RIG_CONST.hip[1],
+  RIG_CONST.playerAnkle[2] - RIG_CONST.hip[2],
+  RIG_CONST.thigh, RIG_CONST.shin
+);
+
+function evalRigWorld(root, euler) {
+  const world = new Array(RIG_NODES.length);
+  for (let i = 0; i < RIG_NODES.length; ++i) {
+    const nd = RIG_NODES[i];
+    const loc = m4Local(nd.t, euler[i]);
+    world[i] = nd.parent < 0 ? m4Mul(root, loc) : m4Mul(world[nd.parent], loc);
+  }
+  return world;
+}
+
+function boxGrip(lidDeg, moving) {
+  const r = RIG_CONST.boxInnerW * 0.5 + RIG_CONST.boxWall;
+  const h = RIG_CONST.boxInnerH * 0.5;
+  if (!moving) return [-r - 0.044, h - 0.060, -0.62 * r];
+  const hinge = [0, h, r + 0.012];
+  const m = m4Mul(m4Trans(hinge[0], hinge[1], hinge[2]), m4Mul(m4RotX(lidDeg * DEG), m4Trans(-hinge[0], -hinge[1], -hinge[2])));
+  return m4TransformPt(m, [-r - 0.059, h + 0.013, 0]);
+}
+
+function applyReach(root, worldRider, contact) {
+  const ax0 = [root[0], root[1], root[2]];
+  const ax2 = [root[8], root[9], root[10]];
+  const arms = [N.arm_L, N.arm_R], fares = [N.forearm_L, N.forearm_R];
+  for (let i = 0; i < 2; ++i) {
+    const arm = worldRider[arms[i]], fore = worldRider[fares[i]];
+    const shoulder = [arm[12], arm[13], arm[14]];
+    const wrist = m4TransformPt(fore, [0, -RIG_CONST.forearm, 0]);
+    const goal = m4TransformPt(root, contact.hand[i]);
+    const d = vSub(vMix(wrist, goal, contact.weight), shoulder);
+    const r = vLen(d);
+    if (r < 1e-5) continue;
+    const hand = vAdd(shoulder, vScale(d, Math.min(1, (RIG_CONST.upperArm + RIG_CONST.forearm - 1e-4) / r)));
+    const out = m4TransformDir(root, [-1, -0.55, i ? 0.85 : -0.85]);
+    const joint = solveElbow(shoulder, hand, RIG_CONST.upperArm, RIG_CONST.forearm, out);
+    const orient = (a, b) => {
+      const y = vNorm(vSub(a, b));
+      let z = vCross(ax0, y);
+      if (vDot(z, z) < 1e-6) z = vCross(ax2, y);
+      z = vNorm(z);
+      const x = vCross(y, z);
+      return m4FromBasis(x, y, z, a);
+    };
+    worldRider[arms[i]] = orient(shoulder, joint);
+    worldRider[fares[i]] = orient(joint, hand);
+  }
+}
+
+function computePose(poseName, param, customJoints) {
+  const euler = RIG_NODES.map(() => [0, 0, 0]);
+  let pelvisOffset = [0, 0, 0];
+  let lidDeg = 0;
+  let useRideArms = false;
+  let contact = null;
+  let bodyTilt = 0;
+
+  if (poseName === 'stand') {
+    pelvisOffset = [0, 0.025, 0.36]; // 居中站立在原点 (0, 0, 0)
+    euler[N.arm_L] = [0.06, 0, -0.08];
+    euler[N.arm_R] = [0.06, 0,  0.08];
+    euler[N.forearm_L] = [0.14, 0, 0];
+    euler[N.forearm_R] = [0.14, 0, 0];
+  } else if (poseName === 'ride') {
+    useRideArms = true;
+    euler[N.torso][0] = RIG_CONST.torsoLean;
+    euler[N.head][0] = -RIG_CONST.torsoLean;
+    for (const [th, sh, ft] of [[N.thigh_L, N.shin_L, N.foot_L], [N.thigh_R, N.shin_R, N.foot_R]]) {
+      euler[th][0] = SEAT_A; euler[sh][0] = SEAT_K; euler[ft][0] = -(SEAT_A + SEAT_K);
+    }
+    euler[N.head][1] = (param - 0.5) * 1.1; // 滑块控制左右扭头观察
+  } else if (poseName === 'foot') {
+    useRideArms = true;
+    const w = clamp(param, 0, 1);
+    bodyTilt = 0.28 * w; // 略向左倾压车
+    euler[N.torso][0] = RIG_CONST.torsoLean;
+    euler[N.head][0] = -RIG_CONST.torsoLean;
+    for (const [th, sh, ft] of [[N.thigh_L, N.shin_L, N.foot_L], [N.thigh_R, N.shin_R, N.foot_R]]) {
+      euler[th][0] = SEAT_A; euler[sh][0] = SEAT_K; euler[ft][0] = -(SEAT_A + SEAT_K);
+    }
+    // 左脚伸出撑地
+    const o = 15 * DEG;
+    const worldDir = [-Math.sin(o), -Math.cos(o), 0];
+    const invTilt = m4RotZ(-bodyTilt);
+    const legDir = m4TransformDir(invTilt, worldDir);
+    const a = Math.asin(clamp(-legDir[2], -1, 1));
+    const c = Math.atan2(legDir[0], -legDir[1]);
+    euler[N.thigh_L][0] = mix(SEAT_A, a, w);
+    euler[N.thigh_L][2] = mix(0, c, w);
+    euler[N.shin_L][0]  = mix(SEAT_K, 0, w);
+    euler[N.foot_L][0]  = mix(-(SEAT_A + SEAT_K), -a, w);
+  } else if (poseName === 'walk' || poseName === 'open') {
+    const p = clamp(param, 0, 1);
+    const kStandY = 0.025;
+    const kPosRide = [0, 0, 0];
+    const kPosPlant = [-0.08, kStandY, 0];
+    const kPosStand = [-0.54, kStandY, -0.02];
+    const kPosBox = [-0.51, kStandY, 0.51];
+    const kGripArmX = 0.85, kGripFaX = 0.55;
+    const kIdleArmX = 0.06, kIdleFaX = 0.14;
+    const kReachArmX = 1.15, kReachFaX = 0.35;
+    const kOpenArmX = 2.10, kOpenFaX = 0.20;
+
+    if (p < 0.16) {
+      const w = smoothstep(0, 0.16, p);
+      pelvisOffset = vMix(kPosRide, kPosPlant, w);
+      euler[N.pelvis][2] = mix(0, 0.08, w);
+      euler[N.torso][0] = mix(RIG_CONST.torsoLean, -0.22, w);
+      euler[N.head][0] = -euler[N.torso][0];
+      euler[N.thigh_L][0] = mix(SEAT_A, 0.06, w);
+      euler[N.thigh_L][2] = mix(0, -0.24, w);
+      euler[N.shin_L][0] = mix(SEAT_K, 0, w);
+      euler[N.foot_L][0] = -(euler[N.thigh_L][0] + euler[N.shin_L][0]);
+      euler[N.thigh_R][0] = SEAT_A; euler[N.shin_R][0] = SEAT_K; euler[N.foot_R][0] = -(SEAT_A + SEAT_K);
+      euler[N.arm_L][0] = euler[N.arm_R][0] = mix(kGripArmX, 0.50, w);
+      euler[N.forearm_L][0] = euler[N.forearm_R][0] = mix(kGripFaX, 0.35, w);
+    } else if (p < 0.38) {
+      const u = (p - 0.16) / 0.22, w = smoothstep(0, 1, u), arc = Math.sin(u * Math.PI);
+      pelvisOffset = vMix(kPosPlant, kPosStand, w);
+      pelvisOffset[1] += 0.04 * arc;
+      euler[N.pelvis][2] = mix(0.08, 0, w) + 0.14 * arc;
+      euler[N.pelvis][1] = mix(0, -0.35, w);
+      euler[N.torso][0] = mix(-0.22, 0, w);
+      euler[N.head][0] = -euler[N.torso][0];
+      euler[N.thigh_L][0] = mix(0.06, 0, w);
+      euler[N.thigh_L][2] = mix(-0.24, 0, w);
+      euler[N.foot_L][0] = -euler[N.thigh_L][0];
+      euler[N.thigh_R][0] = mix(SEAT_A, 0, w) - 0.85 * arc;
+      euler[N.thigh_R][2] = 0.65 * arc;
+      euler[N.shin_R][0] = mix(SEAT_K, 0, w) - 0.55 * arc;
+      euler[N.foot_R][0] = -(euler[N.thigh_R][0] + euler[N.shin_R][0]);
+      euler[N.arm_L][0] = euler[N.arm_R][0] = mix(0.50, kIdleArmX, w);
+      euler[N.forearm_L][0] = euler[N.forearm_R][0] = mix(0.35, kIdleFaX, w);
+    } else if (p < 0.65) {
+      const u = (p - 0.38) / 0.27, w = smoothstep(0, 1, u);
+      const walkEnv = Math.sin(u * Math.PI), stepPhase = Math.sin(u * TAU);
+      pelvisOffset = vMix(kPosStand, kPosBox, w);
+      pelvisOffset[1] += 0.022 * Math.abs(stepPhase) * walkEnv;
+      const yawWalk = -2.35, yawFaceBox = -Math.PI * 0.5;
+      euler[N.pelvis][1] = u < 0.72
+        ? mix(-0.35, yawWalk, smoothstep(0, 0.72, u))
+        : mix(yawWalk, yawFaceBox, smoothstep(0.72, 1, u));
+      euler[N.torso][0] = mix(0, -0.18, smoothstep(0.70, 1, u));
+      euler[N.head][0] = -euler[N.torso][0];
+      const swing = 0.32 * walkEnv * stepPhase;
+      euler[N.thigh_L][0] = swing; euler[N.thigh_R][0] = -swing;
+      euler[N.shin_L][0] = -0.35 * walkEnv * Math.max(0, -stepPhase);
+      euler[N.shin_R][0] = -0.35 * walkEnv * Math.max(0,  stepPhase);
+      euler[N.foot_L][0] = -(euler[N.thigh_L][0] + euler[N.shin_L][0]);
+      euler[N.foot_R][0] = -(euler[N.thigh_R][0] + euler[N.shin_R][0]);
+      const prep = smoothstep(0.72, 1, u);
+      euler[N.arm_L][0] = mix(kIdleArmX - 0.28 * walkEnv * stepPhase, kReachArmX, prep);
+      euler[N.arm_R][0] = mix(kIdleArmX + 0.28 * walkEnv * stepPhase, kReachArmX, prep);
+      euler[N.forearm_L][0] = euler[N.forearm_R][0] = mix(kIdleFaX, kReachFaX, prep);
+    } else {
+      const w = smoothstep(0.65, 1, p);
+      pelvisOffset = [...kPosBox];
+      euler[N.pelvis][1] = -Math.PI * 0.5;
+      euler[N.torso][0] = mix(-0.18, -0.38, smoothstep(0.45, 1, w));
+      euler[N.head][0] = mix(0.18, -0.40, w);
+      euler[N.arm_L][0] = euler[N.arm_R][0] = mix(kReachArmX, kOpenArmX, w);
+      euler[N.arm_L][2] = -0.12; euler[N.arm_R][2] = 0.12;
+      euler[N.forearm_L][0] = euler[N.forearm_R][0] = mix(kReachFaX, kOpenFaX, w);
+      lidDeg = w * 110;
+    }
+    const cw = smoothstep(0.53, 0.65, p);
+    if (cw > 0) {
+      contact = {
+        weight: cw,
+        hand: [
+          vAdd(RIG_CONST.boxCenter, boxGrip(lidDeg, false)),
+          vAdd(RIG_CONST.boxCenter, boxGrip(lidDeg, true)),
+        ]
+      };
+    }
+  } else if (poseName === 'custom') {
+    pelvisOffset = [0, 0.025, 0.36];
+    euler[N.torso][0] = customJoints.torsoX * DEG;
+    euler[N.head][0]  = customJoints.headX * DEG;
+    euler[N.head][1]  = customJoints.headY * DEG;
+    euler[N.arm_L][0] = customJoints.armLX * DEG;
+    euler[N.arm_L][2] = customJoints.armLZ * DEG;
+    euler[N.forearm_L][0] = customJoints.faLX * DEG;
+    euler[N.arm_R][0] = customJoints.armRX * DEG;
+    euler[N.arm_R][2] = customJoints.armRZ * DEG;
+    euler[N.forearm_R][0] = customJoints.faRX * DEG;
+  }
+
+  const root = m4RotZ(bodyTilt);
+  const worldBike = evalRigWorld(root, euler);
+  const riderRoot = m4Mul(root, m4Trans(pelvisOffset[0], pelvisOffset[1], pelvisOffset[2]));
+  const worldRider = evalRigWorld(riderRoot, euler);
+  if (contact) applyReach(root, worldRider, contact);
+
+  // 计算骑行手臂局部矩阵（挂在 torso 下）
+  const rideArmMats = [];
+  if (useRideArms) {
+    const restEuler = RIG_NODES.map(() => [0, 0, 0]);
+    restEuler[N.torso][0] = RIG_CONST.torsoLean;
+    restEuler[N.head][0] = -RIG_CONST.torsoLean;
+    const restW = evalRigWorld(m4Ident(), restEuler);
+    const toTorso = m4InvRigid(restW[N.torso]);
+    for (let i = 0; i < 2; ++i) {
+      const sx = i === 0 ? -1 : 1;
+      const sh = [0.21 * sx, 0.50, 0];
+      const hd = m4TransformPt(toTorso, [RIG_CONST.hand[0] * sx, RIG_CONST.hand[1], RIG_CONST.hand[2]]);
+      const el = solveElbow(sh, hd, RIG_CONST.upperArm, RIG_CONST.forearm, [0.6 * sx, -1.0, 0.5]);
+      const foreLoc = sleeveMat(el, hd, RIG_CONST.forearm);
+      rideArmMats.push({
+        sleeve:  m4Mul(worldRider[N.torso], sleeveMat(sh, el, RIG_CONST.upperArm)),
+        forearm: m4Mul(worldRider[N.torso], foreLoc),
+        glove:   m4Mul(worldRider[N.torso], m4Mul(foreLoc, m4Trans(0, -RIG_CONST.forearm, 0))),
+        elbowInTorso: el,
+      });
+    }
+  }
+
+  // 生成最终人物渲染实例列表
+  const instances = [
+    { partId: 'Hip',    mat: worldRider[N.pelvis] },
+    { partId: 'Jacket', mat: worldRider[N.torso] },
+    { partId: 'Head',   mat: worldRider[N.head] },
+    { partId: 'Thigh',  mat: worldRider[N.thigh_L] },
+    { partId: 'Shin',   mat: worldRider[N.shin_L] },
+    { partId: 'Shoe',   mat: worldRider[N.foot_L] },
+    { partId: 'Thigh',  mat: worldRider[N.thigh_R] },
+    { partId: 'Shin',   mat: worldRider[N.shin_R] },
+    { partId: 'Shoe',   mat: worldRider[N.foot_R] },
+  ];
+
+  const jacketMat = worldRider[N.torso];
+  const invJacket = m4InvRigid(jacketMat);
+  let elbowsInTorso;
+  if (useRideArms) {
+    elbowsInTorso = [rideArmMats[0].elbowInTorso, rideArmMats[1].elbowInTorso];
+    for (let i = 0; i < 2; ++i) {
+      instances.push({ partId: 'Sleeve',  mat: rideArmMats[i].sleeve,  isClassicSleeve: true });
+      instances.push({ partId: 'Forearm', mat: rideArmMats[i].forearm });
+      instances.push({ partId: 'Glove',   mat: rideArmMats[i].glove });
+    }
+  } else {
+    const eL = m4TransformPt(invJacket, [worldRider[N.forearm_L][12], worldRider[N.forearm_L][13], worldRider[N.forearm_L][14]]);
+    const eR = m4TransformPt(invJacket, [worldRider[N.forearm_R][12], worldRider[N.forearm_R][13], worldRider[N.forearm_R][14]]);
+    elbowsInTorso = [eL, eR];
+    for (const [ar, fa] of [[N.arm_L, N.forearm_L], [N.arm_R, N.forearm_R]]) {
+      instances.push({ partId: 'Sleeve',  mat: worldRider[ar], isClassicSleeve: true });
+      instances.push({ partId: 'Forearm', mat: worldRider[fa] });
+      instances.push({ partId: 'Glove',   mat: m4Mul(worldRider[fa], m4Trans(0, -RIG_CONST.forearm, 0)) });
+    }
+  }
+
+  return { root, worldBike, worldRider, instances, jacketMat, elbowsInTorso, lidDeg, pelvisOffset };
+}
+
+/* ============================================================================
+ * 5. 原生 WebGL2 渲染引擎（轻量 PBR + 半球环境光 + ACES + 线框 + 参考车箱）
+ * ============================================================================ */
+const VS_PBR = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNrm;
+uniform mat4 uMVP;
+uniform mat4 uModel;
+uniform mat3 uNormalMat;
+out vec3 vWorldPos;
+out vec3 vWorldNrm;
+void main() {
+  vec4 wp = uModel * vec4(aPos, 1.0);
+  vWorldPos = wp.xyz;
+  vWorldNrm = normalize(uNormalMat * aNrm);
+  gl_Position = uMVP * vec4(aPos, 1.0);
+}`;
+
+const FS_PBR = `#version 300 es
+precision highp float;
+in vec3 vWorldPos;
+in vec3 vWorldNrm;
+uniform vec3 uColor;
+uniform float uRoughness;
+uniform float uMetallic;
+uniform float uAlpha;
+uniform vec3 uCamPos;
+uniform vec3 uSunDir;
+uniform float uHighlight;
+out vec4 fragColor;
+
+vec3 srgbToLin(vec3 c) { return pow(max(c, 0.0), vec3(2.2)); }
+vec3 aces(vec3 x) {
+  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+void main() {
+  vec3 N = normalize(vWorldNrm);
+  if (!gl_FrontFacing) N = -N;
+  vec3 V = normalize(uCamPos - vWorldPos);
+  vec3 L = normalize(uSunDir);
+  vec3 H = normalize(V + L);
+
+  vec3 albedo = srgbToLin(uColor);
+  float rough = clamp(uRoughness, 0.06, 1.0);
+  float a = rough * rough;
+  float a2 = a * a;
+  float NdotL = max(dot(N, L), 0.0);
+  float NdotV = max(dot(N, V), 0.001);
+  float NdotH = max(dot(N, H), 0.0);
+  float VdotH = max(dot(V, H), 0.0);
+
+  vec3 F0 = mix(vec3(0.04), albedo, uMetallic);
+  vec3 F = F0 + (1.0 - F0) * pow(1.0 - VdotH, 5.0);
+  float denom = NdotH * NdotH * (a2 - 1.0) + 1.0;
+  float D = a2 / (3.14159265 * denom * denom + 1e-5);
+  float k = (rough + 1.0); k = k * k / 8.0;
+  float G = (NdotV / (NdotV * (1.0 - k) + k)) * (NdotL / (NdotL * (1.0 - k) + k));
+  vec3 spec = (D * G * F) / (4.0 * NdotV * NdotL + 1e-4);
+  vec3 kd = (1.0 - F) * (1.0 - uMetallic);
+
+  // 主太阳光 + 柔和补光
+  vec3 sunCol = vec3(1.0, 0.96, 0.89) * 2.9;
+  vec3 L2 = normalize(vec3(-0.65, 0.45, 0.60));
+  float rimL = max(dot(N, L2), 0.0);
+  vec3 fillCol = vec3(0.55, 0.68, 0.90) * 0.65;
+
+  vec3 direct = (kd * albedo / 3.14159265 + spec) * sunCol * NdotL
+              + (kd * albedo / 3.14159265) * fillCol * rimL;
+
+  // 天空-地面半球环境光（对齐 ride_flat.cpp）
+  vec3 sky = srgbToLin(vec3(0.35, 0.44, 0.58)) * 1.45;
+  vec3 grd = srgbToLin(vec3(0.18, 0.16, 0.15)) * 1.15;
+  vec3 hemi = mix(grd, sky, N.y * 0.5 + 0.5);
+  vec3 envSpec = mix(grd, sky, reflect(-V, N).y * 0.5 + 0.5) * F * (1.0 - rough * 0.7) * 0.45;
+  vec3 col = direct + kd * albedo * hemi + envSpec;
+
+  // 选中部位微微提亮轮廓
+  if (uHighlight > 0.5) {
+    float fres = pow(1.0 - NdotV, 3.0);
+    col += vec3(0.15, 0.45, 0.95) * fres * 0.35;
+  }
+
+  col = aces(col * 0.95);
+  col = pow(col, vec3(1.0 / 2.2));
+  fragColor = vec4(col, uAlpha);
+}`;
+
+const VS_LINE = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aCol;
+uniform mat4 uMVP;
+out vec3 vCol;
+void main() {
+  vCol = aCol;
+  gl_Position = uMVP * vec4(aPos, 1.0);
+  gl_PointSize = 6.0;
+}`;
+
+const FS_LINE = `#version 300 es
+precision highp float;
+in vec3 vCol;
+uniform float uAlpha;
+out vec4 fragColor;
+void main() {
+  fragColor = vec4(vCol, uAlpha);
+}`;
+
+function compileShader(gl, type, src) {
+  const sh = gl.createShader(type);
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+    throw new Error(gl.getShaderInfoLog(sh));
+  }
+  return sh;
+}
+function createProgram(gl, vs, fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compileShader(gl, gl.VERTEX_SHADER, vs));
+  gl.attachShader(p, compileShader(gl, gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+    throw new Error(gl.getProgramInfoLog(p));
+  }
+  return p;
+}
+
+class GLMesh {
+  constructor(gl) {
+    this.gl = gl;
+    this.vao = gl.createVertexArray();
+    this.vboP = gl.createBuffer();
+    this.vboN = gl.createBuffer();
+    this.ebo = gl.createBuffer();
+    this.wireEbo = gl.createBuffer();
+    this.count = 0;
+    this.wireCount = 0;
+  }
+  upload(pos, nrm, idx) {
+    const gl = this.gl;
+    this.count = idx.length;
+    if (!this.count) return;
+    gl.bindVertexArray(this.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.vboP);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pos), gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.vboN);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(nrm), gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ebo);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(idx), gl.DYNAMIC_DRAW);
+
+    // 线框索引
+    const wIdx = new Uint32Array(idx.length * 2);
+    for (let i = 0, j = 0; i < idx.length; i += 3) {
+      wIdx[j++] = idx[i];   wIdx[j++] = idx[i+1];
+      wIdx[j++] = idx[i+1]; wIdx[j++] = idx[i+2];
+      wIdx[j++] = idx[i+2]; wIdx[j++] = idx[i];
+    }
+    this.wireCount = wIdx.length;
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.wireEbo);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, wIdx, gl.DYNAMIC_DRAW);
+    gl.bindVertexArray(null);
+  }
+  draw(wire = false) {
+    if (!this.count) return;
+    const gl = this.gl;
+    gl.bindVertexArray(this.vao);
+    if (wire) {
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.wireEbo);
+      gl.drawElements(gl.LINES, this.wireCount, gl.UNSIGNED_INT, 0);
+    } else {
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ebo);
+      gl.drawElements(gl.TRIANGLES, this.count, gl.UNSIGNED_INT, 0);
+    }
+    gl.bindVertexArray(null);
+  }
+}
+
+/* 基础几何：单位立方体、12 边圆柱（车轮）、地面网格 */
+function makeCubeData() {
+  const pos = [], nrm = [], idx = [];
+  const faces = [
+    [[0,0,1],  [-.5,-.5,.5],[.5,-.5,.5],[.5,.5,.5],[-.5,.5,.5]],
+    [[0,0,-1], [.5,-.5,-.5],[-.5,-.5,-.5],[-.5,.5,-.5],[.5,.5,-.5]],
+    [[1,0,0],  [.5,-.5,.5],[.5,-.5,-.5],[.5,.5,-.5],[.5,.5,.5]],
+    [[-1,0,0], [-.5,-.5,-.5],[-.5,-.5,.5],[-.5,.5,.5],[-.5,.5,-.5]],
+    [[0,1,0],  [-.5,.5,.5],[.5,.5,.5],[.5,.5,-.5],[-.5,.5,-.5]],
+    [[0,-1,0], [-.5,-.5,-.5],[.5,-.5,-.5],[.5,-.5,.5],[-.5,-.5,.5]],
+  ];
+  for (const [n, a, b, c, d] of faces) {
+    const k = pos.length / 3;
+    for (const p of [a, b, c, d]) { pos.push(...p); nrm.push(...n); }
+    idx.push(k, k+1, k+2, k, k+2, k+3);
+  }
+  return { pos, nrm, idx };
+}
+function makeCylData(segs = 12) {
+  const pos = [], nrm = [], idx = [];
+  const ring = (k) => { const t = TAU * k / segs; return [0.5 * Math.cos(t), 0.5 * Math.sin(t)]; };
+  for (let k = 0; k < segs; ++k) {
+    const a = ring(k), b = ring(k + 1);
+    const m = vNorm([0, a[0] + b[0], a[1] + b[1]]);
+    const base = pos.length / 3;
+    for (const p of [[-0.5, a[0], a[1]], [0.5, a[0], a[1]], [0.5, b[0], b[1]], [-0.5, b[0], b[1]]]) {
+      pos.push(...p); nrm.push(...m);
+    }
+    idx.push(base, base+2, base+1, base, base+3, base+2);
+  }
+  for (const s of [-1, 1]) {
+    const c = pos.length / 3;
+    pos.push(0.5 * s, 0, 0); nrm.push(s, 0, 0);
+    for (let k = 0; k < segs; ++k) {
+      const a = ring(k);
+      pos.push(0.5 * s, a[0], a[1]); nrm.push(s, 0, 0);
+    }
+    for (let k = 0; k < segs; ++k) {
+      const p = c + 1 + k, q = c + 1 + ((k + 1) % segs);
+      if (s > 0) idx.push(c, p, q); else idx.push(c, q, p);
+    }
+  }
+  return { pos, nrm, idx };
+}
+
+/* ============================================================================
+ * 6. 应用状态、撤销栈与持久化
+ * ============================================================================ */
+const STORAGE_KEY = 'onemile_char_editor_v1';
+let model = createDefaultModel();
+try {
+  const saved = localStorage.getItem(STORAGE_KEY);
+  if (saved) {
+    const parsed = JSON.parse(saved);
+    if (parsed && parsed.parts && parsed.parts.Jacket) model = parsed;
+  }
+} catch (_) {}
+
+const state = {
+  partId: 'Jacket',
+  loftIdx: 0,
+  ringIdx: 12,
+  ovalIdx: 0,
+  tab: 'rings',
+  pose: 'ride',
+  poseParam: 0.5,
+  animPlaying: false,
+  customJoints: { torsoX: 0, headY: 0, headX: 0, armLX: 15, armLZ: -8, faLX: 20, armRX: 15, armRZ: 8, faRX: 20 },
+  wireframe: false,
+  showBike: true,
+  showJoints: false,
+  isolate: false,
+  profileView: 'side', // 'side'(Y-Z) | 'front'(Y-X)
+  cam: { yaw: 0.65, pitch: 0.22, dist: 2.35, target: [0, 1.05, -0.32] },
+  undoStack: [],
+  redoStack: [],
+  dirtyMesh: true,
+};
+
+function saveDraft() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(model)); } catch (_) {}
+}
+function pushUndo() {
+  state.undoStack.push(JSON.stringify(model));
+  if (state.undoStack.length > 60) state.undoStack.shift();
+  state.redoStack.length = 0;
+  updateUndoButtons();
+}
+function undo() {
+  if (!state.undoStack.length) return;
+  state.redoStack.push(JSON.stringify(model));
+  model = JSON.parse(state.undoStack.pop());
+  clampSelections();
+  state.dirtyMesh = true;
+  saveDraft();
+  renderUI();
+  toast('已撤销');
+}
+function redo() {
+  if (!state.redoStack.length) return;
+  state.undoStack.push(JSON.stringify(model));
+  model = JSON.parse(state.redoStack.pop());
+  clampSelections();
+  state.dirtyMesh = true;
+  saveDraft();
+  renderUI();
+  toast('已重做');
+}
+function updateUndoButtons() {
+  document.getElementById('btn-undo').disabled = state.undoStack.length === 0;
+  document.getElementById('btn-redo').disabled = state.redoStack.length === 0;
+}
+function clampSelections() {
+  const p = model.parts[state.partId];
+  state.loftIdx = clamp(state.loftIdx, 0, Math.max(0, p.lofts.length - 1));
+  const lf = p.lofts[state.loftIdx];
+  state.ringIdx = lf ? clamp(state.ringIdx, 0, Math.max(0, lf.rings.length - 1)) : 0;
+  state.ovalIdx = clamp(state.ovalIdx, 0, Math.max(0, p.ovals.length - 1));
+}
+let toastTimer = 0;
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 1900);
+}
+
+/* ============================================================================
+ * 7. WebGL2 初始化与渲染循环
+ * ============================================================================ */
+const canvas = document.getElementById('gl');
+const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
+if (!gl) {
+  alert('当前浏览器不支持 WebGL2，请使用最新版 Edge / Chrome / Firefox 打开。');
+  throw new Error('No WebGL2');
+}
+
+const pbrProg = createProgram(gl, VS_PBR, FS_PBR);
+const lineProg = createProgram(gl, VS_LINE, FS_LINE);
+const U_PBR = {
+  mvp: gl.getUniformLocation(pbrProg, 'uMVP'),
+  model: gl.getUniformLocation(pbrProg, 'uModel'),
+  nrm: gl.getUniformLocation(pbrProg, 'uNormalMat'),
+  color: gl.getUniformLocation(pbrProg, 'uColor'),
+  rough: gl.getUniformLocation(pbrProg, 'uRoughness'),
+  metal: gl.getUniformLocation(pbrProg, 'uMetallic'),
+  alpha: gl.getUniformLocation(pbrProg, 'uAlpha'),
+  camPos: gl.getUniformLocation(pbrProg, 'uCamPos'),
+  sunDir: gl.getUniformLocation(pbrProg, 'uSunDir'),
+  hl: gl.getUniformLocation(pbrProg, 'uHighlight'),
+};
+const U_LINE = {
+  mvp: gl.getUniformLocation(lineProg, 'uMVP'),
+  alpha: gl.getUniformLocation(lineProg, 'uAlpha'),
+};
+
+const cubeMesh = new GLMesh(gl);
+{ const d = makeCubeData(); cubeMesh.upload(d.pos, d.nrm, d.idx); }
+const cylMesh = new GLMesh(gl);
+{ const d = makeCylData(12); cylMesh.upload(d.pos, d.nrm, d.idx); }
+
+// 人物各部位 GLMesh 缓存（每个部位 7 个 Finish）
+const partMeshes = {};
+for (const pm of PART_META) {
+  partMeshes[pm.id] = FINISHES.map(() => new GLMesh(gl));
+}
+const dynamicSleeveMeshes = FINISHES.map(() => new GLMesh(gl));
+
+// 动态线段缓冲（用于网格地面、选中 Ring 高亮、Oval 框、关节点）
+const lineVao = gl.createVertexArray();
+const lineVboP = gl.createBuffer();
+const lineVboC = gl.createBuffer();
+gl.bindVertexArray(lineVao);
+gl.bindBuffer(gl.ARRAY_BUFFER, lineVboP);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+gl.bindBuffer(gl.ARRAY_BUFFER, lineVboC);
+gl.enableVertexAttribArray(1);
+gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+gl.bindVertexArray(null);
+
+function drawLines(mvp, posArr, colArr, mode = gl.LINES, alpha = 1.0) {
+  if (!posArr.length) return;
+  gl.useProgram(lineProg);
+  gl.uniformMatrix4fv(U_LINE.mvp, false, mvp);
+  gl.uniform1f(U_LINE.alpha, alpha);
+  gl.bindVertexArray(lineVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, lineVboP);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(posArr), gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, lineVboC);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(colArr), gl.DYNAMIC_DRAW);
+  gl.drawArrays(mode, 0, posArr.length / 3);
+  gl.bindVertexArray(null);
+}
+
+// 预建地面网格线段
+const gridPos = [], gridCol = [];
+for (let i = -10; i <= 10; ++i) {
+  const v = i * 0.25;
+  const c = i === 0 ? [0.28, 0.34, 0.44] : (i % 4 === 0 ? [0.19, 0.23, 0.30] : [0.14, 0.17, 0.22]);
+  gridPos.push(-2.5, 0, v, 2.5, 0, v); gridCol.push(...c, ...c);
+  gridPos.push(v, 0, -2.5, v, 0, 2.5); gridCol.push(...c, ...c);
+}
+// 原点坐标轴 (+X 红右, +Y 绿上, -Z 蓝车头方向)
+gridPos.push(0,0.002,0, 0.45,0.002,0); gridCol.push(0.9,0.3,0.3, 0.9,0.3,0.3);
+gridPos.push(0,0.002,0, 0,0.45,0);     gridCol.push(0.3,0.85,0.4, 0.3,0.85,0.4);
+gridPos.push(0,0.002,0, 0,0.002,-0.45); gridCol.push(0.3,0.6,0.98, 0.3,0.6,0.98);
+
+let meshStats = { totalTris: 0, partTris: {} };
+
+function rebuildCharacterMeshes() {
+  let total = 0;
+  for (const pm of PART_META) {
+    const surfs = buildPartSurfaces(model, pm.id);
+    let pTris = 0;
+    for (let f = 0; f < FINISHES.length; ++f) {
+      partMeshes[pm.id][f].upload(surfs[f].pos, surfs[f].nrm, surfs[f].idx);
+      pTris += surfs[f].idx.length / 3;
+    }
+    meshStats.partTris[pm.id] = pTris;
+    total += pTris;
+  }
+  meshStats.totalTris = total;
+  state.dirtyMesh = false;
+  updateHudStats();
+}
+
+function updateHudStats() {
+  const pm = PART_META.find(x => x.id === state.partId);
+  const p = model.parts[state.partId];
+  const lf = p.lofts[state.loftIdx];
+  const curTris = meshStats.partTris[state.partId] || 0;
+  document.getElementById('hud-stats').innerHTML =
+    `部位 <strong>${pm.name} (${pm.id})</strong> · ` +
+    `${lf ? lf.rings.length + ' 圈' : '无圈'} / ${p.ovals.length} 椭球 · ` +
+    `当前 <strong>${curTris}</strong> △ · 全身 <strong>${meshStats.totalTris}</strong> △`;
+}
+
+function normalMat3(m) {
+  // 对模型矩阵求逆转置 3x3
+  const inv = m4InvRigid(m);
+  return new Float32Array([
+    inv[0], inv[4], inv[8],
+    inv[1], inv[5], inv[9],
+    inv[2], inv[6], inv[10],
+  ]);
+}
+
+function getCameraEye() {
+  const { yaw, pitch, dist, target } = state.cam;
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  // yaw=0 时在 -Z 前方看人物正面
+  return [
+    target[0] + dist * cp * Math.sin(yaw),
+    target[1] + dist * sp,
+    target[2] - dist * cp * Math.cos(yaw),
+  ];
+}
+
+let lastPoseResult = null;
+
+function drawBikeAndBox(vp, poseRes, camPos, sunDir) {
+  const wBike = poseRes.worldBike;
+  const drawBox = (nodeMat, c, s, col, rough, metal = 0, alpha = 1) => {
+    const m = m4Mul(nodeMat, m4Mul(m4Trans(c[0], c[1], c[2]), m4Scale(s[0], s[1], s[2])));
+    gl.uniformMatrix4fv(U_PBR.mvp, false, m4Mul(vp, m));
+    gl.uniformMatrix4fv(U_PBR.model, false, m);
+    gl.uniformMatrix3fv(U_PBR.nrm, false, normalMat3(m));
+    gl.uniform3fv(U_PBR.color, col);
+    gl.uniform1f(U_PBR.rough, rough);
+    gl.uniform1f(U_PBR.metal, metal);
+    gl.uniform1f(U_PBR.alpha, alpha);
+    gl.uniform1f(U_PBR.hl, 0);
+    cubeMesh.draw(state.wireframe);
+  };
+  const drawCyl = (nodeMat, c, s, col, rough) => {
+    const m = m4Mul(nodeMat, m4Mul(m4Trans(c[0], c[1], c[2]), m4Scale(s[0], s[1], s[2])));
+    gl.uniformMatrix4fv(U_PBR.mvp, false, m4Mul(vp, m));
+    gl.uniformMatrix4fv(U_PBR.model, false, m);
+    gl.uniformMatrix3fv(U_PBR.nrm, false, normalMat3(m));
+    gl.uniform3fv(U_PBR.color, col);
+    gl.uniform1f(U_PBR.rough, rough);
+    gl.uniform1f(U_PBR.metal, 0);
+    gl.uniform1f(U_PBR.alpha, 1);
+    gl.uniform1f(U_PBR.hl, 0);
+    cylMesh.draw(state.wireframe);
+  };
+
+  const cFrame = [0.78, 0.20, 0.18], cDark = [0.15, 0.15, 0.17], cWheel = [0.08, 0.08, 0.09], cBox = [0.95, 0.75, 0.10];
+  for (const wi of [N.rear_wheel, N.front_wheel]) {
+    drawCyl(wBike[wi], [0, 0, 0], [0.09, 2 * RIG_CONST.wheelR, 2 * RIG_CONST.wheelR], cWheel, 0.85);
+    drawBox(wBike[wi], [0, 0, 0], [0.10, 1.7 * RIG_CONST.wheelR, 0.035], cFrame, 0.35, 0.8);
+    drawBox(wBike[wi], [0, 0, 0], [0.10, 0.035, 1.7 * RIG_CONST.wheelR], cFrame, 0.35, 0.8);
+  }
+  drawBox(wBike[N.fork], [0, 0, 0], [0.12, 0.70, 0.12], cFrame, 0.35, 0.8);
+  drawBox(wBike[N.fork], [0, 0.36, 0.03], [0.62, 0.05, 0.05], cDark, 0.85);
+  drawBox(wBike[N.bike], [0, 0.45, -0.60], [0.30, 0.22, 1.25], cFrame, 0.35, 0.8);
+  drawBox(wBike[N.bike], [0, 0.74, -0.38], [0.28, 0.12, 0.58], cDark, 0.85);
+  drawBox(wBike[N.bike], [0, RIG_CONST.rackTop - 0.025, 0.12], [0.30, 0.05, 0.50], cDark, 0.85);
+
+  // 保温箱与开盖参考
+  const boxM = m4Mul(wBike[N.bike], m4Trans(...RIG_CONST.boxCenter));
+  const outW = RIG_CONST.boxInnerW + 2 * RIG_CONST.boxWall;
+  const outH = RIG_CONST.boxInnerH;
+  drawBox(boxM, [0, 0, 0], [outW, outH, outW], cBox, 0.32);
+  drawBox(boxM, [0, outH * 0.5 + 0.002, 0], [RIG_CONST.boxInnerW, 0.006, RIG_CONST.boxInnerW], [0.22, 0.25, 0.30], 0.55);
+  drawBox(boxM, [0, -outH * 0.5 - 0.015, 0], [outW + 0.01, 0.03, outW + 0.01], [0.12, 0.15, 0.19], 0.64);
+  // 箱盖绕后沿铰链打开
+  const hinge = [0, outH * 0.5, outW * 0.5 + 0.012];
+  const lidM = m4Mul(boxM, m4Mul(m4Trans(...hinge), m4Mul(m4RotX(poseRes.lidDeg * DEG), m4Trans(-hinge[0], -hinge[1], -hinge[2]))));
+  drawBox(lidM, [0, outH * 0.5 + 0.02, 0], [outW + 0.01, 0.04, outW + 0.01], cBox, 0.32);
+}
+
+function getSwatchColor(partId, finIdx) {
+  if (finIdx === 0) {
+    const pm = PART_META.find(x => x.id === partId);
+    return model.style.baseColors[pm ? pm.baseKey : 'jacket'];
+  }
+  return model.style.swatches[FINISHES[finIdx].id];
+}
+
+function renderFrame(ts) {
+  requestAnimationFrame(renderFrame);
+
+  if (state.animPlaying) {
+    state.poseParam = (state.poseParam + 0.0045) % 1.0;
+    const slider = document.getElementById('pose-param');
+    slider.value = state.poseParam.toFixed(2);
+    document.getElementById('pose-param-val').textContent = state.poseParam.toFixed(2);
+  }
+
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.floor(canvas.clientWidth * dpr);
+  const h = Math.floor(canvas.clientHeight * dpr);
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w; canvas.height = h;
+  }
+
+  if (state.dirtyMesh) rebuildCharacterMeshes();
+
+  gl.viewport(0, 0, w, h);
+  gl.clearColor(0.075, 0.095, 0.13, 1.0);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+  const eye = getCameraEye();
+  const proj = m4Persp(40 * DEG, w / Math.max(h, 1), 0.03, 50);
+  const view = m4LookAt(eye, state.cam.target, [0, 1, 0]);
+  const vp = m4Mul(proj, view);
+
+  // 地面与坐标轴
+  drawLines(vp, gridPos, gridCol, gl.LINES, 1.0);
+
+  const poseRes = computePose(state.pose, state.poseParam, state.customJoints);
+  lastPoseResult = poseRes;
+
+  // 若启用无缝袖笼放样，实时根据两肘位置构建上臂袖网格
+  if (model.sleeveMode === 'armhole') {
+    const slSurfs = buildArmholeSleeves(model, poseRes.elbowsInTorso);
+    for (let f = 0; f < FINISHES.length; ++f) {
+      dynamicSleeveMeshes[f].upload(slSurfs[f].pos, slSurfs[f].nrm, slSurfs[f].idx);
+    }
+  }
+
+  // 主太阳光方向（与 ride_flat.cpp 默认 220° 方位角、60° 高度角接近，加一点正面可读性）
+  const sunDir = vNorm([0.45, 0.82, -0.45]);
+
+  gl.useProgram(pbrProg);
+  gl.uniform3fv(U_PBR.camPos, eye);
+  gl.uniform3fv(U_PBR.sunDir, sunDir);
+
+  if (state.showBike && !state.isolate && state.pose !== 'stand' && state.pose !== 'custom') {
+    drawBikeAndBox(vp, poseRes, eye, sunDir);
+  }
+
+  const drawSurfaces = (meshes, partId, mat, highlight) => {
+    gl.uniformMatrix4fv(U_PBR.mvp, false, m4Mul(vp, mat));
+    gl.uniformMatrix4fv(U_PBR.model, false, mat);
+    gl.uniformMatrix3fv(U_PBR.nrm, false, normalMat3(mat));
+    gl.uniform1f(U_PBR.metal, 0);
+    gl.uniform1f(U_PBR.alpha, 1.0);
+    gl.uniform1f(U_PBR.hl, highlight ? 1.0 : 0.0);
+    for (let f = 0; f < FINISHES.length; ++f) {
+      if (!meshes[f].count) continue;
+      const hard = partId === 'Head' && f !== 0 && f !== 1;
+      gl.uniform1f(U_PBR.rough, hard ? model.style.shellRough : model.style.clothRough);
+      gl.uniform3fv(U_PBR.color, getSwatchColor(partId, f));
+      meshes[f].draw(state.wireframe);
+    }
+  };
+
+  for (const inst of poseRes.instances) {
+    if (inst.isClassicSleeve && model.sleeveMode === 'armhole') continue;
+    if (state.isolate && inst.partId !== state.partId) continue;
+    drawSurfaces(partMeshes[inst.partId], inst.partId, inst.mat, inst.partId === state.partId);
+  }
+  if (model.sleeveMode === 'armhole' && (!state.isolate || state.partId === 'Jacket' || state.partId === 'Sleeve')) {
+    drawSurfaces(dynamicSleeveMeshes, 'Jacket', poseRes.jacketMat, state.partId === 'Sleeve');
+  }
+
+  // ---- 3D 选中高亮叠加层（当前 Ring 环 / 当前 Oval 线框 / 关节点） ----
+  const overlayPos = [], overlayCol = [];
+  const activeInst = poseRes.instances.find(x => x.partId === state.partId && !(x.isClassicSleeve && model.sleeveMode === 'armhole'));
+
+  if (activeInst) {
+    const part = model.parts[state.partId];
+    if (state.tab === 'rings' && part.lofts[state.loftIdx]) {
+      const lf = part.lofts[state.loftIdx];
+      const ring = lf.rings[state.ringIdx];
+      if (ring) {
+        const segs = 48;
+        for (let i = 0; i < segs; ++i) {
+          const p0 = m4TransformPt(activeInst.mat, ringPoint(ring, TAU * i / segs));
+          const p1 = m4TransformPt(activeInst.mat, ringPoint(ring, TAU * (i + 1) / segs));
+          overlayPos.push(...p0, ...p1);
+          overlayCol.push(0.22, 0.88, 1.0, 0.22, 0.88, 1.0);
+        }
+        // 前(-Z)标记点（橙色）
+        const pFront = m4TransformPt(activeInst.mat, ringPoint(ring, Math.PI));
+        const pCenter = m4TransformPt(activeInst.mat, [0, ring.y, ring.z || 0]);
+        overlayPos.push(...pCenter, ...pFront);
+        overlayCol.push(1.0, 0.65, 0.15, 1.0, 0.65, 0.15);
+      }
+    } else if (state.tab === 'ovals' && part.ovals[state.ovalIdx]) {
+      const o = part.ovals[state.ovalIdx];
+      const sides = o.mirror ? [-1, 1] : [1];
+      for (const sd of sides) {
+        const rot = m4Mul(m4RotZ((o.roll || 0) * sd), m4RotX(o.pitch || 0));
+        const ctr = [o.pos[0] * sd, o.pos[1], o.pos[2]];
+        const segs = 28;
+        const loops = [
+          (a) => [Math.cos(a)*o.radii[0], Math.sin(a)*o.radii[1], 0],
+          (a) => [Math.cos(a)*o.radii[0], 0, Math.sin(a)*o.radii[2]],
+          (a) => [0, Math.cos(a)*o.radii[1], Math.sin(a)*o.radii[2]],
+        ];
+        for (const fn of loops) {
+          for (let i = 0; i < segs; ++i) {
+            const p0 = m4TransformPt(activeInst.mat, vAdd(ctr, m4TransformDir(rot, fn(TAU * i / segs))));
+            const p1 = m4TransformPt(activeInst.mat, vAdd(ctr, m4TransformDir(rot, fn(TAU * (i + 1) / segs))));
+            overlayPos.push(...p0, ...p1);
+            overlayCol.push(1.0, 0.72, 0.12, 1.0, 0.72, 0.12);
+          }
+        }
+      }
+    }
+  }
+
+  if (state.showJoints) {
+    const wr = poseRes.worldRider;
+    for (let i = 4; i < RIG_NODES.length; ++i) {
+      const pIdx = RIG_NODES[i].parent;
+      if (pIdx >= 4) {
+        const a = [wr[pIdx][12], wr[pIdx][13], wr[pIdx][14]];
+        const b = [wr[i][12], wr[i][13], wr[i][14]];
+        overlayPos.push(...a, ...b);
+        overlayCol.push(0.2, 0.95, 0.55, 0.2, 0.95, 0.55);
+      }
+    }
+  }
+
+  if (overlayPos.length) {
+    gl.disable(gl.DEPTH_TEST);
+    drawLines(vp, overlayPos, overlayCol, gl.LINES, 0.95);
+    if (state.showJoints) {
+      const pts = [], cols = [];
+      for (let i = 4; i < RIG_NODES.length; ++i) {
+        const m = poseRes.worldRider[i];
+        pts.push(m[12], m[13], m[14]);
+        cols.push(1.0, 0.85, 0.2);
+      }
+      drawLines(vp, pts, cols, gl.POINTS, 1.0);
+    }
+    gl.enable(gl.DEPTH_TEST);
+  }
+}
+
+/* ============================================================================
+ * 8. 轨道相机、快捷键与 3D 点击拾取
+ * ============================================================================ */
+function setCamPreset(preset) {
+  const focusCenter = () => {
+    if (!lastPoseResult) return [0, 0.96, -0.32];
+    const p = lastPoseResult.worldRider[N.torso];
+    return [p[12], p[13] + 0.10, p[14]];
+  };
+  const c = focusCenter();
+  if (preset === 'front') { state.cam = { yaw: 0, pitch: 0.06, dist: 2.65, target: c }; }
+  else if (preset === 'back')  { state.cam = { yaw: Math.PI, pitch: 0.10, dist: 2.65, target: c }; }
+  else if (preset === 'left')  { state.cam = { yaw: -Math.PI * 0.5, pitch: 0.06, dist: 2.65, target: c }; }
+  else if (preset === 'right') { state.cam = { yaw:  Math.PI * 0.5, pitch: 0.06, dist: 2.65, target: c }; }
+  else if (preset === 'iso')   { state.cam = { yaw: 0.65, pitch: 0.20, dist: 2.55, target: c }; }
+  else if (preset === 'top')   { state.cam = { yaw: 0.25, pitch: 1.32, dist: 2.25, target: c }; }
+  else if (preset === 'focus') {
+    if (lastPoseResult) {
+      const inst = lastPoseResult.instances.find(x => x.partId === state.partId);
+      if (inst) {
+        const part = model.parts[state.partId];
+        let midY = 0;
+        const lf = part.lofts[state.loftIdx];
+        if (lf && lf.rings.length) {
+          midY = (lf.rings[0].y + lf.rings[lf.rings.length - 1].y) * 0.5;
+        }
+        state.cam.target = m4TransformPt(inst.mat, [0, midY, 0]);
+        state.cam.dist = state.partId === 'Head' || state.partId === 'Glove' || state.partId === 'Shoe' ? 0.68 : 1.15;
+      }
+    }
+  }
+}
+
+let dragMode = null, dragX = 0, dragY = 0, downX = 0, downY = 0;
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('pointerdown', e => {
+  canvas.setPointerCapture(e.pointerId);
+  dragX = downX = e.clientX;
+  dragY = downY = e.clientY;
+  dragMode = (e.button === 2 || e.shiftKey) ? 'pan' : 'orbit';
+});
+canvas.addEventListener('pointermove', e => {
+  if (!dragMode) return;
+  const dx = e.clientX - dragX, dy = e.clientY - dragY;
+  dragX = e.clientX; dragY = e.clientY;
+  if (dragMode === 'orbit') {
+    state.cam.yaw += dx * 0.008;
+    state.cam.pitch = clamp(state.cam.pitch + dy * 0.008, -1.45, 1.48);
+  } else {
+    const eye = getCameraEye();
+    const fwd = vNorm(vSub(state.cam.target, eye));
+    const right = vNorm(vCross(fwd, [0, 1, 0]));
+    const up = vCross(right, fwd);
+    const scale = state.cam.dist * 0.0014;
+    state.cam.target = vAdd(state.cam.target, vAdd(vScale(right, -dx * scale), vScale(up, dy * scale)));
+  }
+});
+canvas.addEventListener('pointerup', e => {
+  const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
+  dragMode = null;
+  if (moved < 5 && e.button === 0) pickIn3D(e.clientX, e.clientY);
+});
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  state.cam.dist = clamp(state.cam.dist * Math.exp(e.deltaY * 0.0012), 0.35, 6.5);
+}, { passive: false });
+
+function pickIn3D(clientX, clientY) {
+  if (!lastPoseResult) return;
+  const rect = canvas.getBoundingClientRect();
+  const nx = ((clientX - rect.left) / rect.width) * 2 - 1;
+  const ny = 1 - ((clientY - rect.top) / rect.height) * 2;
+  const eye = getCameraEye();
+  const proj = m4Persp(40 * DEG, rect.width / Math.max(rect.height, 1), 0.03, 50);
+  const view = m4LookAt(eye, state.cam.target, [0, 1, 0]);
+  const invVP = m4InvRigid(m4Mul(proj, view));
+
+  const unproj = (z) => {
+    const x = invVP[0]*nx + invVP[4]*ny + invVP[8]*z + invVP[12];
+    const y = invVP[1]*nx + invVP[5]*ny + invVP[9]*z + invVP[13];
+    const zz= invVP[2]*nx + invVP[6]*ny + invVP[10]*z + invVP[14];
+    const w = invVP[3]*nx + invVP[7]*ny + invVP[11]*z + invVP[15];
+    return [x/w, y/w, zz/w];
+  };
+  const p0 = unproj(-1), p1 = unproj(1);
+  const rayD = vNorm(vSub(p1, p0));
+
+  // 用每个 Ring 的中心球近似做轻量射线命中检测，优先选中离相机最近的部位与圈层
+  let best = null;
+  for (const inst of lastPoseResult.instances) {
+    if (inst.isClassicSleeve && model.sleeveMode === 'armhole') continue;
+    if (state.isolate && inst.partId !== state.partId) continue;
+    const part = model.parts[inst.partId];
+    part.lofts.forEach((lf, li) => {
+      lf.rings.forEach((r, ri) => {
+        const wc = m4TransformPt(inst.mat, [0, r.y, r.z || 0]);
+        const rad = Math.max(r.rx, r.rz, 0.04) * 1.15;
+        const oc = vSub(wc, p0);
+        const t = vDot(oc, rayD);
+        if (t < 0) return;
+        const closest = vAdd(p0, vScale(rayD, t));
+        const d2 = vDot(vSub(wc, closest), vSub(wc, closest));
+        if (d2 <= rad * rad) {
+          const hitT = t - Math.sqrt(rad * rad - d2);
+          if (!best || hitT < best.t) {
+            best = { t: hitT, partId: inst.partId, loftIdx: li, ringIdx: ri };
+          }
+        }
+      });
+    });
+  }
+  if (best) {
+    state.partId = best.partId;
+    state.loftIdx = best.loftIdx;
+    state.ringIdx = best.ringIdx;
+    state.tab = 'rings';
+    renderUI();
+  }
+}
+
+/* ============================================================================
+ * 9. 2D 交互式轮廓图（直观拖拽 y 与 rx/rz！）
+ * ============================================================================ */
+let profDrag = null;
+let profTransform = null;
+
+function drawProfile2D() {
+  const c = document.getElementById('profile2d');
+  if (!c) return;
+  const part = model.parts[state.partId];
+  const lf = part.lofts[state.loftIdx];
+  if (!lf) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.floor(c.clientWidth * dpr), h = Math.floor(c.clientHeight * dpr);
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  const ctx = c.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const cw = c.clientWidth, ch = c.clientHeight;
+  ctx.clearRect(0, 0, cw, ch);
+
+  const rings = lf.rings;
+  if (!rings.length) return;
+  const isSide = state.profileView === 'side';
+
+  let minY = Infinity, maxY = -Infinity, maxR = 0.08;
+  for (const r of rings) {
+    minY = Math.min(minY, r.y); maxY = Math.max(maxY, r.y);
+    const rr = isSide ? (Math.abs(r.z || 0) + r.rz) : r.rx;
+    maxR = Math.max(maxR, rr);
+  }
+  const padY = Math.max((maxY - minY) * 0.14, 0.03);
+  minY -= padY; maxY += padY;
+  maxR *= 1.35;
+
+  const toX = (v) => cw * 0.5 + (v / maxR) * (cw * 0.42);
+  const toY = (y) => ch - 14 - ((y - minY) / Math.max(maxY - minY, 1e-4)) * (ch - 28);
+  const fromX = (px) => ((px - cw * 0.5) / (cw * 0.42)) * maxR;
+  const fromY = (py) => minY + ((ch - 14 - py) / (ch - 28)) * (maxY - minY);
+  profTransform = { toX, toY, fromX, fromY, isSide };
+
+  // 中轴线
+  ctx.strokeStyle = '#253045'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(cw * 0.5, 6); ctx.lineTo(cw * 0.5, ch - 6); ctx.stroke();
+
+  // 画轮廓填充区
+  const ptsL = [], ptsR = [];
+  for (const r of rings) {
+    if (isSide) {
+      const pFront = ringPoint(r, Math.PI); // -Z 前面
+      const pBack  = ringPoint(r, 0);       // +Z 背面
+      ptsL.push([toX(pFront[2]), toY(pFront[1])]);
+      ptsR.push([toX(pBack[2]),  toY(pBack[1])]);
+    } else {
+      const pL = ringPoint(r, -Math.PI * 0.5);
+      const pR = ringPoint(r,  Math.PI * 0.5);
+      ptsL.push([toX(pL[0]), toY(pL[1])]);
+      ptsR.push([toX(pR[0]), toY(pR[1])]);
+    }
+  }
+
+  for (let i = 0; i < rings.length - 1; ++i) {
+    const col = getSwatchColor(state.partId, FINISH_INDEX[rings[i].finish] ?? 0);
+    ctx.fillStyle = `rgba(${Math.round(col[0]*255)},${Math.round(col[1]*255)},${Math.round(col[2]*255)},0.32)`;
+    ctx.beginPath();
+    ctx.moveTo(ptsL[i][0], ptsL[i][1]);
+    ctx.lineTo(ptsR[i][0], ptsR[i][1]);
+    ctx.lineTo(ptsR[i+1][0], ptsR[i+1][1]);
+    ctx.lineTo(ptsL[i+1][0], ptsL[i+1][1]);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // 每条 Ring 横线与控制点
+  for (let i = 0; i < rings.length; ++i) {
+    const active = i === state.ringIdx;
+    ctx.strokeStyle = active ? '#38bdf8' : 'rgba(148,163,184,0.38)';
+    ctx.lineWidth = active ? 2 : 1;
+    ctx.beginPath();
+    ctx.moveTo(ptsL[i][0], ptsL[i][1]);
+    ctx.lineTo(ptsR[i][0], ptsR[i][1]);
+    ctx.stroke();
+
+    for (const [px, py] of [ptsL[i], ptsR[i]]) {
+      ctx.fillStyle = active ? '#fbbf24' : '#94a3b8';
+      ctx.beginPath();
+      ctx.arc(px, py, active ? 4.5 : 2.8, 0, TAU);
+      ctx.fill();
+    }
+  }
+  ctx.fillStyle = '#64748b'; ctx.font = '10px sans-serif';
+  ctx.fillText(isSide ? '← 前(-Z)' : '← 左(-X)', 6, ch - 5);
+  ctx.fillText(isSide ? '后(+Z) →' : '右(+X) →', cw - 48, ch - 5);
+}
+
+function bindProfile2DEvents() {
+  const c = document.getElementById('profile2d');
+  if (!c) return;
+  c.addEventListener('pointerdown', e => {
+    const part = model.parts[state.partId];
+    const lf = part.lofts[state.loftIdx];
+    if (!lf || !profTransform) return;
+    const rect = c.getBoundingClientRect();
+    const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+    const { toX, toY, isSide } = profTransform;
+
+    let bestIdx = -1, bestDist = 14, bestSide = 1;
+    lf.rings.forEach((r, i) => {
+      const pA = isSide ? ringPoint(r, Math.PI) : ringPoint(r, -Math.PI * 0.5);
+      const pB = isSide ? ringPoint(r, 0) : ringPoint(r, Math.PI * 0.5);
+      const ax = toX(isSide ? pA[2] : pA[0]), ay = toY(pA[1]);
+      const bx = toX(isSide ? pB[2] : pB[0]), by = toY(pB[1]);
+      const dA = Math.hypot(mx - ax, my - ay), dB = Math.hypot(mx - bx, my - by);
+      if (dA < bestDist) { bestDist = dA; bestIdx = i; bestSide = -1; }
+      if (dB < bestDist) { bestDist = dB; bestIdx = i; bestSide = 1; }
+    });
+    if (bestIdx >= 0) {
+      c.setPointerCapture(e.pointerId);
+      pushUndo();
+      state.ringIdx = bestIdx;
+      profDrag = { idx: bestIdx, side: bestSide };
+      renderUI();
+    }
+  });
+  c.addEventListener('pointermove', e => {
+    if (!profDrag || !profTransform) return;
+    const lf = model.parts[state.partId].lofts[state.loftIdx];
+    const r = lf.rings[profDrag.idx];
+    const rect = c.getBoundingClientRect();
+    const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+    const { fromX, fromY, isSide } = profTransform;
+
+    r.y = Number(clamp(fromY(my), -0.6, 0.8).toFixed(3));
+    const valX = fromX(mx);
+    if (isSide) {
+      const newRz = clamp(Math.abs(valX - (r.z || 0)), 0.005, 0.35);
+      r.rz = Number(newRz.toFixed(3));
+    } else {
+      const newRx = clamp(Math.abs(valX), 0.005, 0.38);
+      r.rx = Number(newRx.toFixed(3));
+    }
+    state.dirtyMesh = true;
+    saveDraft();
+    drawProfile2D();
+    syncActiveRingInputs();
+  });
+  c.addEventListener('pointerup', () => { profDrag = null; });
+}
+
+/* ============================================================================
+ * 10. 右侧面板渲染与双向绑定
+ * ============================================================================ */
+function rgbCss(c) {
+  return `rgb(${Math.round(c[0]*255)},${Math.round(c[1]*255)},${Math.round(c[2]*255)})`;
+}
+function rgbHex(c) {
+  return '#' + c.map(x => clamp(Math.round(x * 255), 0, 255).toString(16).padStart(2, '0')).join('');
+}
+function hexRgb(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+
+function makeSliderRow(label, val, min, max, step, onChange, onStartUndo) {
+  const row = document.createElement('div');
+  row.className = 'ctrl-row';
+  const lb = document.createElement('label'); lb.textContent = label;
+  const rng = document.createElement('input');
+  rng.type = 'range'; rng.min = min; rng.max = max; rng.step = step; rng.value = val;
+  const num = document.createElement('input');
+  num.type = 'number'; num.min = min; num.max = max; num.step = step; num.value = Number(val).toFixed(3);
+
+  let undid = false;
+  rng.addEventListener('pointerdown', () => { undid = false; });
+  rng.addEventListener('input', () => {
+    if (!undid && onStartUndo) { onStartUndo(); undid = true; }
+    const v = parseFloat(rng.value);
+    num.value = v.toFixed(3);
+    onChange(v);
+  });
+  num.addEventListener('change', () => {
+    if (onStartUndo) onStartUndo();
+    const v = clamp(parseFloat(num.value) || 0, min, max);
+    rng.value = v; num.value = v.toFixed(3);
+    onChange(v);
+  });
+  row.append(lb, rng, num);
+  return { row, rng, num };
+}
+
+let activeRingCtrls = null;
+function syncActiveRingInputs() {
+  if (!activeRingCtrls) return;
+  const lf = model.parts[state.partId].lofts[state.loftIdx];
+  const r = lf && lf.rings[state.ringIdx];
+  if (!r) return;
+  for (const [k, ctrl] of Object.entries(activeRingCtrls)) {
+    const v = r[k] || 0;
+    ctrl.rng.value = v;
+    ctrl.num.value = v.toFixed(3);
+  }
+}
+
+function renderPartGrid() {
+  const grid = document.getElementById('part-grid');
+  grid.innerHTML = '';
+  for (const pm of PART_META) {
+    const b = document.createElement('button');
+    b.className = 'part-btn' + (pm.id === state.partId ? ' active' : '');
+    b.textContent = pm.name;
+    b.onclick = () => {
+      state.partId = pm.id;
+      state.loftIdx = 0; state.ringIdx = 0; state.ovalIdx = 0;
+      clampSelections();
+      renderUI();
+    };
+    grid.appendChild(b);
+  }
+}
+
+function renderInspector() {
+  const box = document.getElementById('inspector');
+  box.innerHTML = '';
+  activeRingCtrls = null;
+  const part = model.parts[state.partId];
+
+  if (state.tab === 'rings') {
+    if (!part.lofts.length) {
+      box.innerHTML = '<div class="card">该部位暂无截面环。</div>';
+      return;
+    }
+    if (state.partId === 'Sleeve' && model.sleeveMode === 'armhole') {
+      const tip = document.createElement('div');
+      tip.className = 'card';
+      tip.style.borderColor = '#925c14';
+      tip.innerHTML = `<div style="font-size:12px;color:#fbbf24;">当前为「袖笼连肘放样」模式：上臂袖由夹克袖笼直接连向两肘。切到「袖型与配色」可对比「独立袖管」模式。</div>`;
+      box.appendChild(tip);
+    }
+
+    // 子轮廓切换（如 Head 的面部/盔壳，Jacket 的衣身/立领/脖颈）
+    if (part.lofts.length > 1) {
+      const c = document.createElement('div'); c.className = 'card';
+      const t = document.createElement('div'); t.className = 'section-title'; t.textContent = '选择子轮廓';
+      const pills = document.createElement('div'); pills.className = 'sub-pills';
+      part.lofts.forEach((lf, i) => {
+        const b = document.createElement('button');
+        b.className = 'btn sm' + (i === state.loftIdx ? ' active' : '');
+        b.textContent = `${lf.name} (${lf.rings.length})`;
+        b.onclick = () => { state.loftIdx = i; state.ringIdx = 0; renderInspector(); };
+        pills.appendChild(b);
+      });
+      c.append(t, pills); box.appendChild(c);
+    }
+
+    const lf = part.lofts[state.loftIdx];
+    clampSelections();
+
+    // 2D 轮廓交互卡片
+    const profCard = document.createElement('div'); profCard.className = 'card';
+    const profHead = document.createElement('div'); profHead.className = 'section-title';
+    profHead.innerHTML = `<span>2D 剖面直拖（拖动节点改高度/半径）</span>`;
+    const viewToggle = document.createElement('div'); viewToggle.style.display = 'flex'; viewToggle.style.gap = '4px';
+    for (const [vk, vl] of [['side', '侧剖 Y-Z'], ['front', '正剖 Y-X']]) {
+      const b = document.createElement('button');
+      b.className = 'btn sm' + (state.profileView === vk ? ' active' : '');
+      b.textContent = vl;
+      b.onclick = () => { state.profileView = vk; renderInspector(); };
+      viewToggle.appendChild(b);
+    }
+    profHead.appendChild(viewToggle);
+    const profWrap = document.createElement('div'); profWrap.className = 'profile-wrap';
+    profWrap.innerHTML = `<canvas id="profile2d"></canvas><div class="profile-hint">点击/拖拽圆点</div>`;
+    profCard.append(profHead, profWrap);
+    box.appendChild(profCard);
+
+    // 圈层列表 + 增删
+    const listCard = document.createElement('div'); listCard.className = 'card';
+    const lHead = document.createElement('div'); lHead.className = 'section-title';
+    lHead.innerHTML = `<span>截面环列表（由下到上，共 ${lf.rings.length} 圈）</span>`;
+    const actBtns = document.createElement('div'); actBtns.style.display = 'flex'; actBtns.style.gap = '4px';
+    const addBtn = document.createElement('button'); addBtn.className = 'btn sm'; addBtn.textContent = '+ 上方插圈';
+    addBtn.onclick = () => {
+      pushUndo();
+      const a = lf.rings[state.ringIdx];
+      const b = lf.rings[Math.min(lf.rings.length - 1, state.ringIdx + 1)];
+      const nr = {
+        y: Number(((a.y + b.y) * 0.5 + (a === b ? 0.02 : 0)).toFixed(3)),
+        rx: Number(((a.rx + b.rx) * 0.5).toFixed(3)),
+        rz: Number(((a.rz + b.rz) * 0.5).toFixed(3)),
+        finish: a.finish,
+        z: Number((((a.z || 0) + (b.z || 0)) * 0.5).toFixed(3)),
+        tilt: Number((((a.tilt || 0) + (b.tilt || 0)) * 0.5).toFixed(3)),
+        dip: Number((((a.dip || 0) + (b.dip || 0)) * 0.5).toFixed(3)),
+        shoulder: Number((((a.shoulder || 0) + (b.shoulder || 0)) * 0.5).toFixed(3)),
+        underarm: Number((((a.underarm || 0) + (b.underarm || 0)) * 0.5).toFixed(3)),
+      };
+      lf.rings.splice(state.ringIdx + 1, 0, nr);
+      state.ringIdx++;
+      state.dirtyMesh = true; saveDraft(); renderUI();
+      toast('已插入新截面环');
+    };
+    const delBtn = document.createElement('button'); delBtn.className = 'btn sm danger'; delBtn.textContent = '删除';
+    delBtn.disabled = lf.rings.length <= 2;
+    delBtn.onclick = () => {
+      if (lf.rings.length <= 2) return;
+      pushUndo();
+      lf.rings.splice(state.ringIdx, 1);
+      clampSelections();
+      state.dirtyMesh = true; saveDraft(); renderUI();
+      toast('已删除截面环');
+    };
+    actBtns.append(addBtn, delBtn);
+    lHead.appendChild(actBtns);
+
+    const listEl = document.createElement('div'); listEl.className = 'item-list';
+    lf.rings.forEach((r, idx) => {
+      const row = document.createElement('div');
+      row.className = 'list-row' + (idx === state.ringIdx ? ' active' : '');
+      const col = getSwatchColor(state.partId, FINISH_INDEX[r.finish] ?? 0);
+      row.innerHTML = `<span class="idx">#${idx}</span>` +
+        `<span class="swatch-dot" style="background:${rgbCss(col)}"></span>` +
+        `<span class="meta">y=${r.y.toFixed(3)}  rx=${r.rx.toFixed(3)}  rz=${r.rz.toFixed(3)}</span>`;
+      row.onclick = () => { state.ringIdx = idx; renderInspector(); };
+      listEl.appendChild(row);
+    });
+    listCard.append(lHead, listEl);
+    box.appendChild(listCard);
+
+    // 选中 Ring 的精细参数面板
+    const ring = lf.rings[state.ringIdx];
+    const editCard = document.createElement('div'); editCard.className = 'card';
+    const eHead = document.createElement('div'); eHead.className = 'section-title';
+    eHead.textContent = `当前圈 #${state.ringIdx} 参数（单位：米）`;
+    editCard.appendChild(eHead);
+
+    // Finish 配色选择
+    const swGrid = document.createElement('div'); swGrid.className = 'swatch-grid';
+    FINISHES.forEach((f, fi) => {
+      const b = document.createElement('button');
+      b.className = 'swatch-btn' + (ring.finish === f.id ? ' active' : '');
+      b.title = f.desc;
+      const col = getSwatchColor(state.partId, fi);
+      b.innerHTML = `<span class="swatch-dot" style="background:${rgbCss(col)}"></span><span>${f.label}</span>`;
+      b.onclick = () => {
+        pushUndo(); ring.finish = f.id; state.dirtyMesh = true; saveDraft(); renderInspector();
+      };
+      swGrid.appendChild(b);
+    });
+    editCard.appendChild(swGrid);
+
+    const onUpdate = () => { state.dirtyMesh = true; saveDraft(); drawProfile2D(); };
+    activeRingCtrls = {};
+    const specs = [
+      ['y',    '高度 y',     -0.55, 0.70, 0.001],
+      ['rx',   '左右宽 rx',   0.005, 0.35, 0.001],
+      ['rz',   '前后厚 rz',   0.005, 0.30, 0.001],
+      ['z',    '前后偏 z',   -0.18, 0.15, 0.001],
+      ['tilt', '前后倾 tilt',-0.10, 0.10, 0.001],
+      ['dip',  '中心沉 dip', -0.05, 0.06, 0.001],
+    ];
+    for (const [k, lb, mn, mx, st] of specs) {
+      const ctrl = makeSliderRow(lb, ring[k] || 0, mn, mx, st, v => { ring[k] = Number(v.toFixed(3)); onUpdate(); }, pushUndo);
+      activeRingCtrls[k] = ctrl;
+      editCard.appendChild(ctrl.row);
+    }
+
+    // 高级形变（肩坡/腋下，兼容旧方案调参）
+    const adv = document.createElement('details');
+    adv.innerHTML = `<summary>高级形变（shoulder 肩坡 / underarm 腋下）</summary>`;
+    for (const [k, lb, mn, mx, st] of [
+      ['shoulder', '肩外延', 0, 1.5, 0.01],
+      ['underarm', '腋内收', 0, 1.5, 0.01],
+    ]) {
+      const ctrl = makeSliderRow(lb, ring[k] || 0, mn, mx, st, v => { ring[k] = Number(v.toFixed(3)); onUpdate(); }, pushUndo);
+      activeRingCtrls[k] = ctrl;
+      adv.appendChild(ctrl.row);
+    }
+    editCard.appendChild(adv);
+    box.appendChild(editCard);
+
+    requestAnimationFrame(() => { drawProfile2D(); bindProfile2DEvents(); });
+
+  } else if (state.tab === 'ovals') {
+    const listCard = document.createElement('div'); listCard.className = 'card';
+    const lHead = document.createElement('div'); lHead.className = 'section-title';
+    lHead.innerHTML = `<span>椭球细节块（共 ${part.ovals.length} 个）</span>`;
+    const btns = document.createElement('div'); btns.style.display = 'flex'; btns.style.gap = '4px';
+    const addB = document.createElement('button'); addB.className = 'btn sm'; addB.textContent = '+ 新增椭球';
+    addB.onclick = () => {
+      pushUndo();
+      part.ovals.push(O('新细节', 'Ink', [0, 0.1, -0.1], [0.02, 0.02, 0.02], 0, 0, false));
+      state.ovalIdx = part.ovals.length - 1;
+      state.dirtyMesh = true; saveDraft(); renderUI();
+    };
+    const delB = document.createElement('button'); delB.className = 'btn sm danger'; delB.textContent = '删除';
+    delB.disabled = part.ovals.length === 0;
+    delB.onclick = () => {
+      if (!part.ovals.length) return;
+      pushUndo();
+      part.ovals.splice(state.ovalIdx, 1);
+      clampSelections();
+      state.dirtyMesh = true; saveDraft(); renderUI();
+    };
+    btns.append(addB, delB); lHead.appendChild(btns);
+
+    const listEl = document.createElement('div'); listEl.className = 'item-list';
+    part.ovals.forEach((o, i) => {
+      const row = document.createElement('div');
+      row.className = 'list-row' + (i === state.ovalIdx ? ' active' : '');
+      const col = getSwatchColor(state.partId, FINISH_INDEX[o.finish] ?? 0);
+      row.innerHTML = `<span class="idx">#${i}</span>` +
+        `<span class="swatch-dot" style="background:${rgbCss(col)}"></span>` +
+        `<span class="meta">${o.name}${o.mirror ? ' [左右镜像]' : ''}</span>`;
+      row.onclick = () => { state.ovalIdx = i; renderInspector(); };
+      listEl.appendChild(row);
+    });
+    if (!part.ovals.length) {
+      listEl.innerHTML = `<div style="color:var(--muted);font-size:12px;padding:6px;">该部位暂无椭球细节，可点右上角「+ 新增椭球」。</div>`;
+    }
+    listCard.append(lHead, listEl);
+    box.appendChild(listCard);
+
+    const o = part.ovals[state.ovalIdx];
+    if (o) {
+      const editCard = document.createElement('div'); editCard.className = 'card';
+      const eHead = document.createElement('div'); eHead.className = 'section-title';
+      eHead.textContent = `调整「${o.name}」`;
+      editCard.appendChild(eHead);
+
+      // 左右镜像开关
+      const mRow = document.createElement('label'); mRow.className = 'check-row';
+      const mChk = document.createElement('input'); mChk.type = 'checkbox'; mChk.checked = !!o.mirror;
+      mChk.onchange = () => { pushUndo(); o.mirror = mChk.checked; state.dirtyMesh = true; saveDraft(); renderInspector(); };
+      mRow.append(mChk, document.createTextNode('左右镜像对称（同时生成 ±X 两侧）'));
+      editCard.appendChild(mRow);
+
+      // Finish
+      const swGrid = document.createElement('div'); swGrid.className = 'swatch-grid';
+      FINISHES.forEach((f, fi) => {
+        const b = document.createElement('button');
+        b.className = 'swatch-btn' + (o.finish === f.id ? ' active' : '');
+        const col = getSwatchColor(state.partId, fi);
+        b.innerHTML = `<span class="swatch-dot" style="background:${rgbCss(col)}"></span><span>${f.label}</span>`;
+        b.onclick = () => { pushUndo(); o.finish = f.id; state.dirtyMesh = true; saveDraft(); renderInspector(); };
+        swGrid.appendChild(b);
+      });
+      editCard.appendChild(swGrid);
+
+      const upd = () => { state.dirtyMesh = true; saveDraft(); };
+      const rows = [
+        ['位置 X', o.pos[0], -0.25, 0.25, 0.001, v => { o.pos[0] = v; upd(); }],
+        ['位置 Y', o.pos[1], -0.20, 0.65, 0.001, v => { o.pos[1] = v; upd(); }],
+        ['位置 Z', o.pos[2], -0.25, 0.25, 0.001, v => { o.pos[2] = v; upd(); }],
+        ['半径 Rx', o.radii[0], 0.002, 0.20, 0.001, v => { o.radii[0] = v; upd(); }],
+        ['半径 Ry', o.radii[1], 0.002, 0.20, 0.001, v => { o.radii[1] = v; upd(); }],
+        ['半径 Rz', o.radii[2], 0.002, 0.20, 0.001, v => { o.radii[2] = v; upd(); }],
+        ['俯仰 pitch', o.pitch || 0, -1.57, 1.57, 0.01, v => { o.pitch = v; upd(); }],
+        ['翻滚 roll',  o.roll  || 0, -1.57, 1.57, 0.01, v => { o.roll  = v; upd(); }],
+      ];
+      for (const [lb, val, mn, mx, st, fn] of rows) {
+        editCard.appendChild(makeSliderRow(lb, val, mn, mx, st, fn, pushUndo).row);
+      }
+      box.appendChild(editCard);
+    }
+
+    // 专属贴片开关（通风槽 / 拉链 / 背标）
+    if (state.partId === 'Head' || state.partId === 'Jacket') {
+      const exCard = document.createElement('div'); exCard.className = 'card';
+      const exHead = document.createElement('div'); exHead.className = 'section-title'; exHead.textContent = '贴面装饰开关';
+      exCard.appendChild(exHead);
+      const addToggle = (key, label) => {
+        const l = document.createElement('label'); l.className = 'check-row';
+        const i = document.createElement('input'); i.type = 'checkbox'; i.checked = !!model.extras[key];
+        i.onchange = () => { pushUndo(); model.extras[key] = i.checked; state.dirtyMesh = true; saveDraft(); };
+        l.append(i, document.createTextNode(label)); exCard.appendChild(l);
+      };
+      if (state.partId === 'Head') addToggle('vent', '头盔双侧通风槽 (vent)');
+      if (state.partId === 'Jacket') {
+        addToggle('zip', '前襟拉链条 (zip)');
+        addToggle('badge', '背部 OneMile 斜体 1 徽记 (badge)');
+      }
+      box.appendChild(exCard);
+    }
+
+  } else if (state.tab === 'style') {
+    // 袖型与袖笼设置
+    const slCard = document.createElement('div'); slCard.className = 'card';
+    slCard.innerHTML = `<div class="section-title"><span>上臂袖拼接模式</span></div>`;
+    const modeRow = document.createElement('div'); modeRow.className = 'pose-row';
+    for (const [mk, ml] of [['armhole', '袖笼连肘放样（最新方案）'], ['classic', '独立袖管（可逐圈调 Sleeve）']]) {
+      const b = document.createElement('button');
+      b.className = 'btn sm' + (model.sleeveMode === mk ? ' active' : '');
+      b.textContent = ml;
+      b.onclick = () => { pushUndo(); model.sleeveMode = mk; state.dirtyMesh = true; saveDraft(); renderInspector(); };
+      modeRow.appendChild(b);
+    }
+    slCard.appendChild(modeRow);
+    if (model.sleeveMode === 'armhole') {
+      const hTip = document.createElement('div');
+      hTip.style.cssText = 'font-size:11.5px;color:var(--muted);line-height:1.45;';
+      hTip.textContent = `衣身 kCoat 第 ${model.coatHole.bottom}～${model.coatHole.top} 圈左右挖开袖笼孔，直接放样至左右肘关节，抬臂时无独立袖缝。`;
+      slCard.appendChild(hTip);
+      slCard.appendChild(makeSliderRow('袖笼下沿', model.coatHole.bottom, 5, 13, 1, v => {
+        model.coatHole.bottom = Math.round(v); state.dirtyMesh = true; saveDraft();
+      }, pushUndo).row);
+      slCard.appendChild(makeSliderRow('袖笼上沿', model.coatHole.top, 12, 18, 1, v => {
+        model.coatHole.top = Math.round(v); state.dirtyMesh = true; saveDraft();
+      }, pushUndo).row);
+    }
+    box.appendChild(slCard);
+
+    // 粗糙度预览
+    const rCard = document.createElement('div'); rCard.className = 'card';
+    rCard.innerHTML = `<div class="section-title"><span>材质粗糙度（预览）</span></div>`;
+    rCard.appendChild(makeSliderRow('布料粗糙', model.style.clothRough, 0.1, 1.0, 0.01, v => {
+      model.style.clothRough = v; saveDraft();
+    }, pushUndo).row);
+    rCard.appendChild(makeSliderRow('盔壳粗糙', model.style.shellRough, 0.05, 1.0, 0.01, v => {
+      model.style.shellRough = v; saveDraft();
+    }, pushUndo).row);
+    box.appendChild(rCard);
+
+    // 色板微调
+    const cCard = document.createElement('div'); cCard.className = 'card';
+    cCard.innerHTML = `<div class="section-title"><span>sRGB 色板（实时预览）</span></div>`;
+    const addColorRow = (label, getter, setter) => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;';
+      const lb = document.createElement('span'); lb.textContent = label;
+      const right = document.createElement('div'); right.style.cssText = 'display:flex;align-items:center;gap:6px;';
+      const code = document.createElement('span'); code.style.cssText = 'font-family:monospace;font-size:11px;color:var(--muted);';
+      const c = getter();
+      code.textContent = `${c[0].toFixed(2)}, ${c[1].toFixed(2)}, ${c[2].toFixed(2)}`;
+      const inp = document.createElement('input'); inp.type = 'color'; inp.value = rgbHex(c);
+      inp.style.cssText = 'width:32px;height:22px;border:none;background:none;cursor:pointer;';
+      inp.oninput = () => {
+        const nc = hexRgb(inp.value);
+        setter(nc);
+        code.textContent = `${nc[0].toFixed(2)}, ${nc[1].toFixed(2)}, ${nc[2].toFixed(2)}`;
+        saveDraft();
+      };
+      right.append(code, inp); row.append(lb, right); cCard.appendChild(row);
+    };
+    addColorRow('夹克底色 (kRider)', () => model.style.baseColors.jacket, v => model.style.baseColors.jacket = v);
+    addColorRow('裤子底色 (kPants)', () => model.style.baseColors.pants,  v => model.style.baseColors.pants = v);
+    addColorRow('肤色 (kSkin)',        () => model.style.baseColors.skin,   v => model.style.baseColors.skin = v);
+    for (const f of FINISHES.slice(1)) {
+      addColorRow(`${f.label} (${f.id})`, () => model.style.swatches[f.id], v => model.style.swatches[f.id] = v);
+    }
+    box.appendChild(cCard);
+  }
+}
+
+function renderUI() {
+  renderPartGrid();
+  document.querySelectorAll('.tab').forEach(el => {
+    el.classList.toggle('active', el.dataset.tab === state.tab);
+  });
+  updateUndoButtons();
+  updateHudStats();
+  renderInspector();
+}
+
+/* ============================================================================
+ * 11. C++ 代码导出 & JSON/C++ 导入
+ * ============================================================================ */
+function fmtF(n) {
+  if (Math.abs(n) < 5e-4) return '0';
+  let s = n.toFixed(3).replace(/0+$/, '').replace(/\.$/, '');
+  if (s.startsWith('0.')) s = s.slice(1);
+  else if (s.startsWith('-0.')) s = '-' + s.slice(2);
+  return s + 'f';
+}
+function fmtRingCpp(r) {
+  const fields = [fmtF(r.y), fmtF(r.rx), fmtF(r.rz)];
+  const hasSh = Math.abs(r.shoulder || 0) > 5e-4 || Math.abs(r.underarm || 0) > 5e-4;
+  const hasDip = Math.abs(r.dip || 0) > 5e-4;
+  const hasTilt = Math.abs(r.tilt || 0) > 5e-4;
+  const hasZ = Math.abs(r.z || 0) > 5e-4;
+  const hasFin = r.finish && r.finish !== 'Base';
+  if (hasFin || hasZ || hasTilt || hasDip || hasSh) fields.push(r.finish || 'Base');
+  if (hasZ || hasTilt || hasDip || hasSh) fields.push(fmtF(r.z || 0));
+  if (hasTilt || hasDip || hasSh) fields.push(fmtF(r.tilt || 0));
+  if (hasDip || hasSh) fields.push(fmtF(r.dip || 0));
+  if (hasSh) { fields.push(fmtF(r.shoulder || 0)); fields.push(fmtF(r.underarm || 0)); }
+  return '{' + fields.join(',') + '}';
+}
+function fmtLoftCpp(rings, indent = '        ', perLine = 3) {
+  const lines = [];
+  for (let i = 0; i < rings.length; i += perLine) {
+    lines.push(indent + rings.slice(i, i + perLine).map(fmtRingCpp).join(','));
+  }
+  return lines.join(',\n');
+}
+function fmtOvalCpp(o, indent = '        ') {
+  const fn = (sideExpr) => {
+    const px = sideExpr ? `${sideExpr}*${fmtF(o.pos[0])}` : fmtF(o.pos[0]);
+    const args = [o.finish, `{${px},${fmtF(o.pos[1])},${fmtF(o.pos[2])}}`,
+                  `{${fmtF(o.radii[0])},${fmtF(o.radii[1])},${fmtF(o.radii[2])}}`];
+    const hasRoll = Math.abs(o.roll || 0) > 5e-4;
+    const hasPitch = Math.abs(o.pitch || 0) > 5e-4;
+    if (hasPitch || hasRoll) args.push(fmtF(o.pitch || 0));
+    if (hasRoll) args.push(sideExpr ? `${sideExpr}*${fmtF(o.roll || 0)}` : fmtF(o.roll || 0));
+    return `${indent}oval(${args.join(',')});`;
+  };
+  if (o.mirror) {
+    return `${indent}for (float side : {-1.f,1.f}) {\n    ${fn('side')}\n${indent}}`;
+  }
+  return fn(null);
+}
+
+function generatePartCpp(partId) {
+  const p = model.parts[partId];
+  const out = [`// ---- ${partId} ----`];
+  if (partId === 'Jacket') {
+    out.push(`constexpr int kBottom = ${model.coatHole.bottom}, kTop = ${model.coatHole.top}, kSide = ${model.coatHole.side}, kAround = 4*kSide;`);
+    out.push(`constexpr Ring kCoat[] = {\n${fmtLoftCpp(p.lofts[0].rings, '    ', 3)}\n};`);
+    out.push(`\nvoid jacket() {`);
+    out.push(`    loft(kCoat, kAround);`);
+    for (const o of p.ovals) out.push(fmtOvalCpp(o, '    '));
+    for (let i = 1; i < p.lofts.length; ++i) {
+      out.push(`    loft({\n${fmtLoftCpp(p.lofts[i].rings, '        ', 3)}\n    });`);
+    }
+    if (model.extras.badge) out.push(`    badge();`);
+    out.push(`}`);
+  } else if (partId === 'Head') {
+    out.push(`void head() {`);
+    out.push(`    loft({\n${fmtLoftCpp(p.lofts[0].rings, '        ', 3)}\n    });`);
+    for (const o of p.ovals) out.push(fmtOvalCpp(o, '    '));
+    out.push(`    const std::initializer_list<Ring> helmet = {\n${fmtLoftCpp(p.lofts[1].rings, '        ', 3)}\n    };`);
+    out.push(`    loft(helmet, ${p.lofts[1].segs || 40});`);
+    if (model.extras.vent) out.push(`    for (float side : {-1.f,1.f}) vent(helmet.begin()+6, side);`);
+    out.push(`}`);
+  } else {
+    out.push(`case RigMesh::${partId}:`);
+    for (const lf of p.lofts) {
+      const segArg = (lf.segs && lf.segs !== 20) ? `, ${lf.segs}` : '';
+      out.push(`    t.loft({\n${fmtLoftCpp(lf.rings, '        ', 3)}\n    }${segArg});`);
+    }
+    for (const o of p.ovals) out.push(fmtOvalCpp(o, '    ').replace('oval(', 't.oval('));
+    out.push(`    break;`);
+  }
+  return out.join('\n');
+}
+
+function generateAllCpp() {
+  return PART_META.map(pm => generatePartCpp(pm.id)).join('\n\n');
+}
+
+/* 弹窗控制 */
+const modalMask = document.getElementById('modal-mask');
+const modalTitle = document.getElementById('modal-title');
+const modalModeBar = document.getElementById('modal-mode-bar');
+const modalText = document.getElementById('modal-text');
+const modalHint = document.getElementById('modal-hint');
+const modalAction = document.getElementById('modal-action');
+const modalDownload = document.getElementById('modal-download');
+
+function openExportModal() {
+  modalTitle.textContent = '导出 C++ 代码 / JSON 存档';
+  modalModeBar.innerHTML = '';
+  modalDownload.style.display = 'inline-block';
+  let curMode = 'part';
+  const modes = [
+    ['part', `仅当前部位 (${state.partId}) C++`],
+    ['all',  '全部部位 C++ 片段'],
+    ['json', '完整 JSON 存档（含色板与设置）'],
+  ];
+  const refresh = () => {
+    modalModeBar.querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.m === curMode));
+    if (curMode === 'part') {
+      modalText.value = generatePartCpp(state.partId);
+      modalHint.textContent = '直接复制到 src/game/character_mesh.cpp 对应段落即可。';
+    } else if (curMode === 'all') {
+      modalText.value = generateAllCpp();
+      modalHint.textContent = '包含全部 9 个部位的 Ring 与 Oval 几何定义。';
+    } else {
+      modalText.value = JSON.stringify(model, null, 2);
+      modalHint.textContent = '可保存为 .json 文件，之后通过「导入」恢复编辑进度。';
+    }
+  };
+  for (const [m, lb] of modes) {
+    const b = document.createElement('button');
+    b.className = 'btn sm'; b.dataset.m = m; b.textContent = lb;
+    b.onclick = () => { curMode = m; refresh(); };
+    modalModeBar.appendChild(b);
+  }
+  modalAction.textContent = '复制到剪贴板';
+  modalAction.onclick = async () => {
+    try { await navigator.clipboard.writeText(modalText.value); toast('已复制到剪贴板'); }
+    catch (_) { modalText.select(); document.execCommand('copy'); toast('已复制'); }
+  };
+  modalDownload.onclick = () => {
+    const ext = curMode === 'json' ? 'json' : 'cpp';
+    const blob = new Blob([modalText.value], { type: 'text/plain;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `character_${curMode}.${ext}`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  refresh();
+  modalMask.classList.add('open');
+}
+
+function openImportModal() {
+  modalTitle.textContent = '导入 JSON 存档（或粘贴 Ring 数组）';
+  modalModeBar.innerHTML = `<span style="color:var(--muted);font-size:12px;">支持导入本工具导出的 JSON，或直接粘贴 C++ 的 <code>{{y,rx,rz,...}, ...}</code> 覆盖当前部位选中轮廓。</span>`;
+  modalText.value = '';
+  modalHint.textContent = '导入前会自动记入撤销栈，随时可 Ctrl+Z 恢复。';
+  modalDownload.style.display = 'none';
+  modalAction.textContent = '解析并导入';
+  modalAction.onclick = () => {
+    const raw = modalText.value.trim();
+    if (!raw) return;
+    // 尝试 JSON
+    if (raw.startsWith('{') && raw.includes('"parts"')) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (!parsed.parts) throw new Error('缺少 parts 字段');
+        pushUndo();
+        model = parsed;
+        clampSelections();
+        state.dirtyMesh = true; saveDraft(); renderUI();
+        modalMask.classList.remove('open');
+        toast('已导入 JSON 存档');
+        return;
+      } catch (err) {
+        toast('JSON 解析失败：' + err.message);
+        return;
+      }
+    }
+    // 尝试解析 C++ Ring 列表 {y, rx, rz, Finish, z, tilt, dip, ...}
+    const matches = [...raw.matchAll(/\{([^{}]+)\}/g)];
+    const rings = [];
+    for (const m of matches) {
+      const toks = m[1].split(',').map(s => s.trim()).filter(Boolean);
+      if (toks.length < 3) continue;
+      const num = (s) => parseFloat(s.replace(/f$/i, ''));
+      const y = num(toks[0]), rx = num(toks[1]), rz = num(toks[2]);
+      if (Number.isNaN(y) || Number.isNaN(rx) || Number.isNaN(rz)) continue;
+      let finish = 'Base', idx = 3;
+      if (toks[3] && FINISH_INDEX[toks[3]] !== undefined) { finish = toks[3]; idx = 4; }
+      const z = toks[idx] ? num(toks[idx]) || 0 : 0;
+      const tilt = toks[idx+1] ? num(toks[idx+1]) || 0 : 0;
+      const dip = toks[idx+2] ? num(toks[idx+2]) || 0 : 0;
+      const shoulder = toks[idx+3] ? num(toks[idx+3]) || 0 : 0;
+      const underarm = toks[idx+4] ? num(toks[idx+4]) || 0 : 0;
+      rings.push(R(y, rx, rz, finish, z, tilt, dip, shoulder, underarm));
+    }
+    if (rings.length >= 2) {
+      const lf = model.parts[state.partId].lofts[state.loftIdx];
+      if (!lf) return;
+      pushUndo();
+      lf.rings = rings;
+      state.ringIdx = 0;
+      state.dirtyMesh = true; saveDraft(); renderUI();
+      modalMask.classList.remove('open');
+      toast(`已从 C++ 导入 ${rings.length} 圈到 ${state.partId}`);
+    } else {
+      toast('未识别到有效的 JSON 或 C++ Ring 列表');
+    }
+  };
+  modalMask.classList.add('open');
+}
+
+/* ============================================================================
+ * 12. 顶栏、姿态栏与键盘快捷键绑定
+ * ============================================================================ */
+document.querySelectorAll('[data-cam]').forEach(b => {
+  b.onclick = () => setCamPreset(b.dataset.cam);
+});
+document.getElementById('btn-wire').onclick = e => {
+  state.wireframe = !state.wireframe;
+  e.target.classList.toggle('active', state.wireframe);
+};
+document.getElementById('btn-bike').onclick = e => {
+  state.showBike = !state.showBike;
+  e.target.classList.toggle('active', state.showBike);
+};
+document.getElementById('btn-joints').onclick = e => {
+  state.showJoints = !state.showJoints;
+  e.target.classList.toggle('active', state.showJoints);
+};
+document.getElementById('btn-isolate').onclick = e => {
+  state.isolate = !state.isolate;
+  e.target.classList.toggle('active', state.isolate);
+};
+document.getElementById('btn-undo').onclick = undo;
+document.getElementById('btn-redo').onclick = redo;
+document.getElementById('btn-reset').onclick = () => {
+  if (!confirm('确定重置全部人物参数到默认 T030 值？')) return;
+  pushUndo();
+  model = createDefaultModel();
+  clampSelections();
+  state.dirtyMesh = true; saveDraft(); renderUI();
+  toast('已恢复默认参数');
+};
+document.getElementById('btn-export').onclick = openExportModal;
+document.getElementById('btn-import').onclick = openImportModal;
+document.getElementById('modal-close').onclick = () => modalMask.classList.remove('open');
+modalMask.addEventListener('click', e => { if (e.target === modalMask) modalMask.classList.remove('open'); });
+
+document.querySelectorAll('.tab').forEach(el => {
+  el.onclick = () => { state.tab = el.dataset.tab; renderUI(); };
+});
+
+// 姿态控制
+const poseLabels = {
+  stand: '无需进度',
+  ride: '扭头角度',
+  foot: '撑地权重',
+  walk: '下车步行',
+  open: '开箱进度',
+  custom: '手动关节',
+};
+function selectPose(p) {
+  state.pose = p;
+  state.animPlaying = false;
+  document.getElementById('btn-anim-play').textContent = '▶';
+  document.querySelectorAll('[data-pose]').forEach(b => b.classList.toggle('active', b.dataset.pose === p));
+  document.getElementById('custom-pose-box').style.display = p === 'custom' ? 'grid' : 'none';
+  document.getElementById('pose-param-label').textContent = poseLabels[p] || '进度';
+  if (p === 'ride') state.poseParam = 0.5;
+  else if (p === 'foot') state.poseParam = 1.0;
+  else if (p === 'walk') state.poseParam = 0.50;
+  else if (p === 'open') state.poseParam = 0.92;
+  const sl = document.getElementById('pose-param');
+  sl.value = state.poseParam;
+  document.getElementById('pose-param-val').textContent = state.poseParam.toFixed(2);
+  // 切换站立/开箱时自动调整镜头中心对准人物
+  setTimeout(() => {
+    if (lastPoseResult) {
+      const m = lastPoseResult.worldRider[N.torso];
+      state.cam.target = [m[12], m[13] + 0.28, m[14]];
+    }
+  }, 20);
+}
+document.querySelectorAll('[data-pose]').forEach(b => { b.onclick = () => selectPose(b.dataset.pose); });
+document.getElementById('pose-param').oninput = e => {
+  state.poseParam = parseFloat(e.target.value);
+  document.getElementById('pose-param-val').textContent = state.poseParam.toFixed(2);
+};
+document.getElementById('btn-anim-play').onclick = e => {
+  state.animPlaying = !state.animPlaying;
+  e.target.textContent = state.animPlaying ? '⏸' : '▶';
+};
+document.querySelectorAll('[data-joint]').forEach(inp => {
+  inp.oninput = () => {
+    const k = inp.dataset.joint;
+    state.customJoints[k] = parseFloat(inp.value);
+    inp.nextElementSibling.textContent = inp.value + '°';
+  };
+});
+
+window.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
+  const k = e.key.toLowerCase();
+  if (k === '1') setCamPreset('front');
+  else if (k === '2') setCamPreset('back');
+  else if (k === '3') setCamPreset('left');
+  else if (k === '4') setCamPreset('right');
+  else if (k === '5') setCamPreset('iso');
+  else if (k === '6') setCamPreset('top');
+  else if (k === 'f') setCamPreset('focus');
+  else if (k === 'w') document.getElementById('btn-wire').click();
+});
+
+// 启动
+rebuildCharacterMeshes();
+renderUI();
+requestAnimationFrame(renderFrame);
+})();
+</script>
+</body>
+</html>

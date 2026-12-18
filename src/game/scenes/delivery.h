@@ -89,7 +89,7 @@ private:
     double m_fineFlash = 0.0;          // 罚款提示还要显示多久 s
     double m_policeNear = -1.0;        // 沿路线到最近一个交警路口 m（没有为 −1）
     PoliceModel m_policeModel;
-    gfx::InstancedMesh m_policeMesh;
+    gfx::InstancedMesh m_policeMesh, m_policeNearMesh;
     void pickPolice();
     void drawPolice();
     struct RunCols {
